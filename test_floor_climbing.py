@@ -25,7 +25,8 @@
 import sys
 import time
 import random
-from DrissionPage import ChromiumPage, ChromiumOptions
+
+from seleniumbase_uc import create_uc_page
 
 # 配置
 PROXY = "127.0.0.1:7897"  # 代理地址，不需要则设为 None
@@ -53,25 +54,22 @@ def log(msg):
 def init_browser():
     """初始化浏览器"""
     log("初始化浏览器...")
-    co = ChromiumOptions()
-    
-    # 设置用户数据目录，确保有头和无头模式共享登录状态
     import os
+
+    # 设置用户数据目录，确保有头和无头模式共享登录状态
     user_data_dir = os.path.join(os.getcwd(), "browser_data")
-    co.set_user_data_path(user_data_dir)
     log(f"使用用户数据目录: {user_data_dir}")
-    
+
+    page = create_uc_page(
+        headless=HEADLESS,
+        proxy=PROXY,
+        user_data_dir=user_data_dir,
+    )
     if PROXY:
-        co.set_proxy(PROXY)
         log(f"已设置代理: {PROXY}")
-    
-    co.set_argument("--disable-blink-features=AutomationControlled")
-    
     if HEADLESS:
-        co.headless(True)
-        log("已启用无头模式")
-    
-    page = ChromiumPage(co)
+        log("已启用无头模式（UC 稳定性低于可见模式）")
+
     log("浏览器初始化完成")
     return page
 

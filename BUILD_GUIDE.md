@@ -18,7 +18,7 @@ Windows exe 已打包完成，位于 `dist/LinuxDoHelper_v8.0_Windows.exe`
 brew install python@3.11
 
 # 2. 安装依赖
-pip3 install DrissionPage pyinstaller
+pip3 install seleniumbase pyinstaller
 
 # 3. 安装 Chrome 浏览器
 # 从 https://www.google.com/chrome/ 下载安装
@@ -36,7 +36,7 @@ pyinstaller --onefile --windowed \
     --hidden-import tkinter \
     --hidden-import tkinter.ttk \
     --hidden-import tkinter.scrolledtext \
-    --hidden-import DrissionPage \
+    --hidden-import seleniumbase \
     --clean --noconfirm \
     linux_do_gui.py
 
@@ -79,7 +79,7 @@ sudo yum install python3 python3-pip python3-tkinter
 sudo pacman -S python python-pip tk
 
 # 安装依赖
-pip3 install DrissionPage pyinstaller
+pip3 install seleniumbase pyinstaller
 
 # 安装 Chrome 浏览器
 # Ubuntu/Debian
@@ -100,7 +100,7 @@ pyinstaller --onefile --windowed \
     --hidden-import tkinter \
     --hidden-import tkinter.ttk \
     --hidden-import tkinter.scrolledtext \
-    --hidden-import DrissionPage \
+    --hidden-import seleniumbase \
     --clean --noconfirm \
     linux_do_gui.py
 
@@ -140,7 +140,7 @@ chmod +x dist/LinuxDoHelper_v8.0_Linux
 A: 检查是否安装了 Chrome 浏览器
 
 #### Q: 提示找不到 chromedriver
-A: DrissionPage 会自动下载，确保网络通畅
+A: SeleniumBase 会在首次运行时自动准备对应驱动，确保网络通畅
 
 #### Q: macOS 提示"已损坏，无法打开"
 A: 执行 `xattr -cr /path/to/LinuxDoHelper_v8.0_macOS`
@@ -156,7 +156,7 @@ A: 安装 python3-tk 包
 
 ```bash
 # 安装依赖
-pip install DrissionPage
+pip install seleniumbase
 
 # 运行
 python linux_do_gui.py

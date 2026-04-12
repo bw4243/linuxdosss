@@ -9,7 +9,7 @@ linux.do 论坛自动浏览脚本 v2.0
 3. 首次运行时手动登录，后续会保持登录状态
 4. 运行脚本：python linux_do_auto_browse.py
 
-依赖：pip install DrissionPage
+依赖：pip install seleniumbase
 """
 
 import sys
@@ -25,7 +25,7 @@ from pathlib import Path
 if sys.platform == 'win32':
     sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')
 
-from DrissionPage import ChromiumPage, ChromiumOptions
+from seleniumbase_uc import create_uc_page
 
 # ==================== 配置区域 ====================
 
@@ -85,23 +85,13 @@ class BrowserManager:
         """初始化浏览器"""
         log("正在初始化浏览器...")
 
-        co = ChromiumOptions()
-
-        # 设置代理
+        self.page = create_uc_page(headless=Config.HEADLESS, proxy=Config.PROXY)
         if Config.PROXY:
-            co.set_proxy(Config.PROXY)
             log(f"已设置代理: {Config.PROXY}")
-
-        # 反检测设置
-        co.set_argument('--disable-blink-features=AutomationControlled')
-
-        # 无头模式
         if Config.HEADLESS:
-            co.headless(True)
-            log("已启用无头模式")
-
-        # 创建浏览器实例
-        self.page = ChromiumPage(co)
+            log("已启用无头模式（UC 稳定性低于可见模式）", "WARNING")
+        else:
+            log("已启用 SeleniumBase UC 可见模式", "INFO")
         log("浏览器初始化完成")
 
         return self.page

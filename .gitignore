@@ -25,7 +25,10 @@ wheels/
 # Logs
 *.log
 
-# Local files
+# Local credential files
+.env
+.env.*
+!.env.example
 *.json
 *.txt
 *.html

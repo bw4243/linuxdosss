@@ -74,9 +74,9 @@ else:
         pass
 
 try:
-    from DrissionPage import ChromiumPage, ChromiumOptions
+    from seleniumbase_uc import create_uc_page
 except:
-    print("pip install DrissionPage")
+    print("pip install seleniumbase")
     sys.exit(1)
 
 
@@ -287,16 +287,6 @@ class Bot:
         max_retries = 3
         for attempt in range(max_retries):
             try:
-                co = ChromiumOptions()
-
-                # 设置用户数据目录
-                user_data_dir = os.path.join(os.getcwd(), "browser_data")
-                co.set_user_data_path(user_data_dir)
-
-                if s.cfg["proxy"]:
-                    co.set_proxy(s.cfg["proxy"])
-                co.set_argument("--disable-blink-features=AutomationControlled")
-
                 # 设置浏览器窗口大小为屏幕高度
                 import tkinter as tk
 
@@ -305,10 +295,14 @@ class Bot:
                 root.destroy()
 
                 # 设置窗口大小：宽度1200，高度为屏幕高度
-                co.set_argument(f"--window-size=1200,{screen_height}")
                 s.lg(f"设置浏览器窗口大小: 1200x{screen_height}")
 
-                s.pg = ChromiumPage(co)
+                s.pg = create_uc_page(
+                    headless=False,
+                    proxy=s.cfg["proxy"],
+                    user_data_dir=os.path.join(os.getcwd(), "browser_data"),
+                    window_size=f"1200,{screen_height}",
+                )
                 s.lg("浏览器就绪")
                 return True
 

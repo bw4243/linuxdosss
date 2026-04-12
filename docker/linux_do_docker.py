@@ -15,9 +15,9 @@ import schedule
 from datetime import datetime, timedelta
 
 try:
-    from DrissionPage import ChromiumPage, ChromiumOptions
+    from seleniumbase_uc import create_uc_page
 except ImportError:
-    print("错误: pip install DrissionPage")
+    print("错误: pip install seleniumbase")
     sys.exit(1)
 
 
@@ -97,29 +97,17 @@ class LinuxDoBot:
         """启动浏览器（Docker 中使用真实 Chrome）"""
         Log.info("启动浏览器...")
         try:
-            opts = ChromiumOptions()
-            opts.set_argument("--no-sandbox")
-            opts.set_argument("--disable-dev-shm-usage")
-            opts.set_argument("--disable-gpu")
-            opts.set_argument("--disable-blink-features=AutomationControlled")
-            opts.set_argument("--window-size=1920,1080")
-            opts.set_argument("--lang=zh-CN")
-
-            # Docker 环境中使用 headless
-            if os.environ.get("DISPLAY") is None:
-                opts.set_argument("--headless=new")
-                Log.info("无头模式")
-
-            opts.set_argument(
-                "--user-agent=Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
-                "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
-            )
-
             # 持久化用户数据（保持登录状态）
             user_data = os.environ.get("CHROME_USER_DATA", "/app/chrome-data")
-            opts.set_argument(f"--user-data-dir={user_data}")
-
-            self.page = ChromiumPage(opts)
+            headless = os.environ.get("DISPLAY") is None
+            self.page = create_uc_page(
+                headless=headless,
+                proxy=os.environ.get("LINUXDO_PROXY"),
+                user_data_dir=user_data,
+                window_size="1920,1080",
+            )
+            if headless:
+                Log.warn("当前在无 DISPLAY 环境中启用 headless，稳定性低于 xvfb 可见模式")
             Log.ok("浏览器启动成功")
             return True
         except Exception as e:

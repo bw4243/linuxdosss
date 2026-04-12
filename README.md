@@ -135,7 +135,7 @@
 #### 安装依赖
 
 ```bash
-pip install DrissionPage pystray pillow
+pip install seleniumbase pystray pillow
 ```
 
 #### 运行程序
@@ -143,6 +143,22 @@ pip install DrissionPage pystray pillow
 ```bash
 python linux_do_gui.py
 ```
+
+#### 无头脚本使用 `.env`
+
+1. 复制 `.env.example` 为 `.env`
+2. 在 `.env` 中填写账号密码和本地参数
+3. 运行无头脚本
+
+```bash
+python linux_do_headless.py
+```
+
+`.env` 已加入 `.gitignore`，不会提交到 Git。
+
+如果使用 `--no-headless`，脚本默认进入手动登录模式，需在浏览器中自行输入账号密码并完成人机验证。
+如不希望自动点赞，请将 `LINUXDO_LIKE_RATE=0`。
+如需只浏览最近活跃的帖子，可设置 `LINUXDO_RECENT_DAYS=30`。
 
 ### 使用步骤
 
@@ -393,14 +409,14 @@ python linux_do_headless.py
 ### 在 macOS 上打包
 
 ```bash
-pip3 install DrissionPage pyinstaller
+pip3 install seleniumbase pyinstaller
 python3 build.py
 ```
 
 ### 在 Linux 上打包
 
 ```bash
-pip3 install DrissionPage pyinstaller
+pip3 install seleniumbase pyinstaller
 python3 build.py
 ```
 
@@ -423,7 +439,7 @@ linuxdo/
 
 - **Python 3**：主要开发语言
 - **Tkinter**：图形界面框架
-- **DrissionPage**：浏览器自动化库
+- **SeleniumBase UC**：浏览器自动化与反检测核心库
 - **pystray**：系统托盘支持
 - **Pillow**：图像处理
 
