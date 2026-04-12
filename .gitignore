@@ -60,3 +60,6 @@ LDStatusPro/
 
 # Dist folder (exe files are too large for git)
 dist/
+
+# Local downloaded artifacts
+downloaded_files/
