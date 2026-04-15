@@ -18,6 +18,7 @@ import sys, os, random, time, json, threading
 import urllib.request
 import urllib.error
 from datetime import datetime, date
+from pathlib import Path
 
 # Linux 输入法兼容性修复（必须在导入 tkinter 之前设置）
 import platform
@@ -74,7 +75,12 @@ else:
         pass
 
 try:
-    from seleniumbase_uc import create_uc_page
+    from seleniumbase_uc import (
+        DEFAULT_PROFILE_DIR,
+        create_uc_page,
+        load_cookies,
+        profile_has_browser_state,
+    )
 except:
     print("pip install seleniumbase")
     sys.exit(1)
@@ -149,6 +155,9 @@ CFG = {
     "scroll_time": 3,
     "wait_min": 1,
     "wait_max": 3,
+    "recent_days": 30,
+    "max_topics_per_category": 5,
+    "precheck_limit": 8,
     "tpl": [
         # 感谢类
         "感谢分享！学习了",
@@ -262,6 +271,9 @@ class Bot:
         s.level_requirements = []  # 保存升级要求
         s.initial_level_info = None  # 保存初始等级信息用于对比
         s.start_time = None  # 记录开始时间
+        s.cookies_path = os.path.join(os.getcwd(), "browser_data", "cookies.json")
+        s.profile_dir = os.environ.get("LINUXDO_USER_DATA_DIR") or str(DEFAULT_PROFILE_DIR)
+        s.visited_topic_urls = set()
 
     def _random_delay(s, min_sec=0.5, max_sec=2.0, reason=""):
         """防风控：随机延迟"""
@@ -269,6 +281,84 @@ class Bot:
         if reason:
             s.lg(f"[防风控] {reason}，等待 {delay:.1f}s")
         time.sleep(delay)
+
+    def _normalize_topic_url(s, url):
+        if not url:
+            return ""
+        if url.startswith("http://") or url.startswith("https://"):
+            return url
+        return s.cfg["base"].rstrip("/") + "/" + url.lstrip("/")
+
+    def _page_has_human_verification(s, strict=True):
+        if not s.pg or not hasattr(s.pg, "has_human_verification"):
+            try:
+                text = s.pg.run_js("return document.body.innerText || ''") if s.pg else ""
+                return any(k in text for k in ("人机验证", "验证", "请稍候"))
+            except Exception:
+                return False
+        return s.pg.has_human_verification(strict=strict)
+
+    def _safe_get(s, url, reason="", retries=2, wait_range=(1.5, 3.0), strict_challenge_check=True):
+        last_error = None
+        for attempt in range(1, retries + 1):
+            try:
+                s.pg.get(url, auto_handle_challenge=True)
+                if wait_range:
+                    s._random_delay(wait_range[0], wait_range[1], reason or "页面加载")
+
+                if strict_challenge_check and s._page_has_human_verification(strict=True):
+                    s.lg(f"{reason or url} 加载后仍处于挑战页，准备重试")
+                    if attempt < retries:
+                        s._random_delay(2.0, 4.0, "挑战页重试等待")
+                        continue
+                    return False
+                return True
+            except Exception as e:
+                last_error = e
+                if attempt < retries:
+                    s.lg(f"{reason or url} 加载失败，重试中: {e}")
+                    s._random_delay(1.0, 2.0, "重试加载")
+        s.lg(f"{reason or url} 加载失败: {last_error}")
+        return False
+
+    def _reuse_cookie_session(s):
+        if not os.path.exists(s.cookies_path):
+            return False
+
+        s.lg(f"检测到 Cookie 文件，尝试优先复用: {s.cookies_path}")
+        try:
+            loaded = load_cookies(
+                s.pg.driver,
+                Path(s.cookies_path),
+                domain=urlparse(s.cfg["base"]).netloc or "linux.do",
+            )
+            if not loaded:
+                return False
+            user_ele = s.pg.ele("#current-user", timeout=3)
+            if user_ele:
+                s.lg("已通过 cookies.json 复用登录态")
+                return True
+        except Exception as e:
+            s.lg(f"Cookie 复用失败: {e}")
+        return False
+
+    def _reuse_existing_session(s):
+        if not profile_has_browser_state(s.profile_dir):
+            return False
+
+        s.lg("检测到已有浏览器状态，尝试复用...")
+        candidates = [
+            (s.cfg["base"], "首页登录态检查"),
+            (s.cfg["base"].rstrip("/") + "/latest", "最新页登录态检查"),
+        ]
+        for url, reason in candidates:
+            if not s._safe_get(url, reason=reason, retries=2, strict_challenge_check=True):
+                continue
+            user_ele = s.pg.ele("#current-user", timeout=3)
+            if user_ele:
+                s.lg(f"已复用现有登录态（来源: {reason}）")
+                return True
+        return False
 
     def start(s):
         # 确保先关闭旧的浏览器实例
@@ -300,7 +390,7 @@ class Bot:
                 s.pg = create_uc_page(
                     headless=False,
                     proxy=s.cfg["proxy"],
-                    user_data_dir=os.path.join(os.getcwd(), "browser_data"),
+                    user_data_dir=s.profile_dir,
                     window_size=f"1200,{screen_height}",
                 )
                 s.lg("浏览器就绪")
@@ -338,8 +428,14 @@ class Bot:
         check_interval: 检查间隔（秒）
         """
         s.lg("检查登录...")
-        s.pg.get(s.cfg["base"])
-        time.sleep(3)
+        if s._reuse_cookie_session():
+            return True
+
+        if s._reuse_existing_session():
+            return True
+
+        if not s._safe_get(s.cfg["base"], reason="首页登录态检查", retries=2, strict_challenge_check=False):
+            return False
 
         start_time = time.time()
         check_count = 0
@@ -378,6 +474,8 @@ class Bot:
                 s.lg("未检测到登录，请在浏览器中完成登录")
                 s.lg("提示：登录成功后会自动检测，无需其他操作")
                 s.lg(f"检查间隔：{check_interval}秒，最长等待：{int(remaining)}秒")
+                if s._page_has_human_verification(strict=True):
+                    s.lg("当前页面检测到验证组件，请先在浏览器中完成人机验证")
                 first_check = False
             else:
                 s.lg(f"第{check_count}次检查，未检测到登录，剩余等待{int(remaining)}秒")
@@ -499,8 +597,9 @@ class Bot:
         """使用JS获取帖子列表（按回复数排序）"""
         url = s.cfg["base"] + cat["u"]
         s.lg("进入板块: " + cat["n"])
-        s.pg.get(url)
-        s._random_delay(2, 4, "页面加载")
+        if not s._safe_get(url, reason="板块加载", retries=2, strict_challenge_check=True):
+            s.lg("板块加载失败或被验证页阻断")
+            return []
 
         # 点击"回复"按钮进行排序
         s.lg("点击'回复'按钮进行排序...")
@@ -524,30 +623,48 @@ class Bot:
             s.lg("未找到回复排序按钮，使用默认排序")
 
         # 使用JS获取帖子 - 基于实际HTML结构
+        recent_days = int(s.cfg.get("recent_days", 30))
         topics = s.pg.run_js("""
-        function getTopics() {
+        function getTopics(maxRecentDays) {
+            const now = Date.now();
+            const maxAgeMs = maxRecentDays > 0 ? maxRecentDays * 24 * 60 * 60 * 1000 : 0;
             const rows = document.querySelectorAll('tr.topic-list-item');
             const topics = [];
             rows.forEach(row => {
-                const link = row.querySelector('a.title.raw-link.raw-topic-link');
+                const link = row.querySelector('a.title.raw-link.raw-topic-link, a.title');
                 if (link) {
                     const href = link.getAttribute('href');
                     const title = link.textContent.trim();
                     const topicId = row.getAttribute('data-topic-id');
+                    const timeEl = row.querySelector('td.activity time[datetime], a.last-posted-at time[datetime], time[datetime], .relative-date[data-time]');
+                    let ts = 0;
+                    if (timeEl) {
+                        const raw = timeEl.getAttribute('datetime') || timeEl.getAttribute('data-time');
+                        if (raw) {
+                            const parsed = Date.parse(raw);
+                            if (!Number.isNaN(parsed)) {
+                                ts = parsed;
+                            }
+                        }
+                    }
                     // 跳过置顶帖
                     if (href && title && !row.classList.contains('pinned')) {
+                        if (maxAgeMs && ts && (now - ts > maxAgeMs)) {
+                            return;
+                        }
                         topics.push({
                             url: href,
                             title: title.substring(0, 50),
-                            id: topicId
+                            id: topicId,
+                            last_activity_ts: ts
                         });
                     }
                 }
             });
             return topics;
         }
-        return getTopics();
-        """)
+        return getTopics(__RECENT_DAYS__);
+        """.replace("__RECENT_DAYS__", str(recent_days)))
 
         return topics or []
 
@@ -848,12 +965,13 @@ class Bot:
             s._random_delay(1.5, 3, "等待编辑器")
 
             # 输入内容 - 使用安全的方式传递内容
+            payload = json.dumps(content, ensure_ascii=False)
             s.pg.run_js(f"""
             (function() {{
                 const textarea = document.querySelector('#reply-control textarea, .d-editor-input');
                 if (textarea) {{
                     textarea.focus();
-                    textarea.value = '{content}';
+                    textarea.value = {payload};
                     textarea.dispatchEvent(new Event('input', {{bubbles: true}}));
                 }}
             }})();
@@ -900,8 +1018,9 @@ class Bot:
 
         s.lg("浏览: " + title)
         try:
-            s.pg.get(url)
-            s._random_delay(2, 4, "帖子加载")
+            if not s._safe_get(url, reason="帖子加载", retries=2, strict_challenge_check=True):
+                s.lg("帖子加载失败或被验证页阻断")
+                return False
             s.stats["topic"] += 1
 
             # 更新进度
@@ -1019,9 +1138,22 @@ class Bot:
         if not topics:
             return 0
 
+        fresh_topics = []
+        for topic in topics:
+            normalized_url = s._normalize_topic_url(topic.get("url", ""))
+            if normalized_url and normalized_url not in s.visited_topic_urls:
+                fresh_topics.append(topic)
+
+        if not fresh_topics:
+            s.lg("该板块暂无新的未访问帖子")
+            return 0
+
         # 随机选择几个帖子
-        count = min(random.randint(3, 8), len(topics))
-        selected = random.sample(topics, count)
+        max_per_category = max(1, int(s.cfg.get("max_topics_per_category", 5)))
+        precheck_limit = max(1, int(s.cfg.get("precheck_limit", 8)))
+        candidate_pool = fresh_topics[: min(len(fresh_topics), max(max_per_category, precheck_limit))]
+        count = min(random.randint(1, max_per_category), len(candidate_pool))
+        selected = random.sample(candidate_pool, count)
 
         browsed = 0
         for topic in selected:
@@ -1033,8 +1165,12 @@ class Bot:
                 s.run = False
                 break
 
-            s.browse_topic(topic)
-            browsed += 1
+            normalized_url = s._normalize_topic_url(topic.get("url", ""))
+            if normalized_url:
+                s.visited_topic_urls.add(normalized_url)
+
+            if s.browse_topic(topic):
+                browsed += 1
 
             # 再次检查是否已达到目标
             if s._check_target_reached():
@@ -1051,6 +1187,7 @@ class Bot:
         s.run = True
         s.stats = {"topic": 0, "like": 0, "reply": 0, "like_reply": 0, "floors": 0}
         s.start_time = time.time()  # 记录开始时间
+        s.visited_topic_urls = set()
 
         if not s.start():
             return

@@ -1,0 +1,69 @@
+# Harness v4 Configuration for linuxdosss
+# Edit this file, then run `harness sync` to generate CC plugin files.
+
+[project]
+name = "linuxdosss"
+version = "8.4.1"
+description = "LinuxDo forum automation and monitoring tool with AI analysis, notifications, GUI, headless, and Docker support. Includes scraping, Gemini AI relevance analysis, WeChat notifications, and web UI."
+homepage = "https://github.com/bayer/linuxdosss"  # assuming
+repository = ""
+license = "MIT"
+keywords = ["linuxdo", "automation", "scraper", "playwright", "gemini", "wechat", "ai-reply", "docker"]
+outputStyles = "./output-styles/"
+
+[project.author]
+name = "bayer"
+url = ""
+
+[env]
+CLAUDE_CODE_SUBPROCESS_ENV_SCRUB = "1"
+
+[safety.permissions]
+deny = [
+  "Bash(sudo:*)",
+  "Bash(rm -rf:*)",
+  "Bash(rm -fr:*)",
+  "Read(./.env)",
+  "Read(./.env.*)",
+  "Read(./secrets/**)",
+  "Read(**/*.pem)",
+  "Read(**/*.key)",
+  "Read(**/*id_rsa*)",
+  "Read(**/*id_ed25519*)",
+  "Read(**/.aws/**)",
+  "Read(**/.ssh/**)",
+]
+ask = [
+  "Bash(git push --force*)",
+  "Bash(git clean -f*)",
+  "Bash(npm install:*)",
+  "Bash(pip install:*)",
+  "Bash(docker compose:*)",
+]
+
+[safety.sandbox]
+failIfUnavailable = true
+
+[safety.sandbox.filesystem]
+denyRead = [
+  ".env",
+  ".env.*",
+  "!.env.example",
+  "secrets/**",
+  "**/*.pem",
+  "**/*.key",
+  "**/*id_rsa*",
+  "**/*id_ed25519*",
+  "**/.aws/**",
+  "**/.ssh/**",
+]
+allowRead = [
+  ".env.example",
+  "docker/.env.example",
+  "docs/**",
+  "LinuxDo/docs/**",
+]
+
+[telemetry]
+# otel_endpoint = ""
+# webhook_url = ""

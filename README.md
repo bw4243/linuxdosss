@@ -156,7 +156,9 @@ python linux_do_headless.py
 
 `.env` 已加入 `.gitignore`，不会提交到 Git。
 
-如果使用 `--no-headless`，脚本默认进入手动登录模式，需在浏览器中自行输入账号密码并完成人机验证。
+如果使用 `--no-headless`，可配合 `--manual-login` 在浏览器中手动完成登录和人机验证。
+如果希望即使 `config.yaml` 中设置了 `manual_login: true` 也强制走自动登录，可追加 `--auto-login`。
+主脚本会优先尝试复用 `browser_data/cookies.json`，其次复用浏览器 profile 登录态。
 如不希望自动点赞，请将 `LINUXDO_LIKE_RATE=0`。
 如需只浏览最近活跃的帖子，可设置 `LINUXDO_RECENT_DAYS=30`。
 
@@ -383,16 +385,22 @@ schedule:
 # 命令行使用
 python linux_do_headless.py -u 用户名 -p 密码
 
-# 指定参数
-python linux_do_headless.py -u 用户名 -p 密码 --topics 50 --like-rate 20
+# 指定目标帖子数、点赞率、最近活跃天数
+python linux_do_headless.py -u 用户名 -p 密码 --topics 20 --like-rate 15 --recent-days 14
+
+# 强制自动登录（覆盖 config.yaml 中的 manual_login）
+python linux_do_headless.py -u 用户名 -p 密码 --auto-login
+
+# 可见浏览器 + 手动登录
+python linux_do_headless.py --no-headless --manual-login
 
 # 使用代理
-python linux_do_headless.py -u 用户名 -p 密码 --proxy 127.0.0.1:7897
+python linux_do_headless.py --auto-login --proxy 127.0.0.1:7897
 
 # 环境变量方式
 export LINUXDO_USERNAME="用户名"
 export LINUXDO_PASSWORD="密码"
-python linux_do_headless.py
+python linux_do_headless.py --auto-login
 ```
 
 ## macOS / Linux 版本

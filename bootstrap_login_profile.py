@@ -1,14 +1,14 @@
 # -*- coding: utf-8 -*-
 """
-初始化 Linux.do 登录态脚本
+初始化 Linux.do 登录态脚本 (Cookie版强化)
 
 用途：
-1. 启动 SeleniumBase UC 可见浏览器
-2. 打开登录页
-3. 人工完成登录 / hCaptcha / Turnstile
-4. 将 cookie / profile 持久化到本地用户目录
+1. 启动可见浏览器
+2. 人工完成登录和 Turnstile
+3. 保存 Cookie 到 cookies.json (主脚本优先使用)
+4. 同时保留 profile 供兼容
 
-后续 `linux_do_headless.py`、GUI、Docker 等脚本可直接复用该目录中的登录态。
+推荐使用 --reset 第一次运行。
 """
 
 import argparse
@@ -22,6 +22,7 @@ from seleniumbase_uc import (
     DEFAULT_PROFILE_DIR,
     create_uc_page,
     profile_has_browser_state,
+    save_cookies,
 )
 
 
@@ -57,7 +58,7 @@ class Logger:
 
 def parse_args():
     parser = argparse.ArgumentParser(
-        description="初始化 Linux.do 登录态，仅用于首登沉淀 cookie/profile"
+        description="初始化 Linux.do 登录态 (Cookie + Profile 双保险)"
     )
     parser.add_argument(
         "--proxy",
@@ -67,28 +68,33 @@ def parse_args():
     parser.add_argument(
         "--user-data-dir",
         default=os.environ.get("LINUXDO_USER_DATA_DIR") or str(DEFAULT_PROFILE_DIR),
-        help="浏览器用户数据目录，默认与主脚本共用",
+        help="浏览器用户数据目录",
     )
     parser.add_argument(
         "--login-url",
         default="https://linux.do/login",
-        help="登录页地址，默认 https://linux.do/login",
+        help="登录页地址",
     )
     parser.add_argument(
         "--check-url",
         default="https://linux.do",
-        help="登录成功后的检查地址，默认 https://linux.do",
+        help="检查登录状态地址",
     )
     parser.add_argument(
         "--timeout",
         type=int,
         default=600,
-        help="等待人工完成登录的最长秒数，默认 600",
+        help="等待人工登录超时时间（秒）",
     )
     parser.add_argument(
         "--keep-open",
         action="store_true",
-        help="初始化成功后保持浏览器打开，便于继续检查",
+        help="成功后保持浏览器打开",
+    )
+    parser.add_argument(
+        "--reset",
+        action="store_true",
+        help="强制重置旧 profile 和 Cookie，重新干净登录",
     )
     return parser.parse_args()
 
@@ -150,6 +156,17 @@ def main():
     debug_dir = Path(__file__).resolve().parent / "downloaded_files"
 
     log.info(f"用户数据目录: {user_data_dir}")
+
+    if args.reset:
+        log.info("--reset 模式：清理旧状态...")
+        from seleniumbase_uc import _cleanup_profile_locks
+        _cleanup_profile_locks(user_data_dir)
+        cookies_path = Path("browser_data") / "cookies.json"
+        if cookies_path.exists():
+            cookies_path.unlink()
+            log.ok("已删除旧 cookies.json")
+        log.ok("Profile 和 Cookie 已重置")
+
     log.info(
         f"本地状态目录: {'已存在' if profile_has_browser_state(user_data_dir) else '尚未发现'}"
     )
@@ -163,13 +180,14 @@ def main():
             proxy=args.proxy,
             user_data_dir=str(user_data_dir),
             window_size="1360,960",
+            logger=log,
         )
         log.ok("浏览器启动成功")
 
         page.get(args.check_url)
         time.sleep(2)
         if is_logged_in(page):
-            log.ok("检测到当前用户目录已具备有效登录态，无需再次初始化")
+            log.ok("已检测到有效登录态，无需再次初始化")
             if args.keep_open:
                 log.info("浏览器保持打开，按 Ctrl+C 结束")
                 while True:
@@ -181,8 +199,10 @@ def main():
         time.sleep(2)
 
         if wait_for_manual_login(page, args.check_url, args.timeout, log):
-            log.ok("登录成功，cookie / profile 已沉淀到本地目录")
-            log.ok(f"可复用目录: {user_data_dir}")
+            log.ok("登录成功，正在保存 Cookie...")
+            save_cookies(page.driver, Path("browser_data/cookies.json"))
+            log.ok("Cookie 保存成功！主脚本将优先使用 Cookie 登录（更稳定）")
+            log.ok(f"Profile 目录: {user_data_dir}")
             if args.keep_open:
                 log.info("浏览器保持打开，按 Ctrl+C 结束")
                 while True:
@@ -190,19 +210,19 @@ def main():
             sys.exit(0)
 
         html_path, png_path = dump_debug_artifacts(page, "bootstrap-login-timeout", debug_dir)
-        log.err("等待人工登录超时，未检测到有效登录态")
-        log.warn(f"已保存调试快照: {html_path.name}, {png_path.name}")
+        log.err("等待人工登录超时")
+        log.warn(f"调试快照已保存: {html_path.name}, {png_path.name}")
         sys.exit(1)
 
     except KeyboardInterrupt:
         log.warn("用户中断初始化流程")
         sys.exit(1)
     except Exception as e:
-        log.err(f"初始化登录态失败: {e}")
+        log.err(f"初始化失败: {e}")
         if page:
             try:
-                html_path, png_path = dump_debug_artifacts(page, "bootstrap-login-exception", debug_dir)
-                log.warn(f"已保存调试快照: {html_path.name}, {png_path.name}")
+                html_path, png_path = dump_debug_artifacts(page, "bootstrap-exception", debug_dir)
+                log.warn(f"调试快照: {html_path.name}")
             except Exception:
                 pass
         sys.exit(1)

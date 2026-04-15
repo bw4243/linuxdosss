@@ -1,0 +1,14 @@
+base_url: "https://linux.do"
+username: "your_username"
+password: "your_password"
+headless: false
+manual_login: true
+proxy: null
+categories:
+  - name: "新手区"
+    url: "/c/newbie/6"
+  - name: "最新"
+    url: "/latest"
+max_topics_per_category: 5
+challenge_wait_time: 4.0
+challenge_max_retries: 3
