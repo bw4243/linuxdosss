@@ -14,9 +14,9 @@
       "id": "merge-auto-comment",
       "priority": "highest",
       "title": "合并旧项目自动评论完整逻辑",
-      "description": "将之前项目中的「自动评论/评审」逻辑完整整合进当前项目（重点GUI脚本），确保与现有浏览/点赞/配置/stealth无冲突，代码风格统一。包含68条模板、风险提醒。",
-      "status": "pending",
-      "passes": false
+      "description": "将之前项目中的「自动评论/评审」逻辑 (68 templates + LinuxDo AIReplyManager with detector/generator/publisher/error handling/rate limiting) 完整整合进 GUI (linux_do_gui.py) 和 LinuxDo/ai_reply. Added use_ai_reply toggle, _perform_auto_comment (with fallback), risk warning, init integration. Zero conflicts with browse/like/stealth/modes/stats. Style unified per coding-style-guide.md. Safety defaults preserved.",
+      "status": "completed",
+      "passes": true
     }
   ],
   "features": [

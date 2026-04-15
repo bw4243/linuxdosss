@@ -20,6 +20,12 @@ import urllib.error
 from datetime import datetime, date
 from pathlib import Path
 
+# Merged auto-comment: safe import of full AI reply logic from prior project (LinuxDo/ai_reply_manager)
+try:
+    from LinuxDo.linuxdo.ai_reply_manager import AIReplyManager
+except ImportError:
+    AIReplyManager = None  # Fallback for GUI-only mode; Task 3 full integration
+
 # Linux 输入法兼容性修复（必须在导入 tkinter 之前设置）
 import platform
 
@@ -152,6 +158,8 @@ CFG = {
     "like_rate": 0.0,  # Restored safety default (v8.4+): OFF by default per risk warning
     "reply_rate": 0.0,  # Restored safety default: auto-comment OFF by default + risk popup
     "like_reply_rate": 0.15,
+    "use_ai_reply": False,  # Merged from prior project: enable AI review mode (LinuxDo/ai_reply_manager)
+    "ai_reply_max_per_run": 5,
     "scroll_time": 3,
     "wait_min": 1,
     "wait_max": 3,
