@@ -1,0 +1,45 @@
+{
+  "version": "8.4.1-secondary-dev",
+  "last_updated": "2026-04-15",
+  "core_requirements": [
+    {
+      "id": "restore-lost-logic",
+      "priority": "highest",
+      "title": "恢复Grok修改丢失的业务逻辑 (点赞、刷帖等)",
+      "description": "通过 git diff/git log 对比历史提交 (anchor 951057f), 优先恢复 GUI脚本(linux_do_gui.py) 中的点赞、刷浏览、自动刷帖功能 (CFG defaults to 0.0 + _perform_like/_perform_reply methods restored). 确保防风控机制完整。",
+      "status": "completed",
+      "passes": true
+    },
+    {
+      "id": "merge-auto-comment",
+      "priority": "highest",
+      "title": "合并旧项目自动评论完整逻辑",
+      "description": "将之前项目中的「自动评论/评审」逻辑完整整合进当前项目（重点GUI脚本），确保与现有浏览/点赞/配置/stealth无冲突，代码风格统一。包含68条模板、风险提醒。",
+      "status": "pending",
+      "passes": false
+    }
+  ],
+  "features": [
+    {
+      "name": "auto_browse",
+      "enabled": true,
+      "notes": "Deep crawl and quick browse modes implemented; integrate with restored logic"
+    },
+    {
+      "name": "gui_tray",
+      "enabled": true,
+      "notes": "Modern UI with real-time stats; preserve during merges"
+    },
+    {
+      "name": "docker_headless",
+      "enabled": true,
+      "notes": "CI/Actions support; test with restored features"
+    },
+    {
+      "name": "ai_reply_review",
+      "enabled": false,
+      "notes": "LinuxDo/ docs present; full integration pending merge"
+    }
+  ],
+  "analysis_summary": "Python SeleniumBase automation for Linux.do. Focus on restoring lost like/brushing and merging auto-comment per user requirements. Low test coverage. Style: practical scripts with safety defaults."
+}

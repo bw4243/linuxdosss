@@ -149,8 +149,8 @@ CFG = {
     "proxy": "127.0.0.1:7897",
     "base": "https://linux.do",
     "connect": "https://connect.linux.do",
-    "like_rate": 0.3,
-    "reply_rate": 0.05,
+    "like_rate": 0.0,  # Restored safety default (v8.4+): OFF by default per risk warning
+    "reply_rate": 0.0,  # Restored safety default: auto-comment OFF by default + risk popup
     "like_reply_rate": 0.15,
     "scroll_time": 3,
     "wait_min": 1,
