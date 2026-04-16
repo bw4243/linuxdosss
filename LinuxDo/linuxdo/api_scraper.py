@@ -1,0 +1,1379 @@
+import asyncio
+import json
+import logging
+import os
+import random
+import re
+import time
+from dataclasses import dataclass
+from typing import List, Tuple, Dict, Any, Optional
+from urllib.parse import urljoin, urlparse
+
+from curl_cffi import requests
+from bs4 import BeautifulSoup
+
+from .config import cfg
+from .validators import sanitize_title, validate_url, ValidationError, validate_batch_size
+from .cookie_manager import CookieManager
+from .monitor_source_parser import MonitorSource, EndpointCandidate, build_candidate_urls
+
+try:
+    from .structured_logging import get_logger, log_scraping_result
+    log = get_logger(__name__)
+except ImportError:
+    log = logging.getLogger(__name__)
+    log_scraping_result = None
+
+
+@dataclass
+class Reply:
+    """Represents a reply/post in a topic."""
+    user_id: int
+    username: str
+    content: str
+    created_at: str
+
+
+@dataclass
+class TopicContent:
+    """Represents the complete content of a topic including replies."""
+    topic_id: int
+    title: str
+    content: str
+    replies: List[Reply]
+    reply_count: int
+
+
+class LinuxDoAPIClient:
+    """Linux.do API client using curl_cffi for Cloudflare bypass."""
+    
+    def __init__(self):
+        self.session = None
+        self.base_url = cfg.base_url.rstrip('/')
+        self.headers = {
+            'User-Agent': cfg.user_agent,
+            'Accept': 'application/json, text/html, */*',
+            'Accept-Language': cfg.accept_language or 'zh-CN,zh;q=0.9,en;q=0.8',
+            'Accept-Encoding': 'gzip, deflate, br',
+            'Connection': 'keep-alive',
+            'Upgrade-Insecure-Requests': '1',
+            'Sec-Fetch-Dest': 'document',
+            'Sec-Fetch-Mode': 'navigate',
+            'Sec-Fetch-Site': 'none',
+            'Cache-Control': 'max-age=0'
+        }
+        self.cookie_manager = CookieManager()
+        self.cookies = self.cookie_manager.load_cookies()
+        self.csrf_token = None
+        
+        # Circuit breaker state for rate limiting
+        self._circuit_breaker_failures = 0
+        self._circuit_breaker_opened_at = None
+        self._circuit_breaker_threshold = 3  # Open after 3 consecutive failures
+        self._circuit_breaker_timeout = 300  # 5 minutes cooldown
+        
+    def _create_session(self) -> requests.Session:
+        """Create a new curl_cffi session with proper configuration."""
+        session = requests.Session()
+        
+        # Configure proxy if provided
+        if cfg.proxy_server:
+            proxies = {
+                'http': cfg.proxy_server,
+                'https': cfg.proxy_server
+            }
+            session.proxies.update(proxies)
+            
+        return session
+    
+    async def _human_pause(self, min_ms: int = 200, max_ms: int = 600) -> None:
+        """Simulate human-like delays."""
+        await asyncio.sleep(random.uniform(min_ms / 1000.0, max_ms / 1000.0))
+    
+    def _check_circuit_breaker(self) -> bool:
+        """Check if circuit breaker is open (cooldown period active)."""
+        if self._circuit_breaker_opened_at is None:
+            return False
+        
+        # Check if cooldown period has elapsed
+        elapsed = time.time() - self._circuit_breaker_opened_at
+        if elapsed >= self._circuit_breaker_timeout:
+            # Reset circuit breaker
+            log.info("Circuit breaker cooldown elapsed, resetting", 
+                    failures=self._circuit_breaker_failures,
+                    cooldown_seconds=self._circuit_breaker_timeout)
+            self._circuit_breaker_failures = 0
+            self._circuit_breaker_opened_at = None
+            return False
+        
+        # Still in cooldown
+        remaining = self._circuit_breaker_timeout - elapsed
+        log.warning("Circuit breaker is open (cooldown active)", 
+                   remaining_seconds=int(remaining),
+                   failures=self._circuit_breaker_failures)
+        return True
+    
+    def _record_failure(self, status_code: int) -> None:
+        """Record a failure and potentially open circuit breaker."""
+        self._circuit_breaker_failures += 1
+        
+        if self._circuit_breaker_failures >= self._circuit_breaker_threshold:
+            self._circuit_breaker_opened_at = time.time()
+            log.error("Circuit breaker opened due to repeated failures",
+                     failures=self._circuit_breaker_failures,
+                     status_code=status_code,
+                     cooldown_seconds=self._circuit_breaker_timeout)
+    
+    def _record_success(self) -> None:
+        """Record a successful request and reset failure counter."""
+        if self._circuit_breaker_failures > 0:
+            log.info("Request succeeded, resetting failure counter",
+                    previous_failures=self._circuit_breaker_failures)
+            self._circuit_breaker_failures = 0
+            self._circuit_breaker_opened_at = None
+    
+    def _make_request(self, method: str, url: str, **kwargs) -> requests.Response:
+        """Make HTTP request with curl_cffi and proper error handling."""
+        # Check circuit breaker before making request
+        if self._check_circuit_breaker():
+            # Return a synthetic 503 response to indicate service unavailable
+            class CircuitBreakerResponse:
+                status_code = 503
+                text = "Circuit breaker is open - too many recent failures"
+                content = b""
+                def raise_for_status(self):
+                    pass
+            return CircuitBreakerResponse()
+        
+        if not self.session:
+            self.session = self._create_session()
+            
+        # Merge headers
+        headers = self.headers.copy()
+        if 'headers' in kwargs:
+            headers.update(kwargs.pop('headers'))
+        
+        # Add CSRF token if available
+        if self.csrf_token and method.upper() in ['POST', 'PUT', 'PATCH', 'DELETE']:
+            headers['X-CSRF-Token'] = self.csrf_token
+            
+        kwargs['headers'] = headers
+        kwargs['cookies'] = self.cookies
+        kwargs['timeout'] = cfg.nav_timeout_ms / 1000
+        # Allow overriding impersonation to match how cf_clearance was minted
+        try:
+            imp = os.getenv('CURL_IMPERSONATE', 'chrome120')
+        except Exception:
+            imp = 'chrome120'
+        if imp:
+            kwargs['impersonate'] = imp  # Important for Cloudflare bypass
+        
+        try:
+            response = self.session.request(method, url, **kwargs)
+            
+            # Update cookies with proper type conversion
+            if response.cookies:
+                # Convert to dict to ensure compatibility across different implementations
+                if hasattr(response.cookies, 'get_dict'):
+                    # RequestsCookieJar has get_dict method
+                    cookies_dict = response.cookies.get_dict()
+                elif hasattr(response.cookies, 'items'):
+                    # Convert to dict if it has items() method
+                    cookies_dict = dict(response.cookies.items())
+                else:
+                    # Fallback: try direct dict conversion
+                    cookies_dict = dict(response.cookies)
+                
+                self.cookies.update(cookies_dict)
+                # Save updated cookies
+                self.cookie_manager.save_cookies(self.cookies)
+
+            # Auto-refresh via CDP on 401/403 (Cloudflare/expired cookies)
+            if response.status_code in (401, 403):
+                self._record_failure(response.status_code)
+                
+                # Try CDP refresh if not in cooldown
+                if not self._check_circuit_breaker() and self._refresh_cookies_via_cdp():
+                    # Retry once with refreshed cookies
+                    kwargs['cookies'] = self.cookies
+                    response2 = self.session.request(method, url, **kwargs)
+                    
+                    # Check if retry succeeded
+                    if response2.status_code < 400:
+                        self._record_success()
+                    
+                    return response2
+            elif response.status_code == 429:
+                # Rate limited
+                self._record_failure(429)
+                log.warning("Rate limited by API", status_code=429, url=url)
+            elif response.status_code < 400:
+                # Successful request
+                self._record_success()
+            
+            return response
+            
+        except Exception as e:
+            msg = str(e)
+            # Fallbacks for curl_cffi option errors (e.g., unsupported impersonate)
+            if ('CurlOpt.URL' in msg) or ('Failed to set error buffer' in msg) or ('impersonate' in msg):
+                for fallback in ('chrome120', None):
+                    try:
+                        alt_kwargs = dict(kwargs)
+                        if fallback:
+                            alt_kwargs['impersonate'] = fallback
+                        else:
+                            alt_kwargs.pop('impersonate', None)
+                        response = self.session.request(method, url, **alt_kwargs)
+                        if response.cookies:
+                            if hasattr(response.cookies, 'get_dict'):
+                                cookies_dict = response.cookies.get_dict()
+                            elif hasattr(response.cookies, 'items'):
+                                cookies_dict = dict(response.cookies.items())
+                            else:
+                                cookies_dict = dict(response.cookies)
+                            self.cookies.update(cookies_dict)
+                            self.cookie_manager.save_cookies(self.cookies)
+                        return response
+                    except Exception:
+                        continue
+            log.error(f"Request failed: {e}")
+            raise
+
+    def _refresh_cookies_via_cdp(self) -> bool:
+        """Try to refresh cookies via CDP fallback (reads from running Chrome).
+
+        Returns True if new cookies were imported and saved.
+        """
+        try:
+            from .chrome_cookie_sync import _load_from_cdp
+        except Exception as e:
+            log.debug(f"CDP module not available: {e}")
+            return False
+
+        try:
+            c = _load_from_cdp('linux.do')
+            if not c:
+                log.warning("CDP refresh returned no cookies. Ensure Chrome is started with --remote-debugging-port=9222 or close Chrome and retry.")
+                return False
+            # Merge only relevant cookies
+            important = ['_t', '_forum_session', 'cf_clearance']
+            selected = {k: v for k, v in c.items() if k in important}
+            if not selected:
+                selected = c
+            self.cookies.update(selected)
+            self.cookie_manager.save_cookies(self.cookies)
+            log.info("Refreshed cookies via CDP", imported=list(selected.keys()))
+            return True
+        except Exception as e:
+            log.warning(f"CDP refresh failed: {e}")
+            return False
+    
+    def get_csrf_token(self, url: Optional[str] = None) -> Optional[str]:
+        """Obtain CSRF token using Discourse-friendly methods.
+
+        Strategy:
+        1) Try JSON endpoints with XHR headers: /session/csrf.json then /session/csrf
+        2) Fallback to parsing meta[name="csrf-token"] from provided URL
+        3) Final fallback: parse homepage meta/script
+        """
+        base = self.base_url.rstrip('/')
+
+        # Common headers to mimic XHR from the site
+        xhr_headers = {
+            'Accept': 'application/json, text/plain, */*',
+            'X-Requested-With': 'XMLHttpRequest',
+            'Referer': base,
+            'Origin': base,
+        }
+
+        # 1) JSON endpoints
+        try:
+            for ep in ('session/csrf.json', 'session/csrf'):
+                csrf_api = urljoin(base + '/', ep)
+                resp = self._make_request('GET', csrf_api, headers=xhr_headers)
+                if resp.status_code == 200:
+                    token = None
+                    # Prefer JSON body
+                    try:
+                        data = resp.json()
+                        token = data.get('csrf') or data.get('csrf_token')
+                    except Exception:
+                        # Fallback: regex in text
+                        try:
+                            m = re.search(r'"csrf"\s*:\s*"([^"]+)"', resp.text)
+                            if m:
+                                token = m.group(1)
+                        except Exception:
+                            pass
+                    if token:
+                        self.csrf_token = token
+                        return self.csrf_token
+        except Exception as e:
+            log.debug(f"CSRF JSON endpoint failed: {e}")
+
+        # 2) Parse from provided URL (e.g., topic page)
+        target_url = url
+        if target_url:
+            try:
+                response = self._make_request('GET', target_url, headers={'Referer': base, 'Origin': base})
+                response.raise_for_status()
+                soup = BeautifulSoup(response.text, 'lxml')
+                csrf_meta = soup.find('meta', {'name': 'csrf-token'})
+                if csrf_meta:
+                    self.csrf_token = csrf_meta.get('content')
+                    return self.csrf_token
+                for script in soup.find_all('script'):
+                    if script.string and 'csrf' in script.string.lower():
+                        match = re.search(r'"csrf[_-]?token?"?\s*:\s*"([^"]+)"', script.string, re.IGNORECASE)
+                        if match:
+                            self.csrf_token = match.group(1)
+                            return self.csrf_token
+            except Exception as e:
+                log.debug(f"Parsing CSRF from target URL failed: {e}")
+
+        # 3) Parse from homepage as last resort
+        try:
+            response = self._make_request('GET', base, headers={'Referer': base, 'Origin': base})
+            response.raise_for_status()
+            soup = BeautifulSoup(response.text, 'lxml')
+            csrf_meta = soup.find('meta', {'name': 'csrf-token'})
+            if csrf_meta:
+                self.csrf_token = csrf_meta.get('content')
+                return self.csrf_token
+            for script in soup.find_all('script'):
+                if script.string and 'csrf' in script.string.lower():
+                    match = re.search(r'"csrf[_-]?token?"?\s*:\s*"([^"]+)"', script.string, re.IGNORECASE)
+                    if match:
+                        self.csrf_token = match.group(1)
+                        return self.csrf_token
+        except Exception as e:
+            log.warning(f"Failed to get CSRF token: {e}")
+
+        return None
+    
+    def check_login_status(self, require_cf_clearance: bool = False) -> bool:
+        """Check if user is logged in.
+
+        Primary: /session/current.json (if available) indicates login with user info.
+        Fallbacks: if endpoint is missing (404) or blocked, rely on presence of
+        both '_t' and '_forum_session' cookies. Missing ``cf_clearance`` alone
+        must not invalidate an otherwise authenticated session.
+        """
+        has_core_auth = self.has_valid_auth_cookies(require_cf_clearance=False)
+        if not has_core_auth:
+            log.warning("Missing core auth cookies (_t/_forum_session) during login status check")
+            return False
+
+        if require_cf_clearance and not (self.cookies or {}).get('cf_clearance'):
+            log.info("未检测到 cf_clearance，但仍继续通过 session/current.json 与现有恢复逻辑验证登录状态")
+        try:
+            session_url = urljoin(self.base_url.rstrip('/') + '/', 'session/current.json')
+            headers = {
+                'Accept': 'application/json, text/plain, */*',
+                'X-Requested-With': 'XMLHttpRequest',
+                'Referer': self.base_url.rstrip('/'),
+                'Origin': self.base_url.rstrip('/'),
+            }
+            response = self._make_request('GET', session_url, headers=headers)
+
+            if response.status_code == 200:
+                try:
+                    data = response.json()
+                    if data.get('user') or data.get('current_user_id'):
+                        log.debug("Login status verified via /session/current.json")
+                        return has_core_auth
+                except Exception:
+                    pass
+                # 200 但无用户字段，视为未登录
+                return has_core_auth
+
+            # 若 404 或其他非 200，很多站未开放该端点；退回按 cookie 判断
+            if response.status_code in (401, 403):
+                # 认证被挡，按 cookie 猜测
+                return has_core_auth
+            if response.status_code == 404:
+                return has_core_auth
+            return has_core_auth
+
+        except Exception as e:
+            log.warning(f"Login status check failed, falling back to cookie presence: {e}")
+            return has_core_auth
+    
+    def get_latest_topics_api(self) -> List[Dict[str, Any]]:
+        """Fetch latest topics using Discourse API."""
+        try:
+            # Try the Discourse API endpoint first
+            api_url = f"{self.base_url}/latest.json"
+            response = self._make_request('GET', api_url)
+            
+            if response.status_code == 200:
+                data = response.json()
+                topics = data.get('topic_list', {}).get('topics', [])
+                return topics
+                
+        except Exception as e:
+            log.debug(f"API endpoint failed: {e}")
+            
+        return []
+    
+    def get_topics_from_html(self, url: Optional[str] = None) -> List[Tuple[str, str, Optional[int], Optional[str], Optional[int]]]:
+        """
+        Fallback: scrape topics from HTML when API is not available.
+        
+        Args:
+            url: Optional specific URL to scrape. If None, uses base_url.
+            
+        Returns:
+            List of tuples: (title, url, topic_id, created_at, author_user_id)
+            Note: HTML parsing cannot reliably extract topic_id, created_at, or author_user_id,
+                  so these will be None or extracted from URL when possible.
+        """
+        try:
+            target_url = url if url else self.base_url
+            response = self._make_request('GET', target_url)
+            response.raise_for_status()
+            
+            soup = BeautifulSoup(response.text, 'lxml')
+            topics = []
+            
+            # Look for topic links in various selectors
+            selectors = [
+                'a.raw-topic-link',
+                'a.title',
+                'a[href*="/t/"]',
+                '.topic-list a[href*="/t/"]',
+                '#topic-list a[href*="/t/"]'
+            ]
+            
+            for selector in selectors:
+                links = soup.select(selector)
+                if links:
+                    log.debug(f"Found {len(links)} links with selector: {selector}")
+                    break
+            else:
+                # Fallback to all links containing /t/
+                links = soup.find_all('a', href=re.compile(r'/t/'))
+                log.debug(f"Fallback: found {len(links)} topic links")
+            
+            for link in links:
+                try:
+                    href = link.get('href')
+                    title = link.get_text(strip=True)
+                    
+                    if not href or not title:
+                        continue
+                        
+                    # Skip obvious non-topic links
+                    if not re.search(r'/t/[^/]+/\d+', href):
+                        continue
+                        
+                    # Clean and validate title
+                    title = sanitize_title(title)
+                    if not title or len(title) < 6:
+                        continue
+                        
+                    # Convert relative URLs to absolute
+                    if href.startswith('/'):
+                        full_url = self.base_url + href
+                    else:
+                        full_url = href
+                        
+                    # Validate URL
+                    full_url = validate_url(full_url, allowed_domains=['linux.do'])
+                    
+                    # Try to extract topic_id from URL
+                    topic_id = None
+                    topic_id_match = re.search(r'/t/[^/]+/(\d+)', full_url)
+                    if topic_id_match:
+                        topic_id = int(topic_id_match.group(1))
+                    
+                    # HTML抓取无法获取created_at和author_user_id，使用None
+                    topics.append((title, full_url, topic_id, None, None))
+                    
+                except (ValidationError, Exception):
+                    continue
+                    
+            return topics
+            
+        except Exception as e:
+            log.error(f"Failed to scrape HTML from {url if url else 'base_url'}: {e}")
+            return []
+    
+    async def fetch_topic_content(self, topic_id: int) -> Optional[TopicContent]:
+        """
+        Fetch complete topic content including the main post and all replies.
+        
+        Args:
+            topic_id: The ID of the topic to fetch
+            
+        Returns:
+            TopicContent object with topic details and replies, or None if failed
+        """
+        try:
+            # Add human-like delay
+            await self._human_pause(200, 500)
+            
+            # Fetch topic details using Discourse API with retry mechanism
+            api_url = f"{self.base_url}/t/{topic_id}.json"
+            response = await self._retry_request('GET', api_url)
+            
+            if not response or response.status_code != 200:
+                log.warning(f"Failed to fetch topic {topic_id}: HTTP {response.status_code if response else 'No response'}")
+                return None
+                
+            data = response.json()
+            
+            # Extract topic information
+            title = data.get('title', '')
+            topic_id = data.get('id', topic_id)
+            
+            # Get the main post content (first post)
+            posts_stream = data.get('post_stream', {})
+            posts = posts_stream.get('posts', [])
+            
+            if not posts:
+                log.warning(f"No posts found for topic {topic_id}")
+                return None
+                
+            # First post is the main topic content
+            main_post = posts[0]
+            content = main_post.get('cooked', '')  # HTML content
+            
+            # Convert HTML to plain text for content
+            if content:
+                soup = BeautifulSoup(content, 'lxml')
+                content = soup.get_text(strip=True)
+            
+            # Get all replies (excluding the first post which is the main content)
+            replies = []
+            for post in posts[1:]:  # Skip first post (main content)
+                try:
+                    reply = self._parse_post_to_reply(post)
+                    if reply:
+                        replies.append(reply)
+                except Exception as e:
+                    log.debug(f"Failed to parse reply in topic {topic_id}: {e}")
+                    continue
+            
+            # Check if there are more posts to fetch (pagination)
+            stream = posts_stream.get('stream', [])
+            loaded_posts = len(posts)
+            total_posts = len(stream)
+            
+            if loaded_posts < total_posts:
+                # Fetch remaining posts
+                remaining_replies = await self._fetch_remaining_posts(topic_id, posts, stream)
+                replies.extend(remaining_replies)
+            
+            reply_count = len(replies)
+            
+            log.info(f"Successfully fetched topic {topic_id}: '{title}' with {reply_count} replies")
+            
+            return TopicContent(
+                topic_id=topic_id,
+                title=title,
+                content=content,
+                replies=replies,
+                reply_count=reply_count
+            )
+            
+        except Exception as e:
+            log.error(f"Failed to fetch topic content for {topic_id}: {e}")
+            return None
+    
+    async def fetch_topic_replies(self, topic_id: int) -> List[Reply]:
+        """
+        Fetch all replies for a specific topic.
+        
+        Args:
+            topic_id: The ID of the topic
+            
+        Returns:
+            List of Reply objects
+        """
+        topic_content = await self.fetch_topic_content(topic_id)
+        if topic_content:
+            return topic_content.replies
+        return []
+    
+    def _parse_post_to_reply(self, post: Dict[str, Any]) -> Optional[Reply]:
+        """
+        Parse a post dictionary into a Reply object.
+        
+        Args:
+            post: Post data from Discourse API
+            
+        Returns:
+            Reply object or None if parsing fails
+        """
+        try:
+            user_id = post.get('user_id')
+            username = post.get('username', '')
+            created_at = post.get('created_at', '')
+            cooked_content = post.get('cooked', '')
+            
+            if not user_id or not username:
+                return None
+            
+            # Convert HTML content to plain text
+            content = ''
+            if cooked_content:
+                soup = BeautifulSoup(cooked_content, 'lxml')
+                content = soup.get_text(strip=True)
+            
+            return Reply(
+                user_id=user_id,
+                username=username,
+                content=content,
+                created_at=created_at
+            )
+            
+        except Exception as e:
+            log.debug(f"Failed to parse post to reply: {e}")
+            return None
+    
+    async def _fetch_remaining_posts(self, topic_id: int, existing_posts: List[Dict], stream: List[int]) -> List[Reply]:
+        """
+        Fetch remaining posts that weren't included in the initial response.
+        
+        Args:
+            topic_id: The topic ID
+            existing_posts: Posts already fetched
+            stream: List of all post IDs in the topic
+            
+        Returns:
+            List of additional Reply objects
+        """
+        replies = []
+        existing_post_ids = {post.get('id') for post in existing_posts}
+        missing_post_ids = [post_id for post_id in stream if post_id not in existing_post_ids]
+        
+        if not missing_post_ids:
+            return replies
+        
+        log.debug(f"Fetching {len(missing_post_ids)} additional posts for topic {topic_id}")
+        
+        # Discourse API allows fetching specific posts
+        # We'll fetch them in batches to avoid overwhelming the server
+        batch_size = 20  # Reasonable batch size
+        
+        for i in range(0, len(missing_post_ids), batch_size):
+            batch_ids = missing_post_ids[i:i + batch_size]
+            
+            try:
+                # Add delay between batches
+                if i > 0:
+                    await self._human_pause(300, 800)
+                
+                # Fetch posts by IDs with retry mechanism
+                post_ids_str = ','.join(map(str, batch_ids))
+                api_url = f"{self.base_url}/t/{topic_id}/posts.json?post_ids[]={post_ids_str}"
+                
+                response = await self._retry_request('GET', api_url)
+                
+                if response and response.status_code == 200:
+                    data = response.json()
+                    posts = data.get('post_stream', {}).get('posts', [])
+                    
+                    for post in posts:
+                        # Skip the first post (main content) if it appears in batches
+                        if post.get('post_number', 0) == 1:
+                            continue
+                            
+                        reply = self._parse_post_to_reply(post)
+                        if reply:
+                            replies.append(reply)
+                            
+                else:
+                    log.warning(f"Failed to fetch post batch for topic {topic_id}: HTTP {response.status_code if response else 'No response'}")
+                    
+            except Exception as e:
+                log.warning(f"Failed to fetch post batch for topic {topic_id}: {e}")
+                continue
+        
+        log.debug(f"Fetched {len(replies)} additional replies for topic {topic_id}")
+        return replies
+    
+    async def _retry_request(self, method: str, url: str, max_retries: int = 3, **kwargs) -> Optional[requests.Response]:
+        """
+        Make HTTP request with retry mechanism.
+        
+        Args:
+            method: HTTP method
+            url: Request URL
+            max_retries: Maximum number of retry attempts
+            **kwargs: Additional request parameters
+            
+        Returns:
+            Response object or None if all retries failed
+        """
+        for attempt in range(max_retries + 1):
+            try:
+                if attempt > 0:
+                    # Exponential backoff
+                    delay = min(2 ** attempt, 10)  # Cap at 10 seconds
+                    await asyncio.sleep(delay)
+                    log.debug(f"Retrying request (attempt {attempt + 1}/{max_retries + 1}): {url}")
+                
+                response = self._make_request(method, url, **kwargs)
+                
+                # Consider 2xx status codes as success
+                if 200 <= response.status_code < 300:
+                    return response
+                elif response.status_code == 429:  # Rate limited
+                    log.warning(f"Rate limited, waiting before retry: {url}")
+                    if attempt == max_retries:
+                        return response  # Return the rate limited response after all retries
+                    await asyncio.sleep(5)
+                    continue
+                else:
+                    log.warning(f"Request failed with status {response.status_code}: {url}")
+                    if attempt == max_retries:
+                        return response  # Return the last response even if failed
+                    
+            except Exception as e:
+                log.warning(f"Request attempt {attempt + 1} failed: {e}")
+                if attempt == max_retries:
+                    log.error(f"All retry attempts failed for: {url}")
+                    return None
+                    
+        return None
+
+    def fetch_source_topics(self, source: MonitorSource) -> Tuple[List[Tuple[int, str, str, Optional[int], Optional[str], str]], str]:
+        """
+        Fetch topics from a specific source with JSON/HTML fallback strategy.
+        
+        This function implements the unified 6-tuple output format for multi-source monitoring.
+        It tries JSON API endpoints first, then falls back to HTML parsing if JSON fails.
+        
+        Args:
+            source: MonitorSource object specifying what to fetch
+            
+        Returns:
+            Tuple of (topics_list, fetch_method):
+            - topics_list: List of 6-tuples: (topic_id, url, title, author_user_id, created_at, site)
+              - topic_id: Discourse topic ID (int)
+              - url: Full URL to the topic (str)
+              - title: Topic title (str)
+              - author_user_id: Original poster's user ID (Optional[int], None if unavailable)
+              - created_at: Topic creation timestamp (Optional[str], None if unavailable)
+              - site: Site identifier, e.g., "linux.do" (str)
+            - fetch_method: Method used to fetch ("json", "html", or "failed")
+            
+        Examples:
+            >>> source = MonitorSource(key="latest", type="latest", value=None, interval_minutes=10)
+            >>> topics, method = client.fetch_source_topics(source)
+            >>> topics[0]
+            (12345, "https://linux.do/t/example/12345", "Example Topic", 42, "2024-01-01T00:00:00Z", "linux.do")
+            >>> method
+            "json"
+        """
+        site = urlparse(self.base_url).netloc or "linux.do"
+        topics = []
+        fetch_method = "failed"
+        
+        # Build candidate URLs with priority order
+        candidates = build_candidate_urls(source, self.base_url)
+        
+        log.debug(f"Fetching topics for source '{source.key}' with {len(candidates)} candidate endpoints")
+        
+        # Try each candidate endpoint in priority order
+        for candidate in candidates:
+            try:
+                if candidate.endpoint_type == "json":
+                    # Try JSON API endpoint
+                    log.debug(f"Trying JSON endpoint: {candidate.url}")
+                    response = self._make_request('GET', candidate.url)
+                    
+                    if response.status_code == 200:
+                        try:
+                            data = response.json()
+                            topics = self._parse_json_topics(data, site)
+                            
+                            if topics:
+                                fetch_method = "json"
+                                log.info(f"Successfully fetched {len(topics)} topics from JSON endpoint: {candidate.url}")
+                                return topics, fetch_method
+                            else:
+                                log.debug(f"JSON endpoint returned no topics: {candidate.url}")
+                                
+                        except (json.JSONDecodeError, KeyError) as e:
+                            log.debug(f"Failed to parse JSON from {candidate.url}: {e}")
+                            continue
+                    else:
+                        log.debug(f"JSON endpoint returned status {response.status_code}: {candidate.url}")
+                        
+                elif candidate.endpoint_type == "html":
+                    # Try HTML parsing
+                    log.debug(f"Trying HTML endpoint: {candidate.url}")
+                    html_topics = self.get_topics_from_html(candidate.url)
+                    
+                    if html_topics:
+                        # Convert HTML format to 6-tuple format
+                        topics = self._convert_html_to_6tuple(html_topics, site)
+                        
+                        if topics:
+                            fetch_method = "html"
+                            log.info(f"Successfully fetched {len(topics)} topics from HTML endpoint: {candidate.url}")
+                            return topics, fetch_method
+                        else:
+                            log.debug(f"HTML endpoint returned no valid topics: {candidate.url}")
+                    else:
+                        log.debug(f"HTML endpoint returned no topics: {candidate.url}")
+                        
+            except Exception as e:
+                log.debug(f"Failed to fetch from {candidate.url}: {e}")
+                continue
+        
+        # If all candidates failed
+        log.warning(f"All {len(candidates)} candidate endpoints failed for source '{source.key}'")
+        return [], fetch_method
+    
+    def _parse_json_topics(self, data: Dict[str, Any], site: str) -> List[Tuple[int, str, str, Optional[int], Optional[str], str]]:
+        """
+        Parse JSON API response into 6-tuple format.
+        
+        Args:
+            data: JSON response data from Discourse API
+            site: Site identifier
+            
+        Returns:
+            List of 6-tuples: (topic_id, url, title, author_user_id, created_at, site)
+        """
+        topics = []
+        
+        # Extract topics from various possible JSON structures
+        topic_list = data.get('topic_list', {}).get('topics', [])
+        
+        if not topic_list:
+            # Try alternative structure
+            topic_list = data.get('topics', [])
+        
+        for topic in topic_list:
+            try:
+                topic_id = topic.get('id')
+                title = topic.get('title', '').strip()
+                slug = topic.get('slug', '')
+                created_at = topic.get('created_at')
+                
+                if not topic_id or not title:
+                    continue
+                
+                # Extract author user_id
+                author_user_id = None
+                posters = topic.get('posters', [])
+                
+                # Look for original poster
+                for poster in posters:
+                    description = poster.get('description', '')
+                    if description and '原始发帖人' in description:
+                        user_id = poster.get('user_id')
+                        if user_id:
+                            author_user_id = user_id
+                            break
+                
+                # Fallback to first valid poster
+                if not author_user_id and posters:
+                    for poster in posters:
+                        user_id = poster.get('user_id')
+                        if user_id:
+                            author_user_id = user_id
+                            break
+                
+                # Construct URL
+                if slug:
+                    url = f"{self.base_url}/t/{slug}/{topic_id}"
+                else:
+                    url = f"{self.base_url}/t/{topic_id}"
+                
+                # Validate and clean title
+                title = sanitize_title(title)
+                if not title or len(title) < 6:
+                    continue
+                
+                # Validate URL
+                url = validate_url(url, allowed_domains=['linux.do'])
+                
+                # Add to results as 6-tuple
+                topics.append((topic_id, url, title, author_user_id, created_at, site))
+                
+            except (ValidationError, Exception) as e:
+                log.debug(f"Failed to parse topic from JSON: {e}")
+                continue
+        
+        return topics
+    
+    def _convert_html_to_6tuple(
+        self, 
+        html_topics: List[Tuple[str, str, Optional[int], Optional[str], Optional[int]]], 
+        site: str
+    ) -> List[Tuple[int, str, str, Optional[int], Optional[str], str]]:
+        """
+        Convert HTML parsing results to 6-tuple format.
+        
+        Args:
+            html_topics: List of tuples from get_topics_from_html: (title, url, topic_id, created_at, author_user_id)
+            site: Site identifier
+            
+        Returns:
+            List of 6-tuples: (topic_id, url, title, author_user_id, created_at, site)
+            Note: topic_id will be 0 if not extractable from URL
+        """
+        topics = []
+        
+        for html_topic in html_topics:
+            try:
+                title, url, topic_id, created_at, author_user_id = html_topic
+                
+                # If topic_id wasn't extracted, try one more time from URL
+                if topic_id is None:
+                    topic_id_match = re.search(r'/t/[^/]+/(\d+)', url)
+                    if topic_id_match:
+                        topic_id = int(topic_id_match.group(1))
+                    else:
+                        # Use 0 as placeholder if we can't extract topic_id
+                        # This allows the topic to be processed but may cause issues downstream
+                        log.warning(f"Could not extract topic_id from URL: {url}")
+                        topic_id = 0
+                
+                # Reorder to 6-tuple format: (topic_id, url, title, author_user_id, created_at, site)
+                topics.append((topic_id, url, title, author_user_id, created_at, site))
+                
+            except Exception as e:
+                log.debug(f"Failed to convert HTML topic to 6-tuple: {e}")
+                continue
+        
+        return topics
+
+    def close(self):
+        """Close the session."""
+        if self.session:
+            self.session.close()
+
+
+def aggregate_sources(
+    sources: List[MonitorSource],
+    client: LinuxDoAPIClient,
+    max_items: int
+) -> List[Tuple[int, str, str, Optional[int], Optional[str], str]]:
+    """
+    Aggregate topics from multiple sources with deduplication, sorting, and truncation.
+    
+    This function implements the core multi-source aggregation logic:
+    1. Fetch topics from each source
+    2. Deduplicate by topic_id
+    3. Sort by created_at (descending)
+    4. Apply max_items truncation
+    
+    Args:
+        sources: List of MonitorSource objects to fetch from
+        client: LinuxDoAPIClient instance for making requests
+        max_items: Maximum number of topics to return after aggregation
+        
+    Returns:
+        List of 6-tuples: (topic_id, url, title, author_user_id, created_at, site)
+        Sorted by created_at (descending), deduplicated by topic_id, truncated to max_items
+        
+    Examples:
+        >>> sources = [
+        ...     MonitorSource(key="latest", type="latest", value=None, interval_minutes=10),
+        ...     MonitorSource(key="tag:deals", type="tag", value="deals", interval_minutes=15)
+        ... ]
+        >>> client = LinuxDoAPIClient()
+        >>> topics = aggregate_sources(sources, client, max_items=50)
+        >>> len(topics) <= 50
+        True
+    """
+    try:
+        from .structured_logging import log_source_fetch_result, log_aggregation_result
+    except ImportError:
+        log_source_fetch_result = None
+        log_aggregation_result = None
+    
+    if not sources:
+        log.debug("No sources provided for aggregation")
+        return []
+    
+    log.info(f"Aggregating topics from {len(sources)} sources with max_items={max_items}")
+    
+    # Step 1: Fetch topics from all sources
+    all_topics: List[Tuple[int, str, str, Optional[int], Optional[str], str]] = []
+    source_stats = {}  # Track detailed stats per source
+    
+    for source in sources:
+        try:
+            log.debug(f"Fetching topics from source: {source.key}")
+            source_topics, fetch_method = client.fetch_source_topics(source)
+            
+            items_count = len(source_topics)
+            source_stats[source.key] = {
+                'method': fetch_method,
+                'count': items_count
+            }
+            
+            all_topics.extend(source_topics)
+            
+            # Structured logging for each source
+            if log_source_fetch_result:
+                if items_count > 0:
+                    log_source_fetch_result(
+                        source_key=source.key,
+                        method=fetch_method,
+                        items_count=items_count
+                    )
+                else:
+                    log_source_fetch_result(
+                        source_key=source.key,
+                        method=fetch_method,
+                        items_count=0,
+                        skip_reason="no_topics_found"
+                    )
+            
+            log.info(f"Source '{source.key}' returned {items_count} topics via {fetch_method}")
+            
+        except Exception as e:
+            log.error(f"Failed to fetch topics from source '{source.key}': {e}")
+            source_stats[source.key] = {
+                'method': 'failed',
+                'count': 0
+            }
+            
+            # Structured logging for failed source
+            if log_source_fetch_result:
+                log_source_fetch_result(
+                    source_key=source.key,
+                    method='failed',
+                    items_count=0,
+                    skip_reason=f"exception: {str(e)[:100]}"
+                )
+            continue
+    
+    total_fetched = len(all_topics)
+    
+    if not all_topics:
+        log.warning("No topics fetched from any source")
+        
+        # Log aggregation result even if empty
+        if log_aggregation_result:
+            log_aggregation_result(
+                total_sources=len(sources),
+                total_fetched=0,
+                deduplicated_count=0,
+                final_count=0,
+                truncated_count=0,
+                source_stats=source_stats
+            )
+        
+        return []
+    
+    log.info(f"Total topics fetched before deduplication: {total_fetched}")
+    
+    # Step 2: Deduplicate by topic_id
+    # Use a dict to keep the first occurrence of each topic_id
+    seen_ids: Dict[int, Tuple[int, str, str, Optional[int], Optional[str], str]] = {}
+    invalid_count = 0
+    
+    for topic in all_topics:
+        topic_id = topic[0]
+        
+        # Skip topics with invalid topic_id (0 or None)
+        if not topic_id or topic_id == 0:
+            log.debug(f"Skipping topic with invalid topic_id: {topic}")
+            invalid_count += 1
+            continue
+        
+        # Keep first occurrence (or you could implement logic to keep the "best" one)
+        if topic_id not in seen_ids:
+            seen_ids[topic_id] = topic
+        else:
+            log.debug(f"Duplicate topic_id {topic_id} detected, keeping first occurrence")
+    
+    deduplicated_topics = list(seen_ids.values())
+    duplicates_removed = total_fetched - len(deduplicated_topics) - invalid_count
+    
+    log.info(f"After deduplication: {len(deduplicated_topics)} topics ({duplicates_removed} duplicates removed, {invalid_count} invalid)")
+    
+    # Step 3: Sort by created_at (descending)
+    # Topics with created_at should come first, sorted by timestamp descending
+    # Topics without created_at should come last, maintaining their relative order
+    
+    # Separate topics with and without created_at
+    topics_with_date = [t for t in deduplicated_topics if t[4] is not None]
+    topics_without_date = [t for t in deduplicated_topics if t[4] is None]
+    
+    # Sort topics with created_at by timestamp descending
+    topics_with_date.sort(key=lambda t: t[4], reverse=True)
+    
+    # Combine: topics with date first, then topics without date
+    sorted_topics = topics_with_date + topics_without_date
+    
+    log.debug(f"Topics sorted by created_at (descending)")
+    
+    # Step 4: Apply max_items truncation
+    truncated_count = 0
+    if max_items > 0 and len(sorted_topics) > max_items:
+        truncated_count = len(sorted_topics) - max_items
+        sorted_topics = sorted_topics[:max_items]
+        log.info(f"Truncated to {max_items} topics ({truncated_count} topics removed)")
+    else:
+        log.info(f"No truncation needed ({len(sorted_topics)} <= {max_items})")
+    
+    # Log final aggregation statistics
+    if log_aggregation_result:
+        log_aggregation_result(
+            total_sources=len(sources),
+            total_fetched=total_fetched,
+            deduplicated_count=len(deduplicated_topics),
+            final_count=len(sorted_topics),
+            truncated_count=truncated_count,
+            source_stats=source_stats
+        )
+    
+    log.info(f"Aggregation complete: {len(sorted_topics)} topics returned")
+    
+    return sorted_topics
+
+
+async def scrape_home_titles() -> List[Tuple[str, str]]:
+    """
+    Main scraping function using API + curl_cffi approach.
+    
+    Supports multi-source monitoring when LINUXDO_MONITOR_SOURCES is configured.
+    Falls back to legacy /latest.json behavior when not configured.
+    
+    Returns:
+        List of tuples in format: (title, url, topic_id, created_at, author_user_id)
+        This matches the expected format from LinuxDoSite.get_latest_posts()
+    """
+    client = LinuxDoAPIClient()
+    
+    try:
+        # Get CSRF token first
+        await client._human_pause(100, 300)
+        client.get_csrf_token()
+        
+        # Check login status
+        if not client.check_login_status():
+            log.warning("User not logged in. Please run login command first.")
+            return []
+        
+        log.info("User is logged in, proceeding with scraping")
+        
+        # Check if multi-source monitoring is configured
+        if cfg.monitor_sources_raw and cfg.monitor_sources_raw.strip():
+            log.info("Multi-source monitoring enabled, using aggregation logic")
+            return await _scrape_with_multi_source(client)
+        else:
+            log.debug("Multi-source monitoring not configured, using legacy behavior")
+            return await _scrape_legacy(client)
+            
+    except Exception as e:
+        log.error(f"Scraping failed: {e}")
+        return []
+        
+    finally:
+        client.close()
+
+
+async def _scrape_with_multi_source(client: LinuxDoAPIClient) -> List[Tuple[str, str]]:
+    """
+    Scrape using multi-source aggregation logic.
+    
+    Args:
+        client: LinuxDoAPIClient instance
+        
+    Returns:
+        List of tuples: (title, url, topic_id, created_at, author_user_id)
+    """
+    from .monitor_source_parser import parse_sources, parse_intervals
+    
+    # Parse sources
+    sources = parse_sources(cfg.monitor_sources_raw)
+    
+    if not sources:
+        log.warning("No valid sources parsed from LINUXDO_MONITOR_SOURCES, falling back to legacy behavior")
+        return await _scrape_legacy(client)
+    
+    # Parse intervals if configured and update sources
+    if cfg.source_intervals_raw and cfg.source_intervals_raw.strip():
+        sources = parse_intervals(cfg.source_intervals_raw, sources)
+    
+    # Use configured max_items or default
+    max_items = cfg.linuxdo_max_new_items_per_run if cfg.linuxdo_max_new_items_per_run > 0 else cfg.max_new_items_per_run
+    
+    log.info(f"Aggregating from {len(sources)} sources with max_items={max_items}")
+    
+    # Aggregate topics from all sources
+    # Returns 6-tuple: (topic_id, url, title, author_user_id, created_at, site)
+    aggregated_topics = aggregate_sources(sources, client, max_items)
+    
+    # Convert 6-tuple format to expected 5-tuple format: (title, url, topic_id, created_at, author_user_id)
+    # 6-tuple: (topic_id, url, title, author_user_id, created_at, site)
+    # 5-tuple: (title, url, topic_id, created_at, author_user_id)
+    topics = []
+    for topic_id, url, title, author_user_id, created_at, site in aggregated_topics:
+        topics.append((title, url, topic_id, created_at, author_user_id))
+    
+    log.info(f"Multi-source aggregation returned {len(topics)} topics")
+    return topics
+
+
+async def _scrape_legacy(client: LinuxDoAPIClient) -> List[Tuple[str, str]]:
+    """
+    Legacy scraping behavior using /latest.json endpoint.
+    
+    Args:
+        client: LinuxDoAPIClient instance
+        
+    Returns:
+        List of tuples: (title, url, topic_id, created_at, author_user_id)
+    """
+    # Try API first
+    await client._human_pause(200, 500)
+    topics_data = client.get_latest_topics_api()
+    
+    if topics_data:
+        log.info(f"Successfully fetched {len(topics_data)} topics via API")
+        topics = []
+        
+        for topic in topics_data:
+            try:
+                title = topic.get('title', '').strip()
+                topic_id = topic.get('id')
+                slug = topic.get('slug', '')
+                created_at = topic.get('created_at')  # 帖子的实际创建时间
+                
+                # 提取原始发帖人的user_id
+                author_user_id = None
+                posters = topic.get('posters', [])
+                
+                # 查找包含"原始发帖人"的描述（包括组合描述如"原始发帖人、最新发帖人"）
+                for poster in posters:
+                    description = poster.get('description', '')
+                    if description and '原始发帖人' in description:
+                        user_id = poster.get('user_id')
+                        if user_id:  # 确保user_id存在且不为None
+                            author_user_id = user_id
+                            break
+                
+                # 如果没找到原始发帖人，尝试使用第一个有效的poster作为备选
+                if not author_user_id and posters:
+                    for poster in posters:
+                        user_id = poster.get('user_id')
+                        if user_id:  # 找第一个有user_id的poster
+                            author_user_id = user_id
+                            log.debug(f"Topic {topic_id}: Using first valid poster as author (description: {poster.get('description', 'Unknown')})")
+                            break
+                
+                # 如果还是没找到，记录警告（这种情况很少见）
+                if not author_user_id and posters:
+                    log.warning(f"Topic {topic_id}: No valid user_id found in {len(posters)} posters")
+                elif not author_user_id:
+                    log.debug(f"Topic {topic_id}: No posters data available")
+                
+                # 屏蔽特定用户的帖子
+                blocked_users = [1]  # user_id为1通常是管理员，可以通过环境变量配置更多
+                blocked_users_env = os.getenv('BLOCKED_USER_IDS', '1')
+                if blocked_users_env:
+                    try:
+                        blocked_users = [int(uid.strip()) for uid in blocked_users_env.split(',') if uid.strip()]
+                    except ValueError:
+                        log.warning(f"Invalid BLOCKED_USER_IDS format: {blocked_users_env}, using default [1]")
+                        blocked_users = [1]
+                
+                if author_user_id in blocked_users:
+                    log.debug(f"Topic {topic_id}: Skipping blocked user post (user_id: {author_user_id})")
+                    continue
+                
+                if not title or not topic_id:
+                    continue
+                    
+                # Construct URL
+                if slug:
+                    url = f"{client.base_url}/t/{slug}/{topic_id}"
+                else:
+                    url = f"{client.base_url}/t/{topic_id}"
+                
+                # Validate and clean
+                title = sanitize_title(title)
+                if not title or len(title) < 6:
+                    continue
+                    
+                url = validate_url(url, allowed_domains=['linux.do'])
+                # 返回包含topic_id、created_at和author_user_id的元组
+                topics.append((title, url, topic_id, created_at, author_user_id))
+                
+            except (ValidationError, Exception):
+                continue
+                
+        # Apply limits
+        if cfg.max_new_items_per_run and len(topics) > cfg.max_new_items_per_run:
+            topics = topics[:cfg.max_new_items_per_run]
+            
+        return topics
+    
+    else:
+        # Fallback to HTML scraping
+        log.info("API not available, falling back to HTML scraping")
+        await client._human_pause(300, 700)
+        topics = client.get_topics_from_html()
+        
+        # Apply limits
+        if cfg.max_new_items_per_run and len(topics) > cfg.max_new_items_per_run:
+            topics = topics[:cfg.max_new_items_per_run]
+            
+        log.info(f"Scraped {len(topics)} topics via HTML parsing")
+        return topics
+
+
+async def login_interactive(clear: bool = False, open_browser: bool = False) -> None:
+    """Interactive login using curl_cffi session.
+
+    Args:
+        clear: Clear saved cookies before starting, avoid using stale cookies.
+        open_browser: Open login page in default browser to assist manual login.
+    """
+    if clear:
+        try:
+            CookieManager().clear_cookies()
+            log.info("Cleared saved cookies before login flow")
+        except Exception as _:
+            pass
+
+    client = LinuxDoAPIClient()
+    
+    try:
+        # Get the login page to establish session
+        login_url = f"{client.base_url}/login"
+        response = client._make_request('GET', login_url)
+        
+        if response.status_code == 200:
+            log.info("Login page loaded successfully")
+            log.info("Please complete login in your browser using the same session cookies")
+            log.info("You can:")
+            log.info("1. Use browser developer tools to copy cookies")
+            log.info("2. Or use a browser extension to export cookies")
+            log.info("3. Then update your session cookies in the configuration")
+            if open_browser:
+                try:
+                    import webbrowser
+                    webbrowser.open(login_url)
+                    log.info("Opened login page in default browser")
+                except Exception as e:
+                    log.warning(f"Failed to open browser automatically: {e}")
+            
+            # Try to extract any useful information
+            soup = BeautifulSoup(response.text, 'lxml')
+            csrf_meta = soup.find('meta', {'name': 'csrf-token'})
+            if csrf_meta:
+                log.info(f"CSRF token found: {csrf_meta.get('content')[:20]}...")
+                
+        else:
+            log.error(f"Failed to load login page: {response.status_code}")
+            
+    except Exception as e:
+        log.error(f"Login process failed: {e}")
+        
+    finally:
+        client.close()

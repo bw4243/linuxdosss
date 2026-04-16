@@ -233,53 +233,31 @@ python linux_do_headless.py
 
 ## 更新日志
 
+See [CHANGELOG.md](CHANGELOG.md) for full detailed history (Keep a Changelog format).
+
 ### v8.4 (2026-01-25)
-- 🤖 **新增 GitHub Actions 定时运行**：Fork 仓库配置 Secrets 即可每天自动运行
-- 🔒 **默认关闭自动点赞/回复**：更安全的默认设置，避免风险
-- ⚠️ **自动回复风险提醒**：启用时弹出警告对话框
-- 🔄 **版本更新检测**：启动时自动检查新版本，提示下载
-- 🖥️ **无头版脚本**：新增 `linux_do_headless.py`，支持命令行/服务器运行
-- 🛠️ **移除重复标题栏**：修复窗口显示两个标题栏的问题
+- GitHub Actions timed running support (no local machine needed)
+- Default disabled auto-like/reply with risk warning for auto-reply
+- Version update check on startup
+- Headless script for servers and CI
+- UI fixes (duplicate title bar removed)
 
 ### v8.3 (2026-01-24)
-- 🚀 新增「快速浏览」模式：只爬3-5层就换帖，快速增加浏览话题数
-- 📊 优化统计逻辑：
-  - 深度爬楼：已读数 = 主题数 + 爬楼数（结束楼层 - 开始楼层）
-  - 快速浏览：已读数 = 主题数
-- ⏱️ 倒计时精确到秒（分:秒格式）
-- 📈 结束时显示真实进度变化（原值 → 现值 +变化）
-- 🔄 爬楼过程中实时更新进度、倒计时和托盘信息
-- 🖥️ 窗口加宽到700px，支持自由拉伸
-- 🛑 修复运行模式不会自动停止的问题
-- 🔄 结束时强制刷新页面获取最新进度数据
+- Quick browse mode (3-5 floors per post for faster topic count)
+- Precise second-level countdown and real progress deltas
+- Real-time updates during operation
+- Wider resizable UI (700px+)
 
 ### v8.2 (2026-01-21)
-- 新增爬楼模式，使用楼层计数器精确追踪阅读进度
-- 新增功能开关（自动点赞、自动回复、等待延迟可独立控制）
-- 新增倒计时显示（停止按钮旁显示剩余帖子数/时间）
-- 新增三种运行模式（无尽、帖子数量限制、时间限制）
-- 增强系统托盘信息显示（模式、倒计时、统计）
-- 优化界面布局（550x920），更紧凑美观
-- 新增 GitHub Actions 自动构建脚本
+- Floor-by-floor crawling mode with accurate counters
+- Independent toggles for like, reply, delay
+- Multiple run modes (endless, target count, time limit)
+- Enhanced system tray with live stats
 
-### v8.1 (2026-01-14)
-- 新增系统托盘功能，支持最小化到托盘
-- 新增托盘图标状态显示（就绪/运行中/已完成）
-- 新增托盘悬停提示，显示实时统计信息
-- 新增应用图标，exe 和任务栏显示图标
-- 优化升级进度面板，自动适应内容宽度
+### v8.1+
+- System tray support, progress panel, 68 reply templates, GUI foundation
 
-### v8.0
-- 新增升级进度实时追踪面板
-- 自定义深蓝色标题栏，支持拖动和最小化
-- 优化登录检测机制，支持等待用户登录
-- 修复防风控等待时间与设置不一致的问题
-- 扩充回复模板至 68 条
-
-### v7.0
-- 新增图形化界面
-- 支持板块选择
-- 支持参数自定义
+For latest changes, see the new [CHANGELOG.md](CHANGELOG.md) and recent commits (harness integration, LinuxDo package restructure, auto-comment logic restoration).
 
 ## 注意事项
 

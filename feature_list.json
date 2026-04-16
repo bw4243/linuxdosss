@@ -1,6 +1,6 @@
 {
   "version": "8.4.1-secondary-dev",
-  "last_updated": "2026-04-15",
+  "last_updated": "2026-04-16",
   "core_requirements": [
     {
       "id": "restore-lost-logic",
@@ -15,6 +15,14 @@
       "priority": "highest",
       "title": "合并旧项目自动评论完整逻辑",
       "description": "将之前项目中的「自动评论/评审」逻辑 (68 templates + LinuxDo AIReplyManager with detector/generator/publisher/error handling/rate limiting) 完整整合进 GUI (linux_do_gui.py) 和 LinuxDo/ai_reply. Added use_ai_reply toggle, _perform_auto_comment (with fallback), risk warning, init integration. Zero conflicts with browse/like/stealth/modes/stats. Style unified per coding-style-guide.md. Safety defaults preserved.",
+      "status": "completed",
+      "passes": true
+    },
+    {
+      "id": "p1-regression-fixes-2026-04-16",
+      "priority": "highest",
+      "title": "修复 P1 回归：移除 Supabase 并放宽 cf_clearance 登录校验",
+      "description": "storage_adapter.py 现已强制 SQLite 为唯一存储后端，并对遗留 USE_SUPABASE 配置输出明确中文弃用警告；api_scraper.py 的 check_login_status() 不再因缺少 cf_clearance 而直接拒绝写入前认证，同时保留原有 401/403 自动恢复路径与 _make_request 逻辑。",
       "status": "completed",
       "passes": true
     }

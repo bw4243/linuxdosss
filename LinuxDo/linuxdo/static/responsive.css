@@ -1,0 +1,679 @@
+/**
+ * Responsive Layout - Mobile Optimization
+ * LinuxDo Monitoring System
+ */
+
+/* ============================================
+   BASE RESPONSIVE STYLES
+   ============================================ */
+
+/* Ensure proper viewport scaling */
+html {
+    -webkit-text-size-adjust: 100%;
+    -ms-text-size-adjust: 100%;
+}
+
+body {
+    min-width: 320px; /* Minimum supported width */
+}
+
+/* ============================================
+   TABLET LAYOUT (768px - 1024px)
+   ============================================ */
+@media (max-width: 1024px) {
+    /* Container adjustments */
+    .container {
+        padding: var(--spacing-lg);
+    }
+    
+    /* Reduce card spacing */
+    .notification-card,
+    .card {
+        margin-bottom: var(--spacing-lg);
+    }
+    
+    /* Adjust grid layouts */
+    .stats-grid {
+        grid-template-columns: repeat(2, 1fr);
+        gap: var(--spacing-lg);
+    }
+    
+    /* Adjust table layouts */
+    .table-responsive {
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+    }
+}
+
+/* ============================================
+   MOBILE LAYOUT (max-width: 768px)
+   ============================================ */
+@media (max-width: 768px) {
+    /* ========== CONTAINER & LAYOUT ========== */
+    .container {
+        padding: var(--spacing-sm);
+        max-width: 100%;
+    }
+    
+    .main-content {
+        padding: var(--spacing-sm);
+    }
+    
+    /* ========== HEADER & NAVIGATION ========== */
+    header {
+        padding: var(--spacing-md) var(--spacing-sm);
+    }
+    
+    .header-title {
+        font-size: 1.25rem;
+    }
+    
+    .nav-menu {
+        flex-direction: column;
+        width: 100%;
+    }
+    
+    .nav-item {
+        width: 100%;
+        text-align: center;
+        padding: var(--spacing-md);
+        border-bottom: 1px solid var(--border-light);
+    }
+    
+    /* Hamburger menu button */
+    .mobile-menu-toggle {
+        display: block;
+        background: none;
+        border: none;
+        color: var(--header-text);
+        font-size: 1.5rem;
+        cursor: pointer;
+        padding: var(--spacing-sm);
+        min-height: 44px;
+        min-width: 44px;
+    }
+    
+    .nav-menu.hidden {
+        display: none;
+    }
+    
+    /* ========== CARDS & NOTIFICATIONS ========== */
+    .notification-card,
+    .card {
+        padding: var(--spacing-md);
+        margin-bottom: var(--spacing-md);
+        border-radius: var(--radius-md);
+    }
+    
+    .notification-header {
+        flex-direction: column;
+        align-items: flex-start;
+        gap: var(--spacing-sm);
+    }
+    
+    .notification-title {
+        font-size: 1rem;
+        line-height: 1.4;
+    }
+    
+    .notification-meta {
+        flex-wrap: wrap;
+        gap: var(--spacing-sm);
+    }
+    
+    /* ========== BUTTONS & TOUCH TARGETS ========== */
+    /* Ensure all interactive elements meet 44x44px minimum */
+    button,
+    .btn,
+    a.button,
+    input[type="submit"],
+    input[type="button"] {
+        min-height: 44px;
+        min-width: 44px;
+        padding: var(--spacing-md) var(--spacing-lg);
+        font-size: 1rem;
+    }
+    
+    .btn-sm {
+        min-height: 40px;
+        min-width: 40px;
+        padding: var(--spacing-sm) var(--spacing-md);
+    }
+    
+    .icon-btn {
+        min-height: 44px;
+        min-width: 44px;
+        padding: var(--spacing-md);
+    }
+    
+    /* Button groups - stack vertically on mobile */
+    .button-group {
+        flex-direction: column;
+        width: 100%;
+    }
+    
+    .button-group .btn {
+        width: 100%;
+        margin-bottom: var(--spacing-sm);
+    }
+    
+    /* Action buttons in cards */
+    .notification-actions,
+    .card-actions {
+        flex-direction: column;
+        width: 100%;
+        gap: var(--spacing-sm);
+    }
+    
+    .notification-actions .btn,
+    .card-actions .btn {
+        width: 100%;
+    }
+    
+    /* ========== FORMS & INPUTS ========== */
+    input[type="text"],
+    input[type="email"],
+    input[type="password"],
+    input[type="search"],
+    input[type="number"],
+    textarea,
+    select {
+        min-height: 44px;
+        font-size: 16px; /* Prevents zoom on iOS */
+        padding: var(--spacing-md);
+        width: 100%;
+    }
+    
+    textarea {
+        min-height: 120px;
+    }
+    
+    .form-group {
+        margin-bottom: var(--spacing-lg);
+    }
+    
+    .form-row {
+        flex-direction: column;
+    }
+    
+    .form-col {
+        width: 100%;
+        margin-bottom: var(--spacing-md);
+    }
+    
+    /* Search bar */
+    .search-container {
+        flex-direction: column;
+        gap: var(--spacing-sm);
+    }
+    
+    .search-input {
+        width: 100%;
+    }
+    
+    .search-filters {
+        flex-direction: column;
+        width: 100%;
+    }
+    
+    /* ========== TABLES ========== */
+    .table-responsive {
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+        margin: 0 calc(var(--spacing-sm) * -1);
+    }
+    
+    table {
+        min-width: 600px;
+        font-size: 0.875rem;
+    }
+    
+    th, td {
+        padding: var(--spacing-sm);
+    }
+    
+    /* Card-style table for mobile */
+    .table-mobile-cards {
+        display: block;
+    }
+    
+    .table-mobile-cards thead {
+        display: none;
+    }
+    
+    .table-mobile-cards tbody,
+    .table-mobile-cards tr {
+        display: block;
+        margin-bottom: var(--spacing-md);
+    }
+    
+    .table-mobile-cards tr {
+        background: var(--card-bg);
+        border: 1px solid var(--border-light);
+        border-radius: var(--radius-md);
+        padding: var(--spacing-md);
+    }
+    
+    .table-mobile-cards td {
+        display: flex;
+        justify-content: space-between;
+        padding: var(--spacing-sm) 0;
+        border-bottom: 1px solid var(--border-light);
+    }
+    
+    .table-mobile-cards td:last-child {
+        border-bottom: none;
+    }
+    
+    .table-mobile-cards td::before {
+        content: attr(data-label);
+        font-weight: 600;
+        color: var(--text-secondary);
+    }
+    
+    /* ========== MODALS & DIALOGS ========== */
+    .modal {
+        padding: var(--spacing-sm);
+    }
+    
+    .modal-content {
+        width: 100%;
+        max-width: 100%;
+        margin: 0;
+        border-radius: var(--radius-md);
+        max-height: 90vh;
+        overflow-y: auto;
+    }
+    
+    .modal-header,
+    .modal-body,
+    .modal-footer {
+        padding: var(--spacing-lg);
+    }
+    
+    .modal-footer {
+        flex-direction: column-reverse;
+        gap: var(--spacing-sm);
+    }
+    
+    .modal-footer .btn {
+        width: 100%;
+    }
+    
+    /* ========== STATS & DASHBOARD ========== */
+    .stats-grid {
+        grid-template-columns: 1fr;
+        gap: var(--spacing-md);
+    }
+    
+    .stat-card {
+        padding: var(--spacing-lg);
+    }
+    
+    .stat-value {
+        font-size: 1.75rem;
+    }
+    
+    .stat-label {
+        font-size: 0.875rem;
+    }
+    
+    /* Charts */
+    .chart-container {
+        height: 250px;
+        margin: var(--spacing-md) 0;
+    }
+    
+    /* ========== BADGES & LABELS ========== */
+    .badge {
+        font-size: 0.75rem;
+        padding: var(--spacing-xs) var(--spacing-sm);
+    }
+    
+    .site-badge,
+    .role-badge,
+    .status-badge {
+        font-size: 0.75rem;
+        padding: var(--spacing-xs) var(--spacing-md);
+    }
+    
+    /* ========== TABS ========== */
+    .tabs {
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+        flex-wrap: nowrap;
+    }
+    
+    .tab {
+        min-height: 44px;
+        padding: var(--spacing-md) var(--spacing-lg);
+        white-space: nowrap;
+        font-size: 0.875rem;
+    }
+    
+    /* ========== FILTERS & CONTROLS ========== */
+    .filter-bar {
+        flex-direction: column;
+        gap: var(--spacing-sm);
+    }
+    
+    .filter-group {
+        width: 100%;
+    }
+    
+    .filter-buttons {
+        flex-direction: column;
+        width: 100%;
+    }
+    
+    /* ========== PAGINATION ========== */
+    .pagination {
+        flex-wrap: wrap;
+        justify-content: center;
+        gap: var(--spacing-xs);
+    }
+    
+    .pagination .btn {
+        min-width: 40px;
+        padding: var(--spacing-sm);
+    }
+    
+    /* ========== USER MENU & DROPDOWNS ========== */
+    .user-menu {
+        position: static;
+        width: 100%;
+    }
+    
+    .dropdown-menu {
+        position: static;
+        width: 100%;
+        box-shadow: none;
+        border: 1px solid var(--border-light);
+        margin-top: var(--spacing-sm);
+    }
+    
+    /* ========== TOAST NOTIFICATIONS ========== */
+    .toast-container {
+        left: var(--spacing-sm);
+        right: var(--spacing-sm);
+        bottom: var(--spacing-sm);
+        width: auto;
+    }
+    
+    .toast {
+        width: 100%;
+        max-width: 100%;
+    }
+    
+    /* ========== WORD CLOUD ========== */
+    .word-cloud-container {
+        height: 200px;
+        padding: var(--spacing-md);
+    }
+    
+    /* ========== SETTINGS PAGE ========== */
+    .settings-section {
+        padding: var(--spacing-lg);
+    }
+    
+    .settings-grid {
+        grid-template-columns: 1fr;
+    }
+    
+    /* ========== ADMIN PANEL ========== */
+    .admin-sidebar {
+        position: fixed;
+        left: -100%;
+        top: 0;
+        height: 100vh;
+        width: 80%;
+        max-width: 300px;
+        z-index: 1000;
+        transition: left var(--transition-normal);
+        background: var(--bg-card);
+        box-shadow: var(--shadow-xl);
+    }
+    
+    .admin-sidebar.open {
+        left: 0;
+    }
+    
+    .admin-content {
+        margin-left: 0;
+        width: 100%;
+    }
+    
+    /* ========== UTILITY CLASSES ========== */
+    .hide-mobile {
+        display: none !important;
+    }
+    
+    .show-mobile {
+        display: block !important;
+    }
+    
+    /* Text alignment */
+    .mobile-text-center {
+        text-align: center;
+    }
+    
+    /* Spacing adjustments */
+    .mobile-mt-0 { margin-top: 0 !important; }
+    .mobile-mb-0 { margin-bottom: 0 !important; }
+    .mobile-p-sm { padding: var(--spacing-sm) !important; }
+}
+
+/* ============================================
+   SMALL MOBILE (max-width: 480px)
+   ============================================ */
+@media (max-width: 480px) {
+    /* Further reduce spacing */
+    .container {
+        padding: var(--spacing-xs);
+    }
+    
+    .notification-card,
+    .card {
+        padding: var(--spacing-sm);
+    }
+    
+    /* Smaller typography */
+    .header-title {
+        font-size: 1.125rem;
+    }
+    
+    .notification-title {
+        font-size: 0.9375rem;
+    }
+    
+    /* Compact buttons */
+    button,
+    .btn {
+        padding: var(--spacing-sm) var(--spacing-md);
+        font-size: 0.9375rem;
+    }
+    
+    /* Smaller stat cards */
+    .stat-value {
+        font-size: 1.5rem;
+    }
+    
+    .stat-label {
+        font-size: 0.8125rem;
+    }
+    
+    /* Compact charts */
+    .chart-container {
+        height: 200px;
+    }
+}
+
+/* ============================================
+   LANDSCAPE MOBILE (max-height: 500px)
+   ============================================ */
+@media (max-height: 500px) and (orientation: landscape) {
+    /* Reduce vertical spacing in landscape */
+    .modal-content {
+        max-height: 95vh;
+    }
+    
+    .notification-card,
+    .card {
+        margin-bottom: var(--spacing-sm);
+    }
+    
+    header {
+        padding: var(--spacing-sm);
+    }
+}
+
+/* ============================================
+   TOUCH DEVICE OPTIMIZATIONS
+   ============================================ */
+@media (hover: none) and (pointer: coarse) {
+    /* Increase touch target sizes */
+    a, button, input, select, textarea {
+        min-height: 44px;
+    }
+    
+    /* Remove hover effects on touch devices */
+    .notification-card:hover,
+    .card:hover {
+        transform: none;
+    }
+    
+    /* Add active states instead */
+    .notification-card:active,
+    .card:active {
+        transform: scale(0.98);
+        opacity: 0.9;
+    }
+    
+    button:active,
+    .btn:active {
+        transform: scale(0.95);
+    }
+}
+
+/* ============================================
+   PRINT STYLES
+   ============================================ */
+@media print {
+    /* Hide non-essential elements */
+    header,
+    .nav-menu,
+    .mobile-menu-toggle,
+    .notification-actions,
+    .card-actions,
+    button,
+    .btn,
+    .toast-container {
+        display: none !important;
+    }
+    
+    /* Optimize for print */
+    body {
+        background: white;
+        color: black;
+    }
+    
+    .notification-card,
+    .card {
+        page-break-inside: avoid;
+        border: 1px solid #000;
+        box-shadow: none;
+    }
+}
+
+/* ============================================
+   MOBILE INTERACTION ENHANCEMENTS
+   ============================================ */
+
+/* Safe area insets for notched devices */
+@supports (padding: env(safe-area-inset-bottom)) {
+    body {
+        padding-bottom: env(safe-area-inset-bottom);
+    }
+    
+    .bottom-nav {
+        padding-bottom: calc(env(safe-area-inset-bottom) + 8px);
+    }
+}
+
+/* Smooth scrolling */
+html {
+    scroll-behavior: smooth;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    html {
+        scroll-behavior: auto;
+    }
+}
+
+/* Prevent text selection on interactive elements */
+button,
+.btn,
+.notification-card,
+.filter-btn,
+.tab {
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-tap-highlight-color: transparent;
+}
+
+/* Optimize touch scrolling */
+.scroll-container,
+.notifications-list,
+.modal-content {
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior: contain;
+}
+
+/* Pull-to-refresh space */
+@media (max-width: 768px) {
+    body {
+        padding-top: 0;
+    }
+}
+
+/* Keyboard visible adjustments */
+@media (max-width: 768px) {
+    .keyboard-visible {
+        padding-bottom: 300px;
+    }
+}
+
+/* ============================================
+   ACCESSIBILITY ENHANCEMENTS
+   ============================================ */
+
+/* Focus visible for keyboard navigation */
+@media (prefers-reduced-motion: no-preference) {
+    *:focus-visible {
+        outline: 2px solid var(--border-focus);
+        outline-offset: 2px;
+    }
+}
+
+/* Reduced motion support */
+@media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+    }
+}
+
+/* High contrast mode support */
+@media (prefers-contrast: high) {
+    button,
+    .btn,
+    input,
+    select,
+    textarea {
+        border: 2px solid currentColor;
+    }
+}

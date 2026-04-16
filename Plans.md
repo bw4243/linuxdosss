@@ -39,10 +39,12 @@ All undecided resolved. Both tasks highest priority, ready for implementation. (
 (unchanged)
 
 ## Completed
+- P1 regression fix: remove deprecated Supabase support from storage adapter (0786953)
+- P1 regression fix: relax overly strict cf_clearance login check while preserving 401/403 recovery (4f5a447)
 - Harness initialization + Analyzer Agent (bbab8aa)
 - Self-validation round-trip (Cursor PM + Coding Agent)
 
-Last updated: 2026-04-15
+Last updated: 2026-04-16
 
 
 ## Backlog

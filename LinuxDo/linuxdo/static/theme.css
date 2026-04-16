@@ -1,0 +1,375 @@
+/**
+ * Theme System - CSS Variables for Light and Dark Modes
+ * LinuxDo Monitoring System
+ */
+
+/* ============================================
+   ROOT VARIABLES - Light Theme (Default)
+   ============================================ */
+:root {
+    /* Primary Colors */
+    --primary-color: #667eea;
+    --primary-dark: #764ba2;
+    --primary-light: #8b9aee;
+    --primary-gradient: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+    
+    /* Secondary Colors */
+    --secondary-color: #f093fb;
+    --secondary-dark: #f5576c;
+    --secondary-gradient: linear-gradient(135deg, #f093fb 0%, #f5576c 100%);
+    
+    /* Accent Colors */
+    --accent-yellow: #ffeaa7;
+    --accent-yellow-dark: #fdcb6e;
+    --accent-green: #66bb6a;
+    --accent-green-dark: #43a047;
+    --accent-red: #ef5350;
+    --accent-red-dark: #d32f2f;
+    --accent-blue: #1976d2;
+    --accent-blue-light: #e3f2fd;
+    --accent-orange: #f57c00;
+    --accent-orange-light: #fff3e0;
+    
+    /* Background Colors */
+    --bg-primary: #ffffff;
+    --bg-secondary: #f5f7fa;
+    --bg-tertiary: #f8f9fa;
+    --bg-card: #ffffff;
+    --bg-hover: #f8f9fa;
+    --bg-active: #e9ecef;
+    --bg-overlay: rgba(0, 0, 0, 0.5);
+    
+    /* Text Colors */
+    --text-primary: #333333;
+    --text-secondary: #666666;
+    --text-tertiary: #999999;
+    --text-inverse: #ffffff;
+    --text-muted: #adb5bd;
+    
+    /* Border Colors */
+    --border-light: #f0f0f0;
+    --border-medium: #e0e0e0;
+    --border-dark: #d0d0d0;
+    --border-focus: #667eea;
+    
+    /* Shadow Colors */
+    --shadow-sm: 0 2px 4px rgba(0, 0, 0, 0.05);
+    --shadow-md: 0 2px 8px rgba(0, 0, 0, 0.05);
+    --shadow-lg: 0 4px 12px rgba(0, 0, 0, 0.1);
+    --shadow-xl: 0 8px 24px rgba(0, 0, 0, 0.15);
+    --shadow-primary: 0 4px 12px rgba(102, 126, 234, 0.4);
+    
+    /* Status Colors */
+    --status-success-bg: #e8f5e9;
+    --status-success-text: #388e3c;
+    --status-warning-bg: #fff3e0;
+    --status-warning-text: #f57c00;
+    --status-error-bg: #ffebee;
+    --status-error-text: #d32f2f;
+    --status-info-bg: #e3f2fd;
+    --status-info-text: #1976d2;
+    
+    /* Badge Colors */
+    --badge-admin-bg: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+    --badge-admin-text: #ffffff;
+    --badge-user-bg: #e3f2fd;
+    --badge-user-text: #1976d2;
+    
+    /* Site Badge Colors */
+    --badge-linuxdo-bg: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+    --badge-linuxdo-text: #ffffff;
+    --badge-zuanke8-bg: linear-gradient(135deg, #f093fb 0%, #f5576c 100%);
+    --badge-zuanke8-text: #ffffff;
+    
+    /* Button Colors */
+    --btn-primary-bg: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+    --btn-primary-text: #ffffff;
+    --btn-secondary-bg: #f8f9fa;
+    --btn-secondary-text: #333333;
+    --btn-secondary-border: #e0e0e0;
+    --btn-danger-bg: #ffebee;
+    --btn-danger-text: #d32f2f;
+    
+    /* Input Colors */
+    --input-bg: #ffffff;
+    --input-border: #e0e0e0;
+    --input-border-focus: #667eea;
+    --input-text: #333333;
+    --input-placeholder: #999999;
+    
+    /* Header Colors */
+    --header-bg: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+    --header-text: #ffffff;
+    --header-shadow: 0 2px 10px rgba(0, 0, 0, 0.1);
+    
+    /* Card Colors */
+    --card-bg: #ffffff;
+    --card-border: transparent;
+    --card-shadow: 0 2px 8px rgba(0, 0, 0, 0.05);
+    --card-hover-shadow: 0 4px 16px rgba(0, 0, 0, 0.1);
+    
+    /* Modal Colors */
+    --modal-bg: #ffffff;
+    --modal-overlay: rgba(0, 0, 0, 0.5);
+    --modal-shadow: 0 8px 32px rgba(0, 0, 0, 0.2);
+    
+    /* Toast Colors */
+    --toast-bg: rgba(0, 0, 0, 0.85);
+    --toast-text: #ffffff;
+    --toast-success-bg: linear-gradient(135deg, #66bb6a 0%, #43a047 100%);
+    --toast-error-bg: linear-gradient(135deg, #ef5350 0%, #d32f2f 100%);
+    
+    /* Scrollbar Colors */
+    --scrollbar-track: #f0f0f0;
+    --scrollbar-thumb: #c0c0c0;
+    --scrollbar-thumb-hover: #a0a0a0;
+    
+    /* Transition */
+    --transition-fast: 0.2s ease;
+    --transition-normal: 0.3s ease;
+    --transition-slow: 0.5s ease;
+    
+    /* Border Radius */
+    --radius-sm: 6px;
+    --radius-md: 8px;
+    --radius-lg: 12px;
+    --radius-xl: 16px;
+    --radius-full: 50%;
+    
+    /* Spacing */
+    --spacing-xs: 4px;
+    --spacing-sm: 8px;
+    --spacing-md: 12px;
+    --spacing-lg: 16px;
+    --spacing-xl: 20px;
+    --spacing-2xl: 24px;
+    --spacing-3xl: 32px;
+}
+
+/* ============================================
+   DARK THEME
+   ============================================ */
+[data-theme="dark"] {
+    /* Primary Colors - Slightly adjusted for dark mode */
+    --primary-color: #7c8ef5;
+    --primary-dark: #8b5fc7;
+    --primary-light: #9ba9f7;
+    --primary-gradient: linear-gradient(135deg, #7c8ef5 0%, #8b5fc7 100%);
+    
+    /* Secondary Colors */
+    --secondary-color: #f5a3fc;
+    --secondary-dark: #f76b7f;
+    --secondary-gradient: linear-gradient(135deg, #f5a3fc 0%, #f76b7f 100%);
+    
+    /* Accent Colors - Adjusted for better visibility */
+    --accent-yellow: #ffd966;
+    --accent-yellow-dark: #ffb84d;
+    --accent-green: #81c784;
+    --accent-green-dark: #66bb6a;
+    --accent-red: #e57373;
+    --accent-red-dark: #ef5350;
+    --accent-blue: #42a5f5;
+    --accent-blue-light: #1e3a5f;
+    --accent-orange: #ff9800;
+    --accent-orange-light: #3d2f1a;
+    
+    /* Background Colors */
+    --bg-primary: #1a1a1a;
+    --bg-secondary: #0f0f0f;
+    --bg-tertiary: #252525;
+    --bg-card: #2d2d2d;
+    --bg-hover: #353535;
+    --bg-active: #404040;
+    --bg-overlay: rgba(0, 0, 0, 0.7);
+    
+    /* Text Colors */
+    --text-primary: #e0e0e0;
+    --text-secondary: #b0b0b0;
+    --text-tertiary: #808080;
+    --text-inverse: #1a1a1a;
+    --text-muted: #606060;
+    
+    /* Border Colors */
+    --border-light: #353535;
+    --border-medium: #404040;
+    --border-dark: #505050;
+    --border-focus: #7c8ef5;
+    
+    /* Shadow Colors - Darker shadows for dark mode */
+    --shadow-sm: 0 2px 4px rgba(0, 0, 0, 0.3);
+    --shadow-md: 0 2px 8px rgba(0, 0, 0, 0.4);
+    --shadow-lg: 0 4px 12px rgba(0, 0, 0, 0.5);
+    --shadow-xl: 0 8px 24px rgba(0, 0, 0, 0.6);
+    --shadow-primary: 0 4px 12px rgba(124, 142, 245, 0.3);
+    
+    /* Status Colors - Darker backgrounds */
+    --status-success-bg: #1b3a1f;
+    --status-success-text: #81c784;
+    --status-warning-bg: #3d2f1a;
+    --status-warning-text: #ffb84d;
+    --status-error-bg: #3d1f1f;
+    --status-error-text: #e57373;
+    --status-info-bg: #1e3a5f;
+    --status-info-text: #42a5f5;
+    
+    /* Badge Colors */
+    --badge-admin-bg: linear-gradient(135deg, #7c8ef5 0%, #8b5fc7 100%);
+    --badge-admin-text: #ffffff;
+    --badge-user-bg: #1e3a5f;
+    --badge-user-text: #42a5f5;
+    
+    /* Site Badge Colors */
+    --badge-linuxdo-bg: linear-gradient(135deg, #7c8ef5 0%, #8b5fc7 100%);
+    --badge-linuxdo-text: #ffffff;
+    --badge-zuanke8-bg: linear-gradient(135deg, #f5a3fc 0%, #f76b7f 100%);
+    --badge-zuanke8-text: #ffffff;
+    
+    /* Button Colors */
+    --btn-primary-bg: linear-gradient(135deg, #7c8ef5 0%, #8b5fc7 100%);
+    --btn-primary-text: #ffffff;
+    --btn-secondary-bg: #353535;
+    --btn-secondary-text: #e0e0e0;
+    --btn-secondary-border: #505050;
+    --btn-danger-bg: #3d1f1f;
+    --btn-danger-text: #e57373;
+    
+    /* Input Colors */
+    --input-bg: #2d2d2d;
+    --input-border: #404040;
+    --input-border-focus: #7c8ef5;
+    --input-text: #e0e0e0;
+    --input-placeholder: #808080;
+    
+    /* Header Colors */
+    --header-bg: linear-gradient(135deg, #7c8ef5 0%, #8b5fc7 100%);
+    --header-text: #ffffff;
+    --header-shadow: 0 2px 10px rgba(0, 0, 0, 0.5);
+    
+    /* Card Colors */
+    --card-bg: #2d2d2d;
+    --card-border: #404040;
+    --card-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
+    --card-hover-shadow: 0 4px 16px rgba(0, 0, 0, 0.6);
+    
+    /* Modal Colors */
+    --modal-bg: #2d2d2d;
+    --modal-overlay: rgba(0, 0, 0, 0.8);
+    --modal-shadow: 0 8px 32px rgba(0, 0, 0, 0.7);
+    
+    /* Toast Colors */
+    --toast-bg: rgba(45, 45, 45, 0.95);
+    --toast-text: #e0e0e0;
+    --toast-success-bg: linear-gradient(135deg, #81c784 0%, #66bb6a 100%);
+    --toast-error-bg: linear-gradient(135deg, #e57373 0%, #ef5350 100%);
+    
+    /* Scrollbar Colors */
+    --scrollbar-track: #2d2d2d;
+    --scrollbar-thumb: #505050;
+    --scrollbar-thumb-hover: #606060;
+}
+
+/* ============================================
+   AUTO THEME - Follows system preference
+   ============================================ */
+[data-theme="auto"] {
+    /* Light mode by default */
+    color-scheme: light dark;
+}
+
+@media (prefers-color-scheme: dark) {
+    [data-theme="auto"] {
+        /* Apply dark theme variables when system prefers dark */
+        --primary-color: #7c8ef5;
+        --primary-dark: #8b5fc7;
+        --primary-light: #9ba9f7;
+        --primary-gradient: linear-gradient(135deg, #7c8ef5 0%, #8b5fc7 100%);
+        
+        --bg-primary: #1a1a1a;
+        --bg-secondary: #0f0f0f;
+        --bg-tertiary: #252525;
+        --bg-card: #2d2d2d;
+        --bg-hover: #353535;
+        --bg-active: #404040;
+        
+        --text-primary: #e0e0e0;
+        --text-secondary: #b0b0b0;
+        --text-tertiary: #808080;
+        
+        --border-light: #353535;
+        --border-medium: #404040;
+        --border-dark: #505050;
+        
+        --card-bg: #2d2d2d;
+        --card-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
+        
+        --input-bg: #2d2d2d;
+        --input-border: #404040;
+        --input-text: #e0e0e0;
+        
+        /* Add other dark mode variables as needed */
+    }
+}
+
+/* ============================================
+   UTILITY CLASSES
+   ============================================ */
+
+/* Background utilities */
+.bg-primary { background: var(--bg-primary); }
+.bg-secondary { background: var(--bg-secondary); }
+.bg-card { background: var(--card-bg); }
+
+/* Text utilities */
+.text-primary { color: var(--text-primary); }
+.text-secondary { color: var(--text-secondary); }
+.text-muted { color: var(--text-muted); }
+
+/* Border utilities */
+.border { border: 1px solid var(--border-medium); }
+.border-light { border-color: var(--border-light); }
+
+/* Shadow utilities */
+.shadow-sm { box-shadow: var(--shadow-sm); }
+.shadow-md { box-shadow: var(--shadow-md); }
+.shadow-lg { box-shadow: var(--shadow-lg); }
+
+/* ============================================
+   THEME TRANSITION
+   ============================================ */
+* {
+    transition: background-color var(--transition-normal),
+                color var(--transition-normal),
+                border-color var(--transition-normal);
+}
+
+/* Disable transitions during theme switch for instant change */
+.theme-transitioning * {
+    transition: none !important;
+}
+
+/* ============================================
+   CUSTOM SCROLLBAR (Themed)
+   ============================================ */
+::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+}
+
+::-webkit-scrollbar-track {
+    background: var(--scrollbar-track);
+}
+
+::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb);
+    border-radius: 4px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+    background: var(--scrollbar-thumb-hover);
+}
+
+/* Firefox scrollbar */
+* {
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+}

@@ -1,0 +1,55 @@
+version: '3.8'
+
+services:
+  linuxdo-monitor-dev:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: linuxdo-monitor-dev
+    environment:
+      - ENVIRONMENT=development
+      - GOOGLE_API_KEY=${GOOGLE_API_KEY}
+      - WECHAT_WEBHOOK=${WECHAT_WEBHOOK}
+      - INTEREST_PROMPT=${INTEREST_PROMPT:-关于AI、云服务器、高性价比技术工具的话题}
+      - RELEVANCE_THRESHOLD=${RELEVANCE_THRESHOLD:-0.6}
+      - HEADLESS=false
+      - LOG_LEVEL=DEBUG
+      - STRUCTURED_LOGS=false
+    volumes:
+      - ./dev_data:/app/data
+      - ./dev_user_data:/app/user_data
+      - ./logs:/app/logs
+      - ./linuxdo:/app/linuxdo  # Mount source code for development
+    ports:
+      - "5900:5900"  # VNC port for debugging browser
+    restart: "no"
+    command: ["python", "-m", "linuxdo.cli", "run"]
+    labels:
+      - "com.docker.compose.project=linuxdo-monitor-dev"
+      - "environment=development"
+
+  # Development log viewer
+  log-viewer-dev:
+    image: amir20/dozzle:latest
+    container_name: linuxdo-logs-dev
+    ports:
+      - "8081:8080"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    environment:
+      - DOZZLE_LEVEL=debug
+      - DOZZLE_FILTER=name=linuxdo-monitor-dev
+    restart: unless-stopped
+    labels:
+      - "com.docker.compose.project=linuxdo-monitor-dev"
+      - "service.type=monitoring"
+
+volumes:
+  dev_data:
+    driver: local
+  dev_user_data:
+    driver: local
+
+networks:
+  default:
+    name: linuxdo-dev-network

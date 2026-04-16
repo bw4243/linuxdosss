@@ -1,0 +1,43 @@
+__pycache__/
+.env*
+!.env.example
+.venv/
+.venv_check/
+venv/
+.kiro/
+.tmp_pkgs/
+*.pyc
+*.pyo
+*.pyd
+*.log
+data/
+user_data/
+playwright/.cache/
+playwright-report/
+pytest_cache/
+dist/
+build/
+*.sqlite
+*.db
+*.lock
+.DS_Store
+.pytest_cache/
+htmlcov/
+.coverage
+.mypy_cache/
+## Local IDE and dev data
+.vscode/
+.claude/
+dev_data/
+MagicMock/cfg.db_path/
+
+## Sensitive files
+cookies.txt
+token.txt
+*.token
+
+## Temporary files
+nul
+temp_*.txt
+temp_*.bin
+*_backup_*.py
