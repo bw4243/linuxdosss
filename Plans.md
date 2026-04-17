@@ -39,12 +39,25 @@ All undecided resolved. Both tasks highest priority, ready for implementation. (
 (unchanged)
 
 ## Completed
+- 2026-04-17 Review sprint (commits 0b6565c / 602f838 / 385c890 / 478b26e / 4d3f03f):
+  - P0-A: AIReplyManager.generate_reply_for_content() public facade + Bot persistent asyncio loop with 30s wait_for (0b6565c)
+  - P0-B: Preview mode accounting moved into manager — AI_REPLY_PREVIEW_ONLY no longer bypasses rate-limit (0b6565c)
+  - P1-A: Bot.close() ordering + JS payload type guard + single JS round-trip for main_author_id + do_reply required-content (0b6565c, 602f838)
+  - P1-B: Root requirements.txt narrowed to GUI-only; LinuxDo/requirements.txt owns AI deps (385c890)
+  - P1-C: Removed .codex stray file; .gitignore blocks AI-summary noise (478b26e)
+  - P2: Gemini data-upload disclosure added to AI risk dialog; CHANGELOG aligned with AGENTS.md v8.4.2-private (4d3f03f)
+- Known-debt flags for 2026-04-15/16 commits (bbab8aa / 631f528 / 2bb2e08 / 0b45731):
+  mixed reformat + behavior changes in one commit; future work must separate
+  `style:` reformats from `feat:`/`fix:` behavior deltas. Do not reproduce.
+- Pending follow-up (non-urgent): `git mv` the already-tracked
+  LinuxDo/TASK_*_SUMMARY.md and *_COMPLETE.md into LinuxDo/docs/archive/.
+  Pattern is .gitignore-blocked but tracked copies remain.
 - P1 regression fix: remove deprecated Supabase support from storage adapter (0786953)
 - P1 regression fix: relax overly strict cf_clearance login check while preserving 401/403 recovery (4f5a447)
 - Harness initialization + Analyzer Agent (bbab8aa)
 - Self-validation round-trip (Cursor PM + Coding Agent)
 
-Last updated: 2026-04-16
+Last updated: 2026-04-17
 
 
 ## Backlog

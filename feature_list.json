@@ -1,7 +1,55 @@
 {
-  "version": "8.4.1-secondary-dev",
-  "last_updated": "2026-04-16",
+  "version": "8.4.2-secondary-dev",
+  "last_updated": "2026-04-17",
   "core_requirements": [
+    {
+      "id": "review-2026-04-17-p0a",
+      "priority": "highest",
+      "title": "P0-A 重构 AIReplyManager 公共接口 + Bot 常驻 event loop + wait_for 超时",
+      "description": "新增 AIReplyManager.generate_reply_for_content() 公共方法封装限流/过滤/计数；Bot 内创建常驻 asyncio loop，所有 AI 调用改走 loop.run_until_complete(asyncio.wait_for(..., timeout=30))；移除 GUI 对 _generate_reply/_can_reply_now/_should_reply_to_post 及 reply_count_this_run/last_reply_time 的私有访问。",
+      "status": "completed",
+      "passes": true
+    },
+    {
+      "id": "review-2026-04-17-p0b",
+      "priority": "highest",
+      "title": "P0-B 修复 PREVIEW 模式绕过限流",
+      "description": "AI_REPLY_PREVIEW_ONLY 生成成功后也必须更新 reply_count_this_run/last_reply_time。P0-A 完成后记账下沉到 manager，GUI 只需保证预览分支走过公共方法。",
+      "status": "completed",
+      "passes": true
+    },
+    {
+      "id": "review-2026-04-17-p1a",
+      "priority": "high",
+      "title": "P1-A close() 竞态 + payload 类型守卫 + 去掉重复 JS + do_reply 签名硬化",
+      "description": "Bot.close() 先 run=False 再关 manager；_collect_current_topic_content 返回后加 isinstance(payload, dict) 守卫；main_author_id 直接从 posts[0].user_id 取；do_reply 在 AI 模式强制 content 非空。",
+      "status": "completed",
+      "passes": true
+    },
+    {
+      "id": "review-2026-04-17-p1b",
+      "priority": "high",
+      "title": "P1-B 依赖拆分 requirements-gui.txt / requirements-linuxdo.txt",
+      "description": "GUI 单独运行只装 seleniumbase/Pillow/pystray/python-dotenv；重量级依赖（cryptography/prometheus-client/lxml/psutil 等）挪到 LinuxDo/requirements.txt。",
+      "status": "completed",
+      "passes": true
+    },
+    {
+      "id": "review-2026-04-17-p1c",
+      "priority": "high",
+      "title": "P1-C 清理 .codex 空文件 + 文档噪声入 .gitignore",
+      "description": "删除/忽略 .codex 555 空文件；LinuxDo/TASK_*_SUMMARY.md / *_COMPLETE.md / *_FIX_SUMMARY.md 等 AI 过程产物加入 .gitignore。",
+      "status": "completed",
+      "passes": true
+    },
+    {
+      "id": "review-2026-04-17-p2",
+      "priority": "medium",
+      "title": "P2 GUI 弹窗补数据最小化告知 + 版本号一致性",
+      "description": "启用 AI 回复时风险弹窗加入‘帖子内容和回复将被上传到 Google Gemini’；对齐 AGENTS.md 的 v8.4.2-private 与 CHANGELOG.md。",
+      "status": "completed",
+      "passes": true
+    },
     {
       "id": "restore-lost-logic",
       "priority": "highest",
