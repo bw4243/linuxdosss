@@ -52,7 +52,7 @@ try:
     from LinuxDo.linuxdo.api_scraper import TopicContent, Reply
     from LinuxDo.linuxdo.config import cfg as AI_CFG
 except ImportError:
-    AIReplyManager = None  # Fallback for GUI-only mode; Task 3 full integration
+    AIReplyManager = None  # Fallback for GUI-only mode when LinuxDo/ package is absent
     TopicContent = None
     Reply = None
     AI_CFG = None
@@ -1100,9 +1100,19 @@ class Bot:
             return False
 
         prompt_template = getattr(AI_CFG, "ai_reply_prompt_template", "")
-        required_placeholders = ("{title}", "{content}", "{style_analysis}", "{max_length}")
-        if not all(token in prompt_template for token in required_placeholders):
-            s.lg("AI_REPLY_PROMPT_TEMPLATE 缺少必要占位符，无法启用 AI 自动回复")
+        required_placeholders = ("title", "content", "style_analysis", "max_length")
+        missing = [p for p in required_placeholders if "{" + p + "}" not in prompt_template]
+        if missing:
+            s.lg(f"AI_REPLY_PROMPT_TEMPLATE 缺少占位符 {missing}，无法启用 AI 自动回复")
+            return False
+        # Dry-run: 用空值 .format() 一次，提前拦截未转义 {...}（如 JSON 示例写成 {"k":"v"}）导致的 KeyError
+        try:
+            prompt_template.format(**{p: "" for p in required_placeholders})
+        except (KeyError, IndexError, ValueError) as e:
+            s.lg(
+                f"AI_REPLY_PROMPT_TEMPLATE 存在未转义的 {{...}}（{type(e).__name__}: {e}），"
+                "请把字面量花括号写成 {{...}}，无法启用 AI 自动回复"
+            )
             return False
 
         try:
