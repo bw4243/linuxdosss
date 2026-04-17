@@ -14,7 +14,7 @@
   - Reviewer APPROVE, pytest green, feature_list.json updated (passes: true).
   - Documented in project-analysis.md.
 - **Depends**: None
-- **Status**: cc:TODO
+- **Status**: cc:完了 [631f528]
 - **Owner**: Coding Agent
 - **Effort**: high (ultrathink - GUI complexity + history extraction)
 
@@ -24,7 +24,7 @@
   - Independent toggle works with existing pipeline; statistics updated; no conflicts with stealth/like.
   - LinuxDo/AI_REPLY imported cleanly; reviewer APPROVE; tests pass; feature_list passes: true.
 - **Depends**: Task 2 (shared GUI reply path)
-- **Status**: cc:TODO
+- **Status**: cc:完了 [2bb2e08]
 - **Owner**: Coding Agent
 - **Effort**: high
 
