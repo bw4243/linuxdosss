@@ -992,11 +992,12 @@ class Bot:
             s.lg("点赞失败: " + str(e))
         return False
 
-    def do_reply(s, content=None):
-        """回帖"""
+    def do_reply(s, content):
+        """回帖。AI 模式下 content 由上层生成，必须非空；不再回退到模板。"""
         try:
-            if content is None:
-                content = random.choice(s.cfg["tpl"])
+            if not content:
+                s.lg("回复内容为空，已跳过提交")
+                return False
 
             s.lg("准备回复: " + content)
 
