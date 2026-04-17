@@ -5,7 +5,7 @@ Linux.do 论坛刷帖助手 v8.4
 1. 自动获取用户等级和升级进度
 2. 多板块浏览
 3. 随机点赞帖子和回复
-4. 随机回帖
+4. AI 自动评论
 5. 统计报告
 6. 防风控机制（随机间隔）
 7. 升级进度实时追踪
@@ -14,17 +14,48 @@ Linux.do 论坛刷帖助手 v8.4
 10. 真实进度变化统计
 """
 
-import sys, os, random, time, json, threading
+import sys, os, random, time, json, threading, asyncio, re
 import urllib.request
 import urllib.error
 from datetime import datetime, date
 from pathlib import Path
 
+try:
+    from dotenv import load_dotenv
+except ImportError:
+    def load_dotenv(*args, **kwargs):
+        return False
+
+# Reuse LinuxDo AI reply config when GUI is launched from the repository root.
+ROOT_DIR = Path(__file__).resolve().parent
+ROOT_ENV_PATH = ROOT_DIR / ".env"
+LINUXDO_ENV_PATH = ROOT_DIR / "LinuxDo" / ".env"
+if ROOT_ENV_PATH.exists():
+    load_dotenv(ROOT_ENV_PATH, override=False)
+if LINUXDO_ENV_PATH.exists():
+    load_dotenv(LINUXDO_ENV_PATH, override=False)
+
+
+def _env_flag(name, default=False):
+    """读取布尔环境变量。"""
+    value = os.getenv(name)
+    if value is None:
+        return default
+    return value.strip().lower() in {"1", "true", "yes", "on"}
+
+
+AI_REPLY_PREVIEW_ONLY = _env_flag("AI_REPLY_PREVIEW_ONLY", False)
+
 # Merged auto-comment: safe import of full AI reply logic from prior project (LinuxDo/ai_reply_manager)
 try:
     from LinuxDo.linuxdo.ai_reply_manager import AIReplyManager
+    from LinuxDo.linuxdo.api_scraper import TopicContent, Reply
+    from LinuxDo.linuxdo.config import cfg as AI_CFG
 except ImportError:
     AIReplyManager = None  # Fallback for GUI-only mode; Task 3 full integration
+    TopicContent = None
+    Reply = None
+    AI_CFG = None
 
 # Linux 输入法兼容性修复（必须在导入 tkinter 之前设置）
 import platform
@@ -269,7 +300,7 @@ class Bot:
         s.mode = mode  # 运行模式：endless(无尽), topics(帖子数), time(时间限制)
         s.target_value = target_value  # 目标值：帖子数或分钟数
         s.enable_like = enable_like  # 是否启用自动点赞
-        s.enable_reply = enable_reply  # 是否启用自动回复
+        s.enable_reply = enable_reply  # 是否启用 AI 自动回复
         s.enable_wait = enable_wait  # 是否启用等待时间
         s.browse_mode = browse_mode  # 浏览模式：deep(深度爬楼), quick(快速浏览3-5层)
         s.pg = None
@@ -282,6 +313,8 @@ class Bot:
         s.cookies_path = os.path.join(os.getcwd(), "browser_data", "cookies.json")
         s.profile_dir = os.environ.get("LINUXDO_USER_DATA_DIR") or str(DEFAULT_PROFILE_DIR)
         s.visited_topic_urls = set()
+        s.ai_reply_manager = None
+        s._ai_loop = None  # 常驻事件循环，避免每次 asyncio.run 重建/销毁连接池
 
     def _random_delay(s, min_sec=0.5, max_sec=2.0, reason=""):
         """防风控：随机延迟"""
@@ -420,6 +453,20 @@ class Bot:
         s.run = False
 
     def close(s):
+        # P1-A: 先停 worker 再关 manager，避免 worker 还在 asyncio 调用中就被释放
+        s.run = False
+        if s.ai_reply_manager:
+            try:
+                s.ai_reply_manager.close()
+            except Exception as e:
+                s.lg(f"关闭 AI 回复管理器时出错: {e}")
+            s.ai_reply_manager = None
+        if s._ai_loop is not None:
+            try:
+                s._ai_loop.close()
+            except Exception as e:
+                s.lg(f"关闭 AI 事件循环时出错: {e}")
+            s._ai_loop = None
         if s.pg:
             try:
                 s.pg.quit()
@@ -1015,6 +1062,209 @@ class Bot:
             s.lg("回复失败: " + str(e))
         return False
 
+    def _extract_topic_id(s, topic):
+        """从 topic 数据或当前 URL 中提取 topic_id。"""
+        try:
+            topic_id = int(topic.get("id") or 0)
+            if topic_id > 0:
+                return topic_id
+        except Exception:
+            pass
+
+        current_url = ""
+        try:
+            current_url = s.pg.url or ""
+        except Exception:
+            current_url = ""
+
+        match = re.search(r"/t/[^/]+/(\d+)", current_url)
+        if match:
+            try:
+                return int(match.group(1))
+            except Exception:
+                return 0
+        return 0
+
+    def _ensure_ai_reply_manager(s):
+        """懒加载 AI 回复管理器。GUI 只复用检测/生成逻辑，不使用 CLI 发布器。"""
+        if s.ai_reply_manager:
+            return True
+
+        if AIReplyManager is None or TopicContent is None or Reply is None or AI_CFG is None:
+            s.lg("AI 回复模块不可用，无法生成智能评论")
+            return False
+
+        if not getattr(AI_CFG, "google_api_key", ""):
+            s.lg("未配置 GOOGLE_API_KEY，无法启用 AI 自动回复")
+            return False
+
+        prompt_template = getattr(AI_CFG, "ai_reply_prompt_template", "")
+        required_placeholders = ("{title}", "{content}", "{style_analysis}", "{max_length}")
+        if not all(token in prompt_template for token in required_placeholders):
+            s.lg("AI_REPLY_PROMPT_TEMPLATE 缺少必要占位符，无法启用 AI 自动回复")
+            return False
+
+        try:
+            s.ai_reply_manager = AIReplyManager()
+            # 为 AI 调用建立常驻事件循环：避免每次 asyncio.run 销毁 loop 时一并销毁 session/连接池
+            if s._ai_loop is None or s._ai_loop.is_closed():
+                s._ai_loop = asyncio.new_event_loop()
+            s.lg(
+                "AI 自动回复已启用: "
+                f"每轮最多 {s.ai_reply_manager.max_replies_per_run} 次，"
+                f"间隔 {s.ai_reply_manager.reply_interval_minutes} 分钟"
+            )
+            return True
+        except Exception as e:
+            s.lg(f"初始化 AI 回复失败: {e}")
+            s.ai_reply_manager = None
+            return False
+
+    def _run_ai_coro(s, coro, timeout=30):
+        """在常驻 loop 上运行协程，统一加超时，避免 Gemini 挂起阻塞 worker 线程。"""
+        if s._ai_loop is None or s._ai_loop.is_closed():
+            s._ai_loop = asyncio.new_event_loop()
+        return s._ai_loop.run_until_complete(asyncio.wait_for(coro, timeout=timeout))
+
+    def _collect_current_topic_content(s, topic):
+        """从当前 GUI 页面提取帖子正文和已有回复，构造成 LinuxDo AI 管线所需结构。"""
+        if TopicContent is None or Reply is None:
+            return None
+
+        payload = s.pg.run_js(
+            """
+        (function() {
+            function getText(node) {
+                return node ? (node.innerText || node.textContent || "").trim() : "";
+            }
+
+            const postNodes = Array.from(document.querySelectorAll("article.topic-post"));
+            const titleNode =
+                document.querySelector("#topic-title .fancy-title") ||
+                document.querySelector(".fancy-title") ||
+                document.querySelector("h1");
+
+            let topicId = 0;
+            const bodyTopicId = document.body ? document.body.getAttribute("data-topic-id") : "";
+            const titleTopicId = titleNode ? titleNode.getAttribute("data-topic-id") : "";
+            const urlMatch = location.pathname.match(/\\/t\\/[^/]+\\/(\\d+)/);
+
+            if (bodyTopicId) {
+                topicId = parseInt(bodyTopicId, 10) || 0;
+            } else if (titleTopicId) {
+                topicId = parseInt(titleTopicId, 10) || 0;
+            } else if (urlMatch) {
+                topicId = parseInt(urlMatch[1], 10) || 0;
+            }
+
+            const posts = postNodes.map((node, index) => {
+                const cooked = node.querySelector(".cooked");
+                const usernameNode =
+                    node.querySelector(".topic-meta-data .names .username") ||
+                    node.querySelector(".names .username");
+                const timeNode = node.querySelector("time[datetime]");
+                const userIdRaw = node.getAttribute("data-user-id") || "";
+
+                return {
+                    index,
+                    user_id: parseInt(userIdRaw, 10) || 0,
+                    username: getText(usernameNode).replace(/^@/, ""),
+                    content: getText(cooked),
+                    created_at: timeNode ? (timeNode.getAttribute("datetime") || "") : ""
+                };
+            }).filter(post => post.content);
+
+            return {
+                topic_id: topicId,
+                title: getText(titleNode),
+                posts
+            };
+        })();
+        """
+        )
+
+        if not payload:
+            s.lg("无法从当前页面提取帖子内容")
+            return None
+
+        # P1-A: payload 类型守卫，防止 CF 挑战/异常返回时 AttributeError
+        if not isinstance(payload, dict):
+            s.lg(f"提取帖子内容失败：JS 返回非对象（{type(payload).__name__}）")
+            return None
+
+        posts = payload.get("posts") or []
+        if not posts:
+            s.lg("当前页面未找到可分析的帖子内容")
+            return None
+
+        topic_id = int(payload.get("topic_id") or 0) or s._extract_topic_id(topic)
+        title = (payload.get("title") or topic.get("title") or "").strip()
+        main_post = posts[0]
+        main_author_id = int(main_post.get("user_id") or 0)
+        replies = [
+            Reply(
+                user_id=int(item.get("user_id") or 0),
+                username=(item.get("username") or "").strip(),
+                content=(item.get("content") or "").strip(),
+                created_at=(item.get("created_at") or "").strip(),
+            )
+            for item in posts[1:]
+            if (item.get("content") or "").strip()
+        ]
+
+        topic_content = TopicContent(
+            topic_id=topic_id,
+            title=title,
+            content=(main_post.get("content") or "").strip(),
+            replies=replies,
+            reply_count=len(replies),
+        )
+        return topic_content, main_author_id
+
+    def _generate_ai_reply_content(s, topic):
+        """使用 LinuxDo AI 回复链路生成评论内容，但保留 GUI 的页面发布方式。
+
+        统一走 AIReplyManager.generate_reply_for_content() 公共 facade：
+        限流/抽奖检测/作者过滤/内容校验/计数/时间戳全部由 manager 内部处理，
+        GUI 不再访问私有成员，避免后续 drift。
+        """
+        if not s._ensure_ai_reply_manager():
+            return None
+
+        manager = s.ai_reply_manager
+        topic_id = s._extract_topic_id(topic)
+
+        collected = s._collect_current_topic_content(topic)
+        if not collected:
+            return None
+        topic_content, main_author_id = collected
+
+        if not topic_content.topic_id:
+            topic_content.topic_id = topic_id
+
+        # main_author_id 取自 posts[0].user_id（已在 _collect 中从同一轮 JS 取得），
+        # 避免二次 run_js 与 DOM 变动风险
+        main_author_id = int(main_author_id or 0)
+
+        try:
+            skipped, reason, reply_text = s._run_ai_coro(
+                manager.generate_reply_for_content(topic_content, main_author_id=main_author_id),
+                timeout=30,
+            )
+        except asyncio.TimeoutError:
+            s.lg("AI 生成评论超时（>30s），已跳过")
+            return None
+        except Exception as e:
+            s.lg(f"AI 生成评论失败: {e}")
+            return None
+
+        if skipped:
+            s.lg(f"跳过 AI 评论: {reason}")
+            return None
+
+        s.lg(f"AI 生成评论: {reply_text[:80]}")
+        return reply_text
+
     def browse_topic(s, topic):
         """浏览帖子"""
         url = (
@@ -1069,11 +1319,18 @@ class Bot:
                                 s.cfg["wait_min"], s.cfg["wait_max"], "点赞回复后"
                             )
 
-            # 随机回帖（检查开关）
+            # AI 回帖（复用 GUI 页面提交流程，不再使用随机模板）
             if s.enable_reply and random.random() < s.cfg["reply_rate"]:
                 if s.enable_wait:
                     s._random_delay(s.cfg["wait_min"], s.cfg["wait_max"], "准备回帖")
-                s.do_reply()
+                reply_content = s._generate_ai_reply_content(topic)
+                if reply_content:
+                    # P0-B: 记账已在 generate_reply_for_content 内部完成，
+                    # 预览分支不再单独回填（也就不会再被绕过限流）。
+                    if AI_REPLY_PREVIEW_ONLY:
+                        s.lg(f"[仅预览] AI 评论内容: {reply_content}")
+                    else:
+                        s.do_reply(reply_content)
 
             return True
         except Exception as e:
@@ -1235,7 +1492,7 @@ class Bot:
             if s.enable_like:
                 features.append("自动点赞")
             if s.enable_reply:
-                features.append("自动回复")
+                features.append("AI 自动回复")
             if s.enable_wait:
                 features.append("等待延迟")
             s.lg(f"启用功能: {', '.join(features) if features else '仅浏览'}")
@@ -1987,7 +2244,7 @@ class GUI:
         param = tk.Frame(right, bg="#1a1a2e")
         param.pack(fill=tk.X, pady=5)
 
-        # 第一行：点赞率和回复率
+        # 第一行：点赞率和 AI 回复触发率
         param_row1 = tk.Frame(param, bg="#1a1a2e")
         param_row1.pack(fill=tk.X, pady=2)
 
@@ -2014,11 +2271,11 @@ class GUI:
             side=tk.LEFT, padx=(0, 15)
         )
 
-        # 自动回复开关（默认关闭）
+        # AI 自动回复开关（默认关闭）
         s.enable_reply_var = tk.BooleanVar(value=False)
         s.reply_checkbox = tk.Checkbutton(
             param_row1,
-            text="自动回复",
+            text="AI自动回复",
             variable=s.enable_reply_var,
             bg="#1a1a2e",
             fg="#eaeaea",
@@ -2028,7 +2285,7 @@ class GUI:
         )
         s.reply_checkbox.pack(side=tk.LEFT, padx=(0, 5))
 
-        tk.Label(param_row1, text="回复率:", bg="#1a1a2e", fg="#eaeaea").pack(
+        tk.Label(param_row1, text="触发率:", bg="#1a1a2e", fg="#eaeaea").pack(
             side=tk.LEFT
         )
         s.reply_var = tk.StringVar(value="5")
@@ -2133,17 +2390,19 @@ class GUI:
                 break
 
     def _on_reply_toggle(s):
-        """自动回复开关切换时的处理"""
+        """AI 自动回复开关切换时的处理"""
         if s.enable_reply_var.get():
-            # 用户启用了自动回复，显示风险提醒
+            # 用户启用了 AI 自动回复，显示风险提醒
             result = messagebox.askokcancel(
                 "风险提醒",
-                "⚠️ 自动回复功能风险提示\n\n"
-                "据社区反馈，L站可能存在检测自动回复的机制：\n"
+                "⚠️ AI 自动回复功能风险提示\n\n"
+                "当前 GUI 已改为 AI 生成评论后自动提交：\n"
+                "• 评论不再使用固定模板，而是结合帖子内容和现有回复风格生成\n"
+                "• 据社区反馈，L站可能存在检测自动回复的机制\n"
                 "• 曾有用户因自动回复被举报\n"
                 "• 可能影响账号信任等级\n"
-                "• 建议仅在必要时谨慎使用\n\n"
-                "是否确定要启用自动回复功能？",
+                "• 建议保持低触发率，并仅在必要时谨慎使用\n\n"
+                "是否确定要启用 AI 自动回复功能？",
                 icon="warning",
             )
             if not result:

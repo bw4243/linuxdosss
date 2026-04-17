@@ -702,9 +702,44 @@ class AIReplyManager:
         
         time_since_last_reply = datetime.now() - self.last_reply_time
         required_interval = timedelta(minutes=self.reply_interval_minutes)
-        
+
         return time_since_last_reply >= required_interval
-    
+
+    async def generate_reply_for_content(
+        self,
+        topic_content: TopicContent,
+        main_author_id: Optional[int] = None,
+    ) -> Tuple[bool, str, Optional[str]]:
+        """Public facade for callers that already have a TopicContent (e.g. GUI).
+
+        Runs the same orchestration as reply_post() — lottery/limit/interval/
+        author/content checks — then generates a reply and, on success,
+        updates reply_count_this_run / last_reply_time atomically.
+
+        Returns (skipped, reason, reply_text):
+          - skipped=True  -> reply_text is None, reason explains why
+          - skipped=False -> reply_text is the generated reply, reason is empty
+        """
+        title = (topic_content.title or "").strip()
+        if not self.lottery_detector.is_lottery_post(title):
+            return True, "not_lottery", None
+        if self.reply_count_this_run >= self.max_replies_per_run:
+            return True, "max_replies_reached", None
+        if not self._can_reply_now():
+            return True, "rate_limited", None
+        if main_author_id and self.topic_content_fetcher.should_skip_author(main_author_id):
+            return True, "author_filtered", None
+        if not self._should_reply_to_post(topic_content):
+            return True, "content_filtered", None
+
+        reply_text = await self._generate_reply(topic_content)
+        if not reply_text:
+            return True, "generate_failed", None
+
+        self.reply_count_this_run += 1
+        self.last_reply_time = datetime.now()
+        return False, "", reply_text
+
     def get_stats(self) -> Dict[str, Any]:
         """
         Get current statistics about the AI reply manager.
