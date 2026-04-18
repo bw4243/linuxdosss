@@ -103,7 +103,7 @@ A3 (日志统一到 structlog 关键事件) 已完成 `5377b04`；详见 [`Plans
   - `tests/test_dry_run_draft_flow.py` 覆盖三种 mode 的分支
   - CHANGELOG 写明 mode 映射规则
 - **Depends**: B2c
-- **Status**: cc:TODO
+- **Status**: cc:完了 [7a2a394]
 - **Owner**: Coding Agent
 - **Effort**: medium
 
