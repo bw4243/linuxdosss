@@ -123,7 +123,7 @@ C2 (GUI「AI 草稿」tab + 单条 publish) `f0b3cd3`。
   - 両スクリプトが `ai_reply_storage` facade のみを import し、
     `storage.fetch_drafted_posts` を直接 import しない。
 - **Depends**: D0a, D0b, D0c, D0d, D0e
-- **Status**: cc:TODO
+- **Status**: cc:完了 [6bb90d6]
 - **Owner**: Coding Agent
 - **Effort**: medium
 
@@ -131,7 +131,8 @@ C2 (GUI「AI 草稿」tab + 单条 publish) `f0b3cd3`。
 - **内容**: D1a の道具を使って実データで評価:
   1. `settings.ai_reply.mode=dry_run` で ≥7 天稼働。
   2. `scripts/sample_drafts_for_review.py --limit 20 --since 7d` で抽出。
-  3. 20 条を人工標注（AI 套话 / 相関性 / 举报リスク、3 項目 0–2 スケール）。
+  3. 20 条を人工標注（A 套话感 1-5 / B 相関性 1-5 / C 举报リスク 低/中/高）。
+     "自然" = A ≤ 2 ∧ B ≥ 4 ∧ C = 低（`docs/try-run.md` 凡例に一致）。
   4. `scripts/ai_reply_metrics.py --since 7d` でメトリクス取得。
   5. 結果を `docs/ai_reply_dry_run_report.md` に記入し PR。
 - **DoD**: 20 条 ≥18 条が "自然" 判定 → `settings.ai_reply.mode=live` 許可
