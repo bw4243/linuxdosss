@@ -42,8 +42,11 @@ nul
 *.swp
 *.swo
 
-# Claude
-.claude/
+# Claude local state (agent runtime, logs, per-machine settings)
+# Project-shared rules under .claude/rules/ ARE tracked.
+.claude/*
+!.claude/rules/
+!.claude/rules/**
 
 # Browser data (for test scripts)
 browser_data/
