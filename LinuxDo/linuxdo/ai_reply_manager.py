@@ -23,7 +23,7 @@ from .ai_reply_errors import (
     ContentFetchError, handle_ai_reply_error, log_skip_reason,
     log_ai_reply_stats, error_tracker
 )
-from .use_cases import UseCaseResult
+from .use_cases import GenerateReplyDraftUseCase, UseCaseResult
 
 try:
     from .structured_logging import get_logger, OperationContext
@@ -762,17 +762,18 @@ class AIReplyManager:
           - skipped=True  -> reply_text is None, reason explains why
           - skipped=False -> reply_text is the generated reply, reason is empty
         """
-        gate = self._evaluate_reply_gate(topic_content, main_author_id)
-        if gate is not None:
-            return True, gate.reason, None
+        use_case = GenerateReplyDraftUseCase(
+            evaluate_gate=self._evaluate_reply_gate,
+            generate_draft=self._generate_reply,
+        )
+        result = await use_case.execute(topic_content, main_author_id)
 
-        reply_text = await self._generate_reply(topic_content)
-        if not reply_text:
-            return True, "generate_failed", None
+        if result.outcome == "drafted":
+            self.reply_count_this_run += 1
+            self.last_reply_time = datetime.now()
+            return False, "", result.draft
 
-        self.reply_count_this_run += 1
-        self.last_reply_time = datetime.now()
-        return False, "", reply_text
+        return True, result.reason, None
 
     def _evaluate_reply_gate(
         self,
