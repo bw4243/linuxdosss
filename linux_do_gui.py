@@ -45,7 +45,21 @@ def _env_flag(name, default=False):
     return value.strip().lower() in {"1", "true", "yes", "on"}
 
 
-AI_REPLY_PREVIEW_ONLY = _env_flag("AI_REPLY_PREVIEW_ONLY", False)
+def _current_ai_reply_mode():
+    """Return the authoritative AI reply mode ('off'/'dry_run'/'live').
+
+    Single source of truth = ``settings.ai_reply.mode`` (resolver already
+    folds the legacy ``AI_REPLY_ENABLED`` / ``AI_REPLY_PREVIEW_ONLY`` env
+    vars). Falls back to ``off`` when the LinuxDo package isn't importable
+    — in that mode ``AIReplyManager`` is also ``None`` so the AI reply
+    code paths are unreachable anyway.
+    """
+    if _get_linuxdo_settings is None:
+        return "off"
+    try:
+        return _get_linuxdo_settings().ai_reply.mode
+    except Exception:
+        return "off"
 
 # Merged auto-comment: safe import of full AI reply logic from prior project (LinuxDo/ai_reply_manager)
 try:
@@ -1340,16 +1354,22 @@ class Bot:
 
             # AI 回帖（复用 GUI 页面提交流程，不再使用随机模板）
             if s.enable_reply and random.random() < s.cfg["reply_rate"]:
-                if s.enable_wait:
-                    s._random_delay(s.cfg["wait_min"], s.cfg["wait_max"], "准备回帖")
-                reply_content = s._generate_ai_reply_content(topic)
-                if reply_content:
-                    # P0-B: 记账已在 generate_reply_for_content 内部完成，
-                    # 预览分支不再单独回填（也就不会再被绕过限流）。
-                    if AI_REPLY_PREVIEW_ONLY:
-                        s.lg(f"[仅预览] AI 评论内容: {reply_content}")
-                    else:
-                        s.do_reply(reply_content)
+                mode = _current_ai_reply_mode()
+                if mode == "off":
+                    s.lg("AI 回帖已关闭（settings.ai_reply.mode=off）")
+                else:
+                    if s.enable_wait:
+                        s._random_delay(s.cfg["wait_min"], s.cfg["wait_max"], "准备回帖")
+                    reply_content = s._generate_ai_reply_content(topic)
+                    if reply_content:
+                        # 记账已在 generate_reply_for_content 内部完成（
+                        # reply_count_this_run / last_reply_time）。发布与否
+                        # 只看 settings.ai_reply.mode，不再引用老的
+                        # AI_REPLY_PREVIEW_ONLY，避免语义分裂。
+                        if mode == "live":
+                            s.do_reply(reply_content)
+                        else:  # dry_run
+                            s.lg(f"[一次性预览 dry_run] AI 评论内容: {reply_content}")
 
             return True
         except Exception as e:
