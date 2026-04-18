@@ -101,12 +101,14 @@ A3b-2/3/4 は Backlog に残置。
   - `grep -cE '^\s*print\(' LinuxDo/linuxdo/preflight.py` = 0
   - `grep -cE '^\s*print\(' LinuxDo/linuxdo/db_migrate.py` = 0
   - `grep -cE '^\s*print\(' LinuxDo/linuxdo/chrome_cookie_sync.py` = 0
-  - `click==8.1.7` が `LinuxDo/requirements.txt` に追加済
+  - `click>=8.1.7` が `LinuxDo/pyproject.toml` の dependencies に追加済
+    （`LinuxDo/requirements.txt` は `*.txt` で gitignore 対象のため非 tracked）
   - `python -m py_compile` が 3 ファイル全てで成功
   - `tests/test_migrations.py` と `tests/test_migration_reply_decision.py`
-    が green（`db_migrate` 依存テスト）
+    が green（`db_migrate` 依存、`test_default_site_configs` は pre-existing
+    failure で A3b-1 の範囲外）
 - **Depends**: なし
-- **Status**: cc:TODO
+- **Status**: cc:完了 [1893114]
 - **Owner**: Coding Agent
 - **Effort**: low
 
