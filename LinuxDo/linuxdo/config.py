@@ -9,32 +9,17 @@ import logging
 
 
 def load_environment_config():
-    """Load environment-specific configuration."""
-    import logging
+    """Load .env and record the active environment tag.
+
+    Per-environment files (``.env.development`` / ``.env.staging`` /
+    ``.env.production``) were removed in the v8.5 refactor (Plans.md A1).
+    ``ENVIRONMENT`` now only labels the run; all settings live in a single
+    ``.env`` (see ``.env.example`` for the template).
+    """
     environment = os.getenv('ENVIRONMENT', 'development').lower()
-
-    # Load base .env file first
     load_dotenv()
-
-    # Then load environment-specific file if it exists
-    env_files = {
-        'development': '.env.development',
-        'staging': '.env.staging',
-        'production': '.env.production'
-    }
-
-    env_file = env_files.get(environment)
-    
-    # Use logging instead of print to avoid polluting stdout during import
     logger = logging.getLogger(__name__)
-    
-    if env_file and os.path.exists(env_file):
-        load_dotenv(env_file, override=True)
-        # Only log if DEBUG level is enabled, otherwise silent
-        logger.debug(f"Loaded {environment} environment configuration from {env_file}")
-    else:
-        logger.debug(f"Environment file for '{environment}' not found, using default configuration")
-
+    logger.debug("Loaded environment configuration", extra={"environment": environment})
     return environment
 
 
@@ -119,21 +104,10 @@ def _print_config_summary(config: 'Config', environment: str) -> None:
         
         # Check for overridden values by comparing with base .env
         overrides = []
-        
-        # Check if environment-specific file exists and could have overridden values
-        env_files = {
-            'development': '.env.development',
-            'staging': '.env.staging',
-            'production': '.env.production'
-        }
-        env_file = env_files.get(environment)
-        if env_file and os.path.exists(env_file):
-            overrides.append(f"Loaded overrides from: {env_file}")
-        
+
         # Check for commonly overridden values
         if os.getenv('AI_MODEL_NAME'):
-            source = env_file if env_file and os.path.exists(env_file) else ".env"
-            overrides.append(f"AI_MODEL_NAME overridden in {source}")
+            overrides.append("AI_MODEL_NAME overridden in .env")
         
         if overrides:
             summary_lines.append("--- Overrides Detected ---")

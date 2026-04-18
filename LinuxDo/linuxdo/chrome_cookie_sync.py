@@ -70,9 +70,9 @@ def _find_chrome_paths() -> Optional[tuple[Path, Path]]:
 
     # Common Chrome paths on Windows
     base_paths = [
-        Path(os.environ.get('LOCALAPPDATA', '')) / 'Google' / 'Chrome' / 'User Data' / 'Default',
-        Path(os.environ.get('LOCALAPPDATA', '')) / 'Google' / 'Chrome' / 'User Data' / 'Profile 1',
-        Path(os.environ.get('APPDATA', '')) / 'Google' / 'Chrome' / 'User Data' / 'Default',
+        Path(os.getenv('LOCALAPPDATA', '')) / 'Google' / 'Chrome' / 'User Data' / 'Default',
+        Path(os.getenv('LOCALAPPDATA', '')) / 'Google' / 'Chrome' / 'User Data' / 'Profile 1',
+        Path(os.getenv('APPDATA', '')) / 'Google' / 'Chrome' / 'User Data' / 'Default',
     ]
 
     for base in base_paths:
@@ -468,9 +468,9 @@ def _launch_chrome_with_cdp(user_data_dir: Optional[Path], profile_dir: Optional
     """
     # Best-effort exe locations on Windows
     candidates = [
-        Path(os.environ.get('PROGRAMFILES', '')) / 'Google' / 'Chrome' / 'Application' / 'chrome.exe',
-        Path(os.environ.get('PROGRAMFILES(X86)', '')) / 'Google' / 'Chrome' / 'Application' / 'chrome.exe',
-        Path(os.environ.get('LOCALAPPDATA', '')) / 'Google' / 'Chrome' / 'Application' / 'chrome.exe',
+        Path(os.getenv('PROGRAMFILES', '')) / 'Google' / 'Chrome' / 'Application' / 'chrome.exe',
+        Path(os.getenv('PROGRAMFILES(X86)', '')) / 'Google' / 'Chrome' / 'Application' / 'chrome.exe',
+        Path(os.getenv('LOCALAPPDATA', '')) / 'Google' / 'Chrome' / 'Application' / 'chrome.exe',
     ]
     exe = next((str(p) for p in candidates if p.exists()), None)
     if not exe:

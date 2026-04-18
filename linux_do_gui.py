@@ -51,11 +51,13 @@ try:
     from LinuxDo.linuxdo.ai_reply_manager import AIReplyManager
     from LinuxDo.linuxdo.api_scraper import TopicContent, Reply
     from LinuxDo.linuxdo.config import cfg as AI_CFG
+    from LinuxDo.linuxdo.settings import get_settings as _get_linuxdo_settings
 except ImportError:
     AIReplyManager = None  # Fallback for GUI-only mode when LinuxDo/ package is absent
     TopicContent = None
     Reply = None
     AI_CFG = None
+    _get_linuxdo_settings = None
 
 # Linux 输入法兼容性修复（必须在导入 tkinter 之前设置）
 import platform
@@ -311,7 +313,8 @@ class Bot:
         s.initial_level_info = None  # 保存初始等级信息用于对比
         s.start_time = None  # 记录开始时间
         s.cookies_path = os.path.join(os.getcwd(), "browser_data", "cookies.json")
-        s.profile_dir = os.environ.get("LINUXDO_USER_DATA_DIR") or str(DEFAULT_PROFILE_DIR)
+        _gui_udir = _get_linuxdo_settings().gui.user_data_dir if _get_linuxdo_settings else ""
+        s.profile_dir = _gui_udir or str(DEFAULT_PROFILE_DIR)
         s.visited_topic_urls = set()
         s.ai_reply_manager = None
         s._ai_loop = None  # 常驻事件循环，避免每次 asyncio.run 重建/销毁连接池
