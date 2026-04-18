@@ -7,6 +7,71 @@ work remains `Plans.md`. Entries are newest first.
 
 ## v8.5 Refactor — completed tasks
 
+### Phase C — dry-run 链路 + 草稿预览 (2026-04-18 完)
+
+**C1 三态 `mode` 开关** — `cc:完了 [7a2a394]` (2026-04-18)
+- `AiReplySettings.mode`: `"off" | "dry_run" | "live"`（新装默认 `dry_run`）導入。
+  `dry_run` で判定＋生成後 `posts.ai_reply_draft` に書き込み publisher を呼ばない。
+  `storage.update_ai_reply_decision()` ヘルパー追加。legacy `AI_REPLY_ENABLED` /
+  `AI_REPLY_PREVIEW_ONLY` → 新 `mode` の互換マッピング。
+- DoD: `tests/test_dry_run_draft_flow.py` 三 mode 分岐 green、CHANGELOG に mode
+  マッピング規則記載。
+- 见 `7a2a394 feat(settings): add AiReplySettings.mode three-state switch (C1)` +
+  `67f3d38 docs(plans): mark C1 done`。
+
+**C2 GUI 草稿预览 tab** — `cc:完了 [f0b3cd3]` (2026-04-18)
+- Tk 主窗に「AI 草稿」tab 追加。`SELECT ... WHERE ai_reply_decision='drafted'
+  ORDER BY ai_reply_decided_at DESC LIMIT 50`。各行「発布 / 丢弃 / 重新生成」
+  の 3 ボタン。「発布」は単条で `PublishReplyUseCase` を起動（全局 dry_run 下でも
+  人工審核発布を許容）。UI スレッド安全のため `queue.Queue + tk.after()` 経由で
+  worker 結果を取得、`run_until_complete` 不使用。
+- DoD: 手動テスト（生成 → 予覧 → 発布）通過、GUI スモーク green。
+- 见 `f0b3cd3 feat(gui): add AI draft preview tab (C2)` +
+  `e01063e docs(plans): mark C2 done`。
+
+---
+
+### Phase B — use case 抽离 (2026-04-18 完)
+
+**B1 `ReplyContextSelector` + `LatestNRepliesSelector(n=2)`** — `cc:完了 [81f1fae]` (2026-04-18)
+- `LinuxDo/linuxdo/strategies/reply_context_selector.py` 新設。
+  `AIReplyGenerator` の prompt 構築から「最近 N 条」硬直ロジックを排除し、
+  事前選択済みの `TopicContent` を受け取るよう変更。`n` は `settings.ai_reply.context_replies`（既定 2）。
+- DoD: `tests/test_latest_n_replies_selector.py`（n=0/1/2/5 / 空 / 不足）。
+- 见 `81f1fae feat(ai-reply): extract ReplyContextSelector for prompt context (B1)`。
+
+**B2a `UseCaseResult` + `_evaluate_reply_gate` 抽出** — `cc:完了 [39bafd5]` (2026-04-18)
+- `use_cases/{__init__,result}.py` 新設。5 ゲート（lottery / max / rate-limit /
+  author / content）を `_evaluate_reply_gate()` に集約。シグネチャ・behavior 等価。
+- DoD: `tests/test_use_case_result.py` 値域/等価性/immutability、既存テスト無修正 green。
+- 见 `39bafd5 feat(use-cases): add UseCaseResult + _evaluate_reply_gate (B2a)`。
+
+**B2b `GenerateReplyDraftUseCase` + facade adapter** — `cc:完了 [01b21c5]` (2026-04-18)
+- `use_cases/generate_reply_draft.py` 新設（tkinter/DrissionPage import 禁止）。
+  `AIReplyManager.generate_reply_for_content()` を use case 呼び出しに差し替え、
+  `(bool, str, Optional[str])` 契約と counter/`last_reply_time` 更新タイミングを維持。
+- DoD: `tests/test_generate_reply_draft_use_case.py` drafted + 5 skipped + failed
+  網羅、GUI `_generate_ai_reply_content` 経由で手動確認。
+- 见 `01b21c5 feat(use-cases): add GenerateReplyDraftUseCase + facade adapter (B2b)`。
+
+**B2c `ReplyToLotteryTopicsUseCase` + `reply_post` adapter** — `cc:完了 [dec0ed6]` (2026-04-18)
+- `use_cases/reply_to_lottery_topics.py` 新設。posts iterable を受け B2b ループで
+  `List[UseCaseResult]` を返す。`AIReplyManager.reply_post()` は thin adapter 化。
+  A3 イベント名（`decision.made` / `draft.generated` / `publish.attempted` /
+  `publish.failed`）と `update_ai_reply_status` 呼び出し順を温存。
+- DoD: `tests/test_reply_to_lottery_topics_use_case.py` lottery 混在/rate-limit/
+  max/author skip 網羅、mock assert で `update_ai_reply_status` 呼び出し順不変。
+- 见 `dec0ed6 feat(use-cases): add ReplyToLotteryTopicsUseCase + reply_post adapter (B2c)`。
+
+**B2d GUI 回帰ガード** — `cc:完了 [e382d2b]` (2026-04-18)
+- `tests/test_gui_no_private_access.py` 新設。`linux_do_gui.py` で
+  `_generate_reply` / `_can_reply_now` / `_should_reply_to_post` /
+  `reply_count_this_run` の参照数 = 0 を CI で固定（0b6565c 状態を回帰ガード）。
+- DoD: 新テスト green、GUI スモークで回帰なし。
+- 见 `e382d2b test(gui): add regression guard for private reply-internal access (B2d)`。
+
+---
+
 ### Phase A
 
 **A1 配置统一** — `cc:完了 [0d9e647]` (2026-04-18)
