@@ -88,7 +88,7 @@ A3 (日志统一到 structlog 关键事件) 已完成 `5377b04`；详见 [`Plans
   を assert（0b6565c 状態を CI で固定）。GUI ロジック不変。
 - **DoD**: 新テスト green / GUI スモーク（AI 评论 on + 帖子浏览 1 件）で回帰なし
 - **Depends**: B2c
-- **Status**: cc:TODO
+- **Status**: cc:完了 [PENDING]
 - **Owner**: Coding Agent
 - **Effort**: low
 
