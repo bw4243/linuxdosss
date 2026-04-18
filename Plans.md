@@ -45,7 +45,7 @@ A3 (日志统一到 structlog 关键事件) 已完成 `5377b04`；详见 [`Plans
   - 5 早期 return が同一ヘルパー経由に統合（diff で重複消失）
   - 既存 `test_generate_reply_for_content.py` 全 green
 - **Depends**: B1, A2
-- **Status**: cc:TODO
+- **Status**: cc:完了 [39bafd5]
 - **Owner**: Coding Agent
 - **Effort**: low
 
