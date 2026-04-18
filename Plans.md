@@ -77,7 +77,7 @@ These are hard rules unless explicitly overridden in a task.
   - `AiReplySettings.prompt_template` 在加载时复用 c96c970 的 dry-run format 校验
   - 新增 `tests/test_settings_loader.py`
 - **Depends**: PD-1
-- **Status**: cc:TODO
+- **Status**: cc:完了 [0d9e647]
 - **Owner**: Coding Agent
 - **Effort**: medium
 
