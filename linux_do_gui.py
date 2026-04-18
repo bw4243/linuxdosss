@@ -1968,6 +1968,15 @@ class GUI:
                 s.tray_icon.stop()
             except:
                 pass
+        # D0d: C2 草稿 tab 创建的 AIReplyManager 持有 api_client /
+        # topic_content_fetcher / reply_publisher —— 必须释放，否则每次
+        # 打开 GUI 都会泄漏一组后台会话。
+        if getattr(s, "_preview_manager", None) is not None:
+            try:
+                s._preview_manager.close()
+            except Exception:
+                pass
+            s._preview_manager = None
         s.rt.destroy()
 
     def _ui(s):
