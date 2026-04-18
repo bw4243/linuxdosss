@@ -10,6 +10,8 @@ from typing import Dict, Optional, List, Tuple
 import time as _time
 import json as _json
 
+import click
+
 try:
     from .structured_logging import get_logger
     log = get_logger(__name__)
@@ -704,9 +706,9 @@ def _print_cdp_troubleshooting(reason: str, host: str = "127.0.0.1", port: int =
     
     lines = messages.get(reason, [f"CDP operation failed: {reason}"])
     log.warning("\n".join(lines))
-    
+
     # Also print to console for CLI visibility
-    print("\n" + "\n".join(lines) + "\n")
+    click.echo("\n" + "\n".join(lines) + "\n")
 
 
 def _close_chrome() -> bool:
