@@ -85,8 +85,8 @@ D1a (真实样本评估 — scaffolding) `6bb90d6`。
 
 A3 完了時 (`5377b04`) に deferred とされた user-facing print → `click.echo`
 移行。実測 457 prints / 8 ファイルで単発タスクとしては大きすぎるため
-A3b を 4 サブタスクに分割。ここでは A3b-1（pilot）のみ active、
-A3b-2/3/4 は Backlog に残置。
+A3b を 4 サブタスクに分割。A3b-1（pilot）完了後、A3b-2 を active に昇格。
+A3b-3/4 は Backlog に残置。
 
 **A3b-1 `print` → `click.echo` 移行 — pilot (trivial files)**
 - **内容**: `click==8.1.7` を `LinuxDo/requirements.txt` に追加し、以下 3
@@ -109,6 +109,28 @@ A3b-2/3/4 は Backlog に残置。
     failure で A3b-1 の範囲外）
 - **Depends**: なし
 - **Status**: cc:完了 [1893114]
+- **Owner**: Coding Agent
+- **Effort**: low
+
+**A3b-2 `print` → `click.echo` 移行 — setup_wizard + multi_site_manager**
+- **内容**: A3b-1 と同じ機械置換パターンで以下 2 ファイルを移行。色付け
+  (`click.secho`) や stderr 振分けはここでも行わず、最小差分で完了させる。
+  後続 A3b-3（cli.py, 232 prints）に備えて、中規模ファイルでもパターンが
+  スケールすることを確認する。
+  - `LinuxDo/linuxdo/setup_wizard.py` (42 prints、setup wizard 全般の
+    banner / バリデーション / ステップ表示)
+  - `LinuxDo/linuxdo/multi_site_manager.py` (49 prints、multi-site 処理
+    ログ + 赚客吧 summary + 設定 I/O)
+- **DoD**:
+  - `grep -cE '^\s*print\(' LinuxDo/linuxdo/setup_wizard.py` = 0
+  - `grep -cE '^\s*print\(' LinuxDo/linuxdo/multi_site_manager.py` = 0
+  - `python -m py_compile` が 2 ファイルで成功
+  - `import click` が両ファイルに追加済（`click>=8.1.7` は A3b-1 で
+    `pyproject.toml` に追加済のため本タスクでは依存変更なし）
+  - 既存関数名 `print_banner` / `print_next_steps` / `_print_zuanke8_summary`
+    は rename しない（本タスクは `print()` call 側のみ）
+- **Depends**: A3b-1
+- **Status**: cc:TODO
 - **Owner**: Coding Agent
 - **Effort**: low
 
@@ -147,7 +169,6 @@ A3b-2/3/4 は Backlog に残置。
 ---
 
 ## Backlog (非紧急)
-- **A3b-2**: `setup_wizard.py` + `multi_site_manager.py` の user-facing print → click.echo 移行（91 prints、A3b-1 完了後・同じ機械置換パターン）
 - **A3b-3**: `LinuxDo/linuxdo/cli.py` の user-facing print → click.echo 移行（232 prints、A3b-2 完了後、argparse → click 移行は別タスク）
 - **A3b-4**: `monitor_source_parser_example.py` + `monitor_state_example.py` の print → click.echo 移行（121 prints、低優先度・example ゆえ）
 - GitHub Actions workflows 适配新 `LinuxDo/` 结构（Phase D 之后）
