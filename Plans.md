@@ -3,61 +3,21 @@
 > Source of truth for active refactor work.
 > `feature_list.json` tracks feature-level state; this file tracks sprint-level execution.
 
-## Conventions (inherited — DO NOT drop)
+## Conventions
 
-These are hard rules unless explicitly overridden in a task.
-
-### Task format
-- **DoD**: measurable acceptance criteria; every task has one
-- **Depends**: task IDs that block or are blocked by this one
-- **Status**: `cc:TODO` | `cc:WIP` | `cc:完了 [commit-hash]`
-- **Owner**: who executes (usually Coding Agent)
-- **Effort**: `low` / `medium` / `high` — gut feel, not hours
-
-### Coding rules
-- One task = one atomic commit. No batching unrelated changes.
-- Targeted `Edit` only — never full-file rewrites unless the file is being created.
-- Run syntax/type check before each commit (`python3 -m py_compile` at minimum).
-- Never mix `style:` reformat with `feat:` / `fix:` behavior deltas in the same commit.
-  Historical commits `bbab8aa / 631f528 / 2bb2e08 / 0b45731` violated this — do NOT reproduce.
-- Delete dead code when you remove a feature. No `// kept for backcompat` tombstones
-  unless there's a concrete caller you can't touch.
-
-### Commit message rules
-- Conventional prefix: `feat:` / `fix:` / `chore:` / `docs:` / `test:` / `style:` / `refactor:`
-- Subject ≤72 chars; body explains **why**, not **what** (the diff already says what).
-- Always include footer:
-  ```
-  Co-Authored-By: Claude Opus 4.7 (1M context) <noreply@anthropic.com>
-  ```
-- Use HEREDOC with `git commit -m "$(cat <<'EOF' ... EOF)"` to preserve formatting.
-
-### Sync rules
-- Mark task `cc:完了 [hash]` in the same commit or the immediate follow-up.
-- `feature_list.json` must be updated when a Phase completes (not per-task).
-- `CHANGELOG.md` gets an entry per merge to `main`, grouped under `[Unreleased]`.
-
-### Safety rules
-- Never `--no-verify`, `--force-push` to `main`, or bypass pre-commit hooks.
-- `rm -rf` / `git clean` / schema-destructive SQL → ask first, always.
-- Publishing any AI-generated content to the live site requires `settings.ai_reply.mode = "live"`;
-  default stays `dry_run`.
+Source of truth moved to [`.claude/rules/project-rules.md`](.claude/rules/project-rules.md).
+Every agent (worker / reviewer / scaffolder / human) reads that file for task format,
+coding / commit / sync / safety rules, and reviewer checks. Changes go there,
+not here.
 
 ---
 
-## Pre-decision (BLOCKS all Phase A+ work)
+## Pre-decisions
 
-**PD-1 产品定位确认**
-- **内容**: 决定工具主线身份。方向 A = 刷帖助手（浏览/点赞/等级/抽奖并列，AI 回复可选）；
-  方向 B = 抽奖机器人（AI 回复主线，浏览/点赞降级）。当前 Plans 按 **方向 A** 编写。
-- **DoD**: 在本节下方写明选定方向 + 一行理由；若选 B，把本文件里"GUI 保留浏览 tab"相关条目删掉。
-- **Depends**: 无
-- **Status**: cc:完了 [af56f1d]
-- **Owner**: Product (User)
-- **Effort**: low (一次对话的决定)
+PD-1 (产品定位 — 方向 A 刷帖助手) 已在 2026-04-18 解决；详见
+[`Plans.archive.md`](Plans.archive.md)。**新的 PD 条目**在此节下记录，未解决时阻塞 Phase A+。
 
-**决定（2026-04-18）**: 选 **方向 A — 刷帖助手**。
-理由: 本仓库由两个独立项目合并而来（刷帖/点赞 GUI + AI 抽奖），产品目标是两套玩法并列且彼此独立可用，GUI 浏览 tab 必须保留。Phase A 按当前 Plans 继续推进。
+（当前无 open PD。）
 
 ---
 
@@ -65,21 +25,7 @@ These are hard rules unless explicitly overridden in a task.
 
 ### Phase A — 基础设施收敛（约 1 周）
 
-**A1 配置统一**
-- **内容**: 新增 `LinuxDo/linuxdo/settings.py`（`@dataclass(frozen=True)`），按 owner 分组字段
-  （`ScraperSettings` / `AiReplySettings` / `PublisherSettings` / `GuiSettings` / `MonitoringSettings`）。
-  单一入口 `get_settings() -> AppSettings`。删除 `.env.{development,staging,production}` 三套文件，
-  保留一份 `.env.example`，用 `ENVIRONMENT` 变量选 profile。GUI 的 `CFG` dict 改为从
-  `get_settings().gui` 生成。
-- **DoD**:
-  - `grep -rn "os.environ.get" linux_do_gui.py LinuxDo/linuxdo/` 命中数 ≤3（仅保留 ENVIRONMENT / GOOGLE_API_KEY 兜底）
-  - 启动时长无明显退化（±2s 以内）
-  - `AiReplySettings.prompt_template` 在加载时复用 c96c970 的 dry-run format 校验
-  - 新增 `tests/test_settings_loader.py`
-- **Depends**: PD-1
-- **Status**: cc:完了 [0d9e647]
-- **Owner**: Coding Agent
-- **Effort**: medium
+A1 (配置统一) 已完成 `0d9e647`；详见 [`Plans.archive.md`](Plans.archive.md)。
 
 **A2 状态表加列 + migration 工具**
 - **内容**: `posts` 表新增 `ai_reply_decision TEXT` / `ai_reply_decided_at INTEGER` / `ai_reply_draft TEXT`
@@ -91,7 +37,7 @@ These are hard rules unless explicitly overridden in a task.
   - 回滚脚本在 SQLite 3.30 + 3.40 上都跑过
   - CLI 输出当前 schema 版本号
 - **Depends**: A1
-- **Status**: cc:TODO
+- **Status**: cc:完了 [3a8c358]
 - **Owner**: Coding Agent
 - **Effort**: medium
 
@@ -242,34 +188,13 @@ These are hard rules unless explicitly overridden in a task.
 
 ---
 
-## Backlog (真正非紧急)
-
-- Review/update GitHub Actions workflows for new `LinuxDo/` structure（Phase D 之后）
-- Docker 镜像瘦身：当前 `linux_do_docker.py` 914 行，可在 v8.5.1 里拆成入口 + 配置
-- 补充项目规则到 `CLAUDE.md`（Phase D 交付的一部分，但如果 D 不做则单独做）
-- `linux_do_headless.py` 与 `LinuxDo/linuxdo/cli.py` 合并（v8.6 candidate）
-- 多账号并行运行支持（v8.7 candidate，先看 v8.5 用户反馈）
+## Backlog (非紧急)
+- GitHub Actions workflows 适配新 `LinuxDo/` 结构（Phase D 之后）
+- `linux_do_docker.py` (914 行) 拆成入口 + 配置（v8.5.1）
+- `linux_do_headless.py` 与 `LinuxDo/linuxdo/cli.py` 合并（v8.6）
+- 多账号并行运行支持（v8.7，先看 v8.5 用户反馈）
 
 ---
 
-## Completed (history, newest first)
-
-- **2026-04-17 Review sprint** (`0b6565c` / `602f838` / `385c890` / `478b26e` / `4d3f03f` / `a837266` / `1074f41` / `c96c970` / `3b84170` / `46d4409`):
-  - P0-A: `AIReplyManager.generate_reply_for_content()` 公共 facade + Bot 常驻 asyncio loop + 30s `wait_for`
-  - P0-B: Preview 模式记账下沉到 manager，不再绕过限流
-  - P1-A: `Bot.close()` 顺序 + JS payload 类型守卫 + 单次 JS 取 main_author_id + `do_reply` 必填 content
-  - P1-B: 根 `requirements.txt` 收敛为 GUI-only；重型依赖归还 `LinuxDo/requirements.txt`
-  - P1-C: 删除 `.codex` 空文件 + `.gitignore` 拦截 AI-summary 噪声 + 51 个过程文档归档到 `LinuxDo/docs/archive/`
-  - P2: AI 风险弹窗增加 Gemini 数据上传告知 + `CHANGELOG.md` 对齐 `AGENTS.md` v8.4.2-private
-  - Low-risk #9: prompt_template dry-run `.format()` 校验，拦截未转义 `{...}`
-  - Plans.md 状态标签归位（Task 2 / Task 3）
-  - Test: `tests/test_generate_reply_for_content.py` 8 用例覆盖新 facade
-- **Task 3 (merge-auto-comment)** (`2bb2e08`): 合并 68 模板 + LinuxDo AIReplyManager 到 GUI
-- **Task 2 (restore-lost-logic)** (`631f528`): 从 v8.2 anchor 恢复 like / brushing / auto-post
-- **P1 regression fix** (`4f5a447`): 放宽 cf_clearance 登录校验
-- **P1 regression fix** (`0786953`): 移除 Supabase 遗留支持
-- **Harness init** (`bbab8aa`): Secondary-dev harness + Analyzer Agent 初始化
-
----
-
-Last updated: 2026-04-18
+## Completed
+Moved to [`Plans.archive.md`](Plans.archive.md). Last updated: 2026-04-18.
