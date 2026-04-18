@@ -9,7 +9,7 @@ import asyncio
 import logging
 import time
 from datetime import datetime, timedelta
-from typing import List, Tuple, Optional, Dict, Any
+from typing import List, Tuple, Optional, Dict, Any, Iterable
 
 from .config import cfg
 from .lottery_detector import LotteryPostDetector
@@ -23,7 +23,11 @@ from .ai_reply_errors import (
     ContentFetchError, handle_ai_reply_error, log_skip_reason,
     log_ai_reply_stats, error_tracker
 )
-from .use_cases import GenerateReplyDraftUseCase, UseCaseResult
+from .use_cases import (
+    GenerateReplyDraftUseCase,
+    ReplyToLotteryTopicsUseCase,
+    UseCaseResult,
+)
 
 try:
     from .structured_logging import get_logger, OperationContext
@@ -801,6 +805,33 @@ class AIReplyManager:
         if not self._should_reply_to_post(topic_content):
             return UseCaseResult(outcome="skipped", reason="content_filtered")
         return None
+
+    async def reply_post(
+        self,
+        posts: Iterable[Tuple[TopicContent, Optional[int]]],
+    ) -> List[UseCaseResult]:
+        """Batch facade: loop GenerateReplyDraftUseCase over pre-fetched topics.
+
+        Counter / last_reply_time update happens via the ``on_drafted``
+        callback so later gate evaluations see up-to-date rate-limit /
+        max-replies state — mirrors generate_reply_for_content().
+
+        Storage writes (update_ai_reply_status) and publishing remain in
+        _process_single_post; C1/C2 split them into dry-run / live paths.
+        """
+
+        def _on_drafted(_: TopicContent, __: UseCaseResult) -> None:
+            self.reply_count_this_run += 1
+            self.last_reply_time = datetime.now()
+
+        batch = ReplyToLotteryTopicsUseCase(
+            draft_use_case=GenerateReplyDraftUseCase(
+                evaluate_gate=self._evaluate_reply_gate,
+                generate_draft=self._generate_reply,
+            ),
+            on_drafted=_on_drafted,
+        )
+        return await batch.execute(posts)
 
     def get_stats(self) -> Dict[str, Any]:
         """
