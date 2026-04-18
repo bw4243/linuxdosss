@@ -23,6 +23,7 @@ from .ai_reply_errors import (
     ContentFetchError, handle_ai_reply_error, log_skip_reason,
     log_ai_reply_stats, error_tracker
 )
+from .use_cases import UseCaseResult
 
 try:
     from .structured_logging import get_logger, OperationContext
@@ -761,17 +762,9 @@ class AIReplyManager:
           - skipped=True  -> reply_text is None, reason explains why
           - skipped=False -> reply_text is the generated reply, reason is empty
         """
-        title = (topic_content.title or "").strip()
-        if not self.lottery_detector.is_lottery_post(title):
-            return True, "not_lottery", None
-        if self.reply_count_this_run >= self.max_replies_per_run:
-            return True, "max_replies_reached", None
-        if not self._can_reply_now():
-            return True, "rate_limited", None
-        if main_author_id and self.topic_content_fetcher.should_skip_author(main_author_id):
-            return True, "author_filtered", None
-        if not self._should_reply_to_post(topic_content):
-            return True, "content_filtered", None
+        gate = self._evaluate_reply_gate(topic_content, main_author_id)
+        if gate is not None:
+            return True, gate.reason, None
 
         reply_text = await self._generate_reply(topic_content)
         if not reply_text:
@@ -780,6 +773,33 @@ class AIReplyManager:
         self.reply_count_this_run += 1
         self.last_reply_time = datetime.now()
         return False, "", reply_text
+
+    def _evaluate_reply_gate(
+        self,
+        topic_content: TopicContent,
+        main_author_id: Optional[int] = None,
+    ) -> Optional[UseCaseResult]:
+        """Evaluate the five pre-generation gates.
+
+        Returns a ``UseCaseResult(outcome="skipped", reason=<why>)`` when any
+        gate blocks the reply, or ``None`` when all gates pass and the caller
+        may proceed to draft generation. Pure predicate — no state mutation.
+
+        Gate order is load-bearing: cheapest predicates first, and the
+        content gate last because it may inspect full topic replies.
+        """
+        title = (topic_content.title or "").strip()
+        if not self.lottery_detector.is_lottery_post(title):
+            return UseCaseResult(outcome="skipped", reason="not_lottery")
+        if self.reply_count_this_run >= self.max_replies_per_run:
+            return UseCaseResult(outcome="skipped", reason="max_replies_reached")
+        if not self._can_reply_now():
+            return UseCaseResult(outcome="skipped", reason="rate_limited")
+        if main_author_id and self.topic_content_fetcher.should_skip_author(main_author_id):
+            return UseCaseResult(outcome="skipped", reason="author_filtered")
+        if not self._should_reply_to_post(topic_content):
+            return UseCaseResult(outcome="skipped", reason="content_filtered")
+        return None
 
     def get_stats(self) -> Dict[str, Any]:
         """
