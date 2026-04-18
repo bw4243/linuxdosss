@@ -17,6 +17,7 @@ from typing import List, Optional, Tuple
 
 from .storage import (
     fetch_drafted_posts as _fetch_drafted_posts,
+    get_ai_reply_metrics_since as _get_ai_reply_metrics_since,
     update_ai_reply_decision as _update_ai_reply_decision,
     update_ai_reply_status as _update_ai_reply_status,
 )
@@ -65,3 +66,14 @@ def discard_draft(post_id: int) -> bool:
     in ``list_drafts`` without deleting the post record.
     """
     return _update_ai_reply_decision(post_id, "skipped", draft=None)
+
+
+def get_metrics_since(since_epoch: int) -> dict:
+    """Aggregate AI reply counts since ``since_epoch`` (UTC seconds).
+
+    D1a entry point for ``scripts/ai_reply_metrics.py``. Returns a dict
+    with ``decisions`` and ``statuses`` sub-dicts — see
+    ``storage.get_ai_reply_metrics_since`` for the exact shape. Exposed
+    on the facade so dry-run tooling stays on the D0e boundary.
+    """
+    return _get_ai_reply_metrics_since(since_epoch)
