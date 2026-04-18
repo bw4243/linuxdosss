@@ -25,6 +25,7 @@ from .ai_reply_errors import (
 )
 from .use_cases import (
     GenerateReplyDraftUseCase,
+    PublishReplyUseCase,
     ReplyToLotteryTopicsUseCase,
     UseCaseResult,
 )
@@ -801,6 +802,56 @@ class AIReplyManager:
             return False, "", result.draft
 
         return True, result.reason, None
+
+    async def publish_draft(
+        self,
+        post_id: int,
+        topic_id: int,
+        draft: str,
+    ) -> UseCaseResult:
+        """Publish a stored draft — C2 GUI 草稿 tab 的「发布」入口。
+
+        即使全局 ``mode='dry_run'``，这条人工审核路径也允许单条发布。
+        成功后把 ``ai_reply_decision`` 标为 ``published``；失败时保留
+        ``drafted`` 让用户可以重试。
+        """
+        use_case = PublishReplyUseCase(self._publish_reply)
+        result = await use_case.execute(topic_id, draft)
+        if result.outcome == "published":
+            update_ai_reply_decision(post_id, "published", draft=draft)
+        return result
+
+    def discard_draft(self, post_id: int) -> bool:
+        """Discard a stored draft — C2 GUI 草稿 tab 的「丢弃」入口。
+
+        把 ``ai_reply_decision`` 改成 ``skipped`` 并清空草稿正文，
+        这样预览列表里就不会再出现这条。
+        """
+        return update_ai_reply_decision(post_id, "skipped", draft=None)
+
+    async def regenerate_draft(
+        self,
+        post_id: int,
+        topic_id: int,
+        main_author_id: Optional[int] = None,
+    ) -> UseCaseResult:
+        """Re-fetch topic content and regenerate a draft — C2 GUI 重新生成入口。
+
+        命中 gate（not_lottery / rate_limited / max_replies_reached 等）
+        时返回 ``skipped``；生成成功则把新草稿写回 storage 并返回 ``drafted``。
+        """
+        topic_content = await self._fetch_topic_content(topic_id)
+        if topic_content is None:
+            return UseCaseResult(outcome="failed", reason="topic_fetch_failed")
+        skipped, reason, draft = await self.generate_reply_for_content(
+            topic_content, main_author_id=main_author_id
+        )
+        if skipped:
+            return UseCaseResult(outcome="skipped", reason=reason)
+        if not draft:
+            return UseCaseResult(outcome="failed", reason="generate_failed")
+        update_ai_reply_decision(post_id, "drafted", draft=draft)
+        return UseCaseResult(outcome="drafted", reason="", draft=draft)
 
     def _evaluate_reply_gate(
         self,

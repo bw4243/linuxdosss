@@ -449,6 +449,41 @@ def update_ai_reply_decision(
             return False
 
 
+def fetch_drafted_posts(limit: int = 50) -> List[Tuple[int, Optional[int], str, str, Optional[int]]]:
+    """Fetch posts with ``ai_reply_decision='drafted'`` for C2 GUI preview.
+
+    Returns ``(id, topic_id, title, ai_reply_draft, ai_reply_decided_at)``
+    ordered by ``ai_reply_decided_at`` DESC. Rows with NULL drafts are
+    filtered out so the preview never shows empty cards.
+    """
+    if not isinstance(limit, int) or limit <= 0:
+        limit = 50
+
+    with _get_connection() as conn:
+        try:
+            cur = conn.execute(
+                "SELECT id, topic_id, title, ai_reply_draft, ai_reply_decided_at "
+                "FROM posts "
+                "WHERE ai_reply_decision='drafted' AND ai_reply_draft IS NOT NULL "
+                "ORDER BY ai_reply_decided_at DESC LIMIT ?",
+                (int(limit),),
+            )
+            rows = cur.fetchall()
+            return [
+                (
+                    int(r["id"]),
+                    int(r["topic_id"]) if r["topic_id"] is not None else None,
+                    str(r["title"]),
+                    str(r["ai_reply_draft"]),
+                    int(r["ai_reply_decided_at"]) if r["ai_reply_decided_at"] is not None else None,
+                )
+                for r in rows
+            ]
+        except sqlite3.DatabaseError as e:
+            log.exception(f"Failed to fetch drafted posts: {e}")
+            return []
+
+
 def fetch_posts_for_ai_reply(limit: Optional[int] = None) -> List[Tuple[int, str, str, int, Optional[int]]]:
     """Fetch posts that are candidates for AI reply (status='notified' and ai_reply_status is NULL)."""
     sql = """

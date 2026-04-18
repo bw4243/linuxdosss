@@ -15,6 +15,7 @@ Linux.do 论坛刷帖助手 v8.4
 """
 
 import sys, os, random, time, json, threading, asyncio, re
+import queue
 import urllib.request
 import urllib.error
 from datetime import datetime, date
@@ -52,12 +53,16 @@ try:
     from LinuxDo.linuxdo.api_scraper import TopicContent, Reply
     from LinuxDo.linuxdo.config import cfg as AI_CFG
     from LinuxDo.linuxdo.settings import get_settings as _get_linuxdo_settings
+    from LinuxDo.linuxdo.storage import (
+        fetch_drafted_posts as _fetch_drafted_posts,
+    )
 except ImportError:
     AIReplyManager = None  # Fallback for GUI-only mode when LinuxDo/ package is absent
     TopicContent = None
     Reply = None
     AI_CFG = None
     _get_linuxdo_settings = None
+    _fetch_drafted_posts = None
 
 # Linux 输入法兼容性修复（必须在导入 tkinter 之前设置）
 import platform
@@ -1941,9 +1946,31 @@ class GUI:
         # 状态变量（放在顶部，供其他地方使用）
         s.status = tk.StringVar(value="就绪")
 
-        # 内容区域
-        content = tk.Frame(s.rt, bg="#1a1a2e")
-        content.pack(fill=tk.BOTH, expand=True, padx=2, pady=2)
+        # 内容区域（Notebook：主面板 + AI 草稿 tab — C2）
+        style = ttk.Style()
+        try:
+            style.theme_use("default")
+        except tk.TclError:
+            pass
+        style.configure("TNotebook", background="#1a1a2e", borderwidth=0)
+        style.configure(
+            "TNotebook.Tab",
+            background="#16213e",
+            foreground="#eaeaea",
+            padding=[12, 5],
+        )
+        style.map(
+            "TNotebook.Tab",
+            background=[("selected", "#0f3460")],
+            foreground=[("selected", "#00d9ff")],
+        )
+        notebook = ttk.Notebook(s.rt)
+        notebook.pack(fill=tk.BOTH, expand=True, padx=2, pady=2)
+        s.notebook = notebook
+
+        main_tab = tk.Frame(notebook, bg="#1a1a2e")
+        notebook.add(main_tab, text="主面板")
+        content = main_tab
 
         # 用户信息栏
         info_frame = tk.LabelFrame(
@@ -2396,6 +2423,343 @@ class GUI:
             fg="#eaeaea",
             font=(FONT_FAMILY, 10),
         ).pack(side=tk.LEFT, padx=10)
+
+        # C2: AI 草稿预览 tab
+        s._init_draft_tab()
+
+    def _init_draft_tab(s):
+        """C2: AI 草稿预览 tab — treeview + 详情 + 发布/丢弃/重新生成。
+
+        UI 线程永远不 run_until_complete；异步动作通过 queue.Queue +
+        tk.after() 在一次性 worker 线程里执行并回传结果。
+        """
+        s._draft_result_queue = queue.Queue()
+        s._preview_manager = None
+        s._draft_rows = {}  # iid -> (post_id, topic_id, title, draft, decided_at)
+
+        draft_tab = tk.Frame(s.notebook, bg="#1a1a2e")
+        s.notebook.add(draft_tab, text="AI 草稿")
+        s._draft_tab = draft_tab
+
+        # 工具栏：刷新按钮 + 状态
+        toolbar = tk.Frame(draft_tab, bg="#1a1a2e")
+        toolbar.pack(fill=tk.X, padx=10, pady=(10, 5))
+
+        tk.Button(
+            toolbar,
+            text="刷新列表",
+            command=s._draft_refresh,
+            bg="#0f3460",
+            fg="white",
+            font=(FONT_FAMILY, 9, "bold"),
+            width=10,
+        ).pack(side=tk.LEFT)
+
+        s._draft_status = tk.StringVar(value="")
+        tk.Label(
+            toolbar,
+            textvariable=s._draft_status,
+            bg="#1a1a2e",
+            fg="#00d9ff",
+            font=(FONT_FAMILY, 9),
+        ).pack(side=tk.LEFT, padx=15)
+
+        # 列表区域
+        tree_frame = tk.LabelFrame(
+            draft_tab,
+            text=" 草稿列表（最近 50 条） ",
+            bg="#1a1a2e",
+            fg="#00d9ff",
+            font=(FONT_FAMILY, 10, "bold"),
+        )
+        tree_frame.pack(fill=tk.BOTH, expand=True, padx=10, pady=5)
+
+        style = ttk.Style()
+        style.configure(
+            "Draft.Treeview",
+            background="#16213e",
+            foreground="#eaeaea",
+            fieldbackground="#16213e",
+            rowheight=24,
+        )
+        style.configure(
+            "Draft.Treeview.Heading",
+            background="#0f3460",
+            foreground="#00d9ff",
+            font=(FONT_FAMILY, 9, "bold"),
+        )
+        style.map("Draft.Treeview", background=[("selected", "#0f3460")])
+
+        columns = ("topic_id", "title", "decided_at")
+        s._draft_tree = ttk.Treeview(
+            tree_frame,
+            columns=columns,
+            show="headings",
+            height=10,
+            style="Draft.Treeview",
+        )
+        s._draft_tree.heading("topic_id", text="Topic")
+        s._draft_tree.heading("title", text="标题")
+        s._draft_tree.heading("decided_at", text="生成时间")
+        s._draft_tree.column("topic_id", width=80, anchor="w", stretch=False)
+        s._draft_tree.column("title", width=420, anchor="w")
+        s._draft_tree.column("decided_at", width=140, anchor="w", stretch=False)
+
+        vsb = ttk.Scrollbar(tree_frame, orient="vertical", command=s._draft_tree.yview)
+        s._draft_tree.configure(yscrollcommand=vsb.set)
+        s._draft_tree.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=5, pady=5)
+        vsb.pack(side=tk.RIGHT, fill=tk.Y, pady=5)
+        s._draft_tree.bind("<<TreeviewSelect>>", s._on_draft_select)
+
+        # 草稿正文
+        detail_frame = tk.LabelFrame(
+            draft_tab,
+            text=" 草稿正文 ",
+            bg="#1a1a2e",
+            fg="#00d9ff",
+            font=(FONT_FAMILY, 10, "bold"),
+        )
+        detail_frame.pack(fill=tk.BOTH, expand=False, padx=10, pady=5)
+
+        s._draft_detail = scrolledtext.ScrolledText(
+            detail_frame,
+            height=8,
+            bg="#16213e",
+            fg="#eaeaea",
+            font=(FONT_MONO, 10),
+            insertbackground="#eaeaea",
+            wrap=tk.WORD,
+        )
+        s._draft_detail.pack(fill=tk.BOTH, expand=True, padx=5, pady=5)
+        s._draft_detail.config(state=tk.DISABLED)
+
+        # 动作按钮
+        actions = tk.Frame(draft_tab, bg="#1a1a2e")
+        actions.pack(fill=tk.X, padx=10, pady=(5, 10))
+
+        s._draft_publish_btn = tk.Button(
+            actions,
+            text="发布",
+            command=s._draft_publish,
+            bg="#00a86b",
+            fg="white",
+            font=(FONT_FAMILY, 10, "bold"),
+            width=12,
+            state=tk.DISABLED,
+        )
+        s._draft_publish_btn.pack(side=tk.LEFT, padx=5)
+
+        s._draft_discard_btn = tk.Button(
+            actions,
+            text="丢弃",
+            command=s._draft_discard,
+            bg="#e94560",
+            fg="white",
+            font=(FONT_FAMILY, 10, "bold"),
+            width=12,
+            state=tk.DISABLED,
+        )
+        s._draft_discard_btn.pack(side=tk.LEFT, padx=5)
+
+        s._draft_regen_btn = tk.Button(
+            actions,
+            text="重新生成",
+            command=s._draft_regenerate,
+            bg="#0f3460",
+            fg="white",
+            font=(FONT_FAMILY, 10, "bold"),
+            width=12,
+            state=tk.DISABLED,
+        )
+        s._draft_regen_btn.pack(side=tk.LEFT, padx=5)
+
+        # 启动结果队列轮询
+        s.rt.after(200, s._drain_draft_result_queue)
+        # 首次加载
+        s.rt.after(100, s._draft_refresh)
+
+    def _draft_refresh(s):
+        """Reload the draft list from storage (同步、仅查询本地 SQLite)。"""
+        if _fetch_drafted_posts is None:
+            s._draft_status.set("LinuxDo 包不可用")
+            return
+        try:
+            rows = _fetch_drafted_posts(limit=50)
+        except Exception as e:
+            s._draft_status.set(f"查询失败: {e}")
+            return
+
+        s._draft_tree.delete(*s._draft_tree.get_children())
+        s._draft_rows = {}
+        for post_id, topic_id, title, draft, decided_at in rows:
+            iid = str(post_id)
+            s._draft_rows[iid] = (post_id, topic_id, title, draft, decided_at)
+            ts = (
+                datetime.fromtimestamp(decided_at).strftime("%m-%d %H:%M")
+                if decided_at
+                else "-"
+            )
+            s._draft_tree.insert(
+                "", tk.END, iid=iid,
+                values=(topic_id if topic_id is not None else "-", title[:80], ts),
+            )
+        s._draft_status.set(f"共 {len(rows)} 条草稿")
+        # 重置详情区与按钮
+        s._draft_set_detail("")
+        s._draft_set_actions_enabled(False)
+
+    def _on_draft_select(s, _event=None):
+        sel = s._draft_tree.selection()
+        if not sel:
+            s._draft_set_detail("")
+            s._draft_set_actions_enabled(False)
+            return
+        iid = sel[0]
+        row = s._draft_rows.get(iid)
+        if row is None:
+            return
+        _, _, _, draft, _ = row
+        s._draft_set_detail(draft or "")
+        s._draft_set_actions_enabled(True)
+
+    def _draft_set_detail(s, text):
+        s._draft_detail.config(state=tk.NORMAL)
+        s._draft_detail.delete("1.0", tk.END)
+        if text:
+            s._draft_detail.insert("1.0", text)
+        s._draft_detail.config(state=tk.DISABLED)
+
+    def _draft_set_actions_enabled(s, enabled):
+        state = tk.NORMAL if enabled else tk.DISABLED
+        s._draft_publish_btn.config(state=state)
+        s._draft_discard_btn.config(state=state)
+        s._draft_regen_btn.config(state=state)
+
+    def _selected_draft_row(s):
+        sel = s._draft_tree.selection()
+        if not sel:
+            return None
+        return s._draft_rows.get(sel[0])
+
+    def _get_preview_manager(s):
+        if s._preview_manager is not None:
+            return s._preview_manager
+        if AIReplyManager is None:
+            s._draft_status.set("AIReplyManager 不可用")
+            return None
+        try:
+            s._preview_manager = AIReplyManager()
+        except Exception as e:
+            s._draft_status.set(f"初始化失败: {e}")
+            return None
+        return s._preview_manager
+
+    def _draft_publish(s):
+        row = s._selected_draft_row()
+        if row is None:
+            return
+        post_id, topic_id, _title, draft, _ts = row
+        if topic_id is None:
+            messagebox.showerror("发布失败", "该草稿缺少 topic_id，无法发布")
+            return
+        mgr = s._get_preview_manager()
+        if mgr is None:
+            return
+        s._draft_set_actions_enabled(False)
+        s._draft_status.set(f"正在发布 topic {topic_id}...")
+        s._run_draft_async(
+            mgr.publish_draft(post_id, topic_id, draft),
+            on_result=lambda r: s._on_publish_result(post_id, r),
+        )
+
+    def _draft_discard(s):
+        row = s._selected_draft_row()
+        if row is None:
+            return
+        post_id, topic_id, _title, _draft, _ts = row
+        if not messagebox.askyesno("丢弃草稿", f"确定丢弃 topic {topic_id} 的草稿？"):
+            return
+        mgr = s._get_preview_manager()
+        if mgr is None:
+            return
+        ok = mgr.discard_draft(post_id)
+        if ok:
+            s._draft_status.set(f"已丢弃 topic {topic_id}")
+            s._draft_refresh()
+        else:
+            messagebox.showerror("丢弃失败", "数据库更新失败，详见日志")
+
+    def _draft_regenerate(s):
+        row = s._selected_draft_row()
+        if row is None:
+            return
+        post_id, topic_id, _title, _draft, _ts = row
+        if topic_id is None:
+            messagebox.showerror("重新生成失败", "该草稿缺少 topic_id")
+            return
+        mgr = s._get_preview_manager()
+        if mgr is None:
+            return
+        s._draft_set_actions_enabled(False)
+        s._draft_status.set(f"正在重新生成 topic {topic_id}...")
+        s._run_draft_async(
+            mgr.regenerate_draft(post_id, topic_id),
+            on_result=lambda r: s._on_regenerate_result(post_id, r),
+        )
+
+    def _run_draft_async(s, coro, on_result):
+        """一次性 worker 线程里跑协程，结果入队；UI 线程从不 run_until_complete。"""
+        def target():
+            try:
+                loop = asyncio.new_event_loop()
+                try:
+                    result = loop.run_until_complete(coro)
+                finally:
+                    loop.close()
+                s._draft_result_queue.put(("ok", on_result, result))
+            except Exception as e:
+                s._draft_result_queue.put(("err", on_result, e))
+
+        threading.Thread(target=target, daemon=True).start()
+
+    def _drain_draft_result_queue(s):
+        """Poll the result queue from UI thread (via tk.after)."""
+        try:
+            while True:
+                kind, callback, payload = s._draft_result_queue.get_nowait()
+                try:
+                    if kind == "ok":
+                        callback(payload)
+                    else:
+                        s._draft_status.set(f"执行异常: {payload}")
+                        s._draft_set_actions_enabled(True)
+                except Exception:
+                    pass
+        except queue.Empty:
+            pass
+        s.rt.after(200, s._drain_draft_result_queue)
+
+    def _on_publish_result(s, post_id, result):
+        if getattr(result, "outcome", None) == "published":
+            s._draft_status.set(f"发布成功（post {post_id}）")
+            s._draft_refresh()
+        else:
+            reason = getattr(result, "reason", "unknown")
+            err = getattr(result, "error", "") or ""
+            messagebox.showerror("发布失败", f"原因: {reason}\n{err}")
+            s._draft_status.set(f"发布失败: {reason}")
+            s._draft_set_actions_enabled(True)
+
+    def _on_regenerate_result(s, post_id, result):
+        outcome = getattr(result, "outcome", None)
+        if outcome == "drafted":
+            s._draft_status.set(f"已重新生成（post {post_id}）")
+            s._draft_refresh()
+        else:
+            reason = getattr(result, "reason", "unknown")
+            messagebox.showwarning("重新生成", f"未生成新草稿: {reason}")
+            s._draft_status.set(f"重新生成: {reason}")
+            s._draft_set_actions_enabled(True)
 
     def _toggle_cat(s, name, var):
         for cat in s.cats:
