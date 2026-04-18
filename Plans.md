@@ -62,7 +62,7 @@ A3 (日志统一到 structlog 关键事件) 已完成 `5377b04`；详见 [`Plans
   - 既存 `test_generate_reply_for_content.py` 無修正で green
   - GUI `_generate_ai_reply_content` 経由で skipped / drafted 両パス手動確認 1 回
 - **Depends**: B2a
-- **Status**: cc:TODO
+- **Status**: cc:完了 [01b21c5]
 - **Owner**: Coding Agent
 - **Effort**: medium
 
