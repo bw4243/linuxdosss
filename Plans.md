@@ -117,7 +117,7 @@ A3 (日志统一到 structlog 关键事件) 已完成 `5377b04`；详见 [`Plans
   - UI 线程永远不 `run_until_complete`；通过 `queue.Queue` + `tk.after()` 拿 worker 结果
   - 手动测试：生成 → 预览 → 发布（dry_run 全局 + 单条手动 live）
 - **Depends**: C1
-- **Status**: cc:TODO
+- **Status**: cc:完了 [f0b3cd3]
 - **Owner**: Coding Agent
 - **Effort**: medium
 
