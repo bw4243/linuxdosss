@@ -81,6 +81,35 @@ D1a (真实样本评估 — scaffolding) `6bb90d6`。
 - **Owner**: Coding Agent
 - **Effort**: low
 
+### 並行トラック — A3 tail（Backlog 昇格、D1b と独立）
+
+A3 完了時 (`5377b04`) に deferred とされた user-facing print → `click.echo`
+移行。実測 457 prints / 8 ファイルで単発タスクとしては大きすぎるため
+A3b を 4 サブタスクに分割。ここでは A3b-1（pilot）のみ active、
+A3b-2/3/4 は Backlog に残置。
+
+**A3b-1 `print` → `click.echo` 移行 — pilot (trivial files)**
+- **内容**: `click==8.1.7` を `LinuxDo/requirements.txt` に追加し、以下 3
+  ファイルの user-facing `print()` を `click.echo()` に機械置換する
+  パイロット。色付けや stderr 振分けはこの pilot では行わず、後続 A3b-*
+  が同じパターンで follow できるよう最小差分で着地させる。
+  - `LinuxDo/linuxdo/preflight.py` (11 prints、`run_preflight_checks` の
+    verbose 出力 + `main()` の crash メッセージ)
+  - `LinuxDo/linuxdo/db_migrate.py` (1 print、`main()` の結果表示)
+  - `LinuxDo/linuxdo/chrome_cookie_sync.py` (1 print、CLI visibility 用)
+- **DoD**:
+  - `grep -cE '^\s*print\(' LinuxDo/linuxdo/preflight.py` = 0
+  - `grep -cE '^\s*print\(' LinuxDo/linuxdo/db_migrate.py` = 0
+  - `grep -cE '^\s*print\(' LinuxDo/linuxdo/chrome_cookie_sync.py` = 0
+  - `click==8.1.7` が `LinuxDo/requirements.txt` に追加済
+  - `python -m py_compile` が 3 ファイル全てで成功
+  - `tests/test_migrations.py` と `tests/test_migration_reply_decision.py`
+    が green（`db_migrate` 依存テスト）
+- **Depends**: なし
+- **Status**: cc:TODO
+- **Owner**: Coding Agent
+- **Effort**: low
+
 ---
 
 ## Milestones & rollback criteria
@@ -116,7 +145,9 @@ D1a (真实样本评估 — scaffolding) `6bb90d6`。
 ---
 
 ## Backlog (非紧急)
-- **A3b**: `cli.py` / `setup_wizard.py` / `multi_site_manager.py` / `preflight.py` / `db_migrate.py` / `chrome_cookie_sync.py` / `*_example.py` の user-facing print → click.echo 移行（Effort: medium）
+- **A3b-2**: `setup_wizard.py` + `multi_site_manager.py` の user-facing print → click.echo 移行（91 prints、A3b-1 完了後・同じ機械置換パターン）
+- **A3b-3**: `LinuxDo/linuxdo/cli.py` の user-facing print → click.echo 移行（232 prints、A3b-2 完了後、argparse → click 移行は別タスク）
+- **A3b-4**: `monitor_source_parser_example.py` + `monitor_state_example.py` の print → click.echo 移行（121 prints、低優先度・example ゆえ）
 - GitHub Actions workflows 适配新 `LinuxDo/` 结构（Phase D 之后）
 - `linux_do_docker.py` (914 行) 拆成入口 + 配置（v8.5.1）
 - `linux_do_headless.py` 与 `LinuxDo/linuxdo/cli.py` 合并（v8.6）
