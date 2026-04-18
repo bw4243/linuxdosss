@@ -35,97 +35,16 @@ C2 (GUI「AI 草稿」tab + 单条 publish) `f0b3cd3`。
 
 ### Phase D — 观察期 & 收尾（约 1 周、进行中）
 
-> **D0 hotfix** 系列为 C1/C2 post-review 发现的致命 bug，**必须先于 D1**
-> 落地，否则 dry_run 默认与 GUI 实际发布行为仍分裂，观察期数据无意义。
-> 评审出处：2026-04-18 ChatGPT 独立审查，本地复核全部命中。
+> D0 hotfix 系列（C1/C2 post-review で発見された致命 bug）は 2026-04-19 に完了。
+> D1a scaffolding も完了、残りは D1b の 7 日 dry_run + 20 条評価を待つ。
 
-**D0a GUI 发布决策统一到 `settings.ai_reply.mode`**
-- **内容**: `linux_do_gui.py:48/1349` 仍读老的 `AI_REPLY_PREVIEW_ONLY`（默认 False=发布），
-  与 `settings.ai_reply.mode` 新装默认 `dry_run`（安全）语义分裂。
-  改为：`mode == "live"` 才 `do_reply()`；`off` 跳过生成；`dry_run` 仅日志。
-- **DoD**: 不再有 module-level `AI_REPLY_PREVIEW_ONLY` 直接驱动发布分支；
-  新增 `tests/test_gui_reply_mode.py`（不启动 Tk）覆盖三个 mode 的行为。
-- **Depends**: C1
-- **Status**: cc:完了 [ef31ac3]
-- **Owner**: Coding Agent
-- **Effort**: low
-
-**D0b `publish_draft` 补齐 `ai_reply_status` 同步**
-- **内容**: `ai_reply_manager.py:820-822` 只 `update_ai_reply_decision`，未调
-  `update_ai_reply_status`。结果：`ai_reply_status` / `ai_reply_content`
-  / `ai_reply_at` 与 `decision` 脱节，`get_ai_reply_stats()` 聚合错。
-  成功发布后一并写 `update_ai_reply_status(post_id, "replied", draft)`。
-- **DoD**: `test_publish_draft_syncs_status` 通过；统计查询返回一致。
-- **Depends**: C2
-- **Status**: cc:完了 [1ef48bb]
-- **Owner**: Coding Agent
-- **Effort**: low
-
-**D0c GUI 预览语义澄清（不持久化草稿）**
-- **内容**: `linux_do_gui.py:1347-1350` 注释暗示「记账已完成」容易误读为落库。
-  实际 GUI 浏览路径没有 `post_id`，无法喂给草稿 tab（后者靠
-  CLI pipeline 的 `_process_single_post` 写 `ai_reply_decision='drafted'`）。
-  更新注释 + 日志文案，明确 GUI 预览一次性。
-- **DoD**: 注释不再暗示持久化；日志含「一次性预览」字样。
-- **Depends**: D0a
-- **Status**: cc:完了 [51a82c2]
-- **Owner**: Coding Agent
-- **Effort**: low
-
-**D0d `_preview_manager` 退出时释放**
-- **内容**: `linux_do_gui.py:_close()` (1934-1943) 不调用
-  `_preview_manager.close()`。持有 `api_client` / `topic_content_fetcher`
-  / `reply_publisher`，每次 GUI 打开草稿 tab 都会泄漏一组资源。
-- **DoD**: `_close` 调用链中可见 `_preview_manager.close()`；
-  `test_preview_manager_release` 覆盖。
-- **Depends**: C2
-- **Status**: cc:完了 [8d65aba]
-- **Owner**: Coding Agent
-- **Effort**: low
-
-**D0e 草稿读取走存储抽象**
-- **内容**: `linux_do_gui.py` 直接 `from LinuxDo.linuxdo.storage import
-  fetch_drafted_posts` —— 绕过 `storage_factory` / `BaseStorage`。
-  新增 `LinuxDo/linuxdo/ai_reply_storage.py` facade：
-  `list_drafts(limit)`, `mark_draft_published(post_id, draft)`,
-  `discard_draft(post_id)`, `set_drafted(post_id, draft)`。内部委托给
-  现有 module-level 函数；GUI / `ai_reply_manager` 改为从 facade 导入。
-- **DoD**: `grep -n 'from .*storage import fetch_drafted_posts' linux_do_gui.py`
-  = 0；`ai_reply_manager.publish_draft / discard_draft` 改用 facade；
-  `test_ai_reply_storage.py` 覆盖 facade 行为。
-- **Depends**: D0b
-- **Status**: cc:完了 [6a325fd]
-- **Owner**: Coding Agent
-- **Effort**: medium
-
----
-
-**D1a 真实样本评估 — scaffolding（Coding Agent 分）**
-- **内容**: D1b（人工評価）に必要な道具を先行整備:
-  1. `docs/ai_reply_dry_run_report.md` テンプレ — 20 サンプル表 + メトリクス欄
-     （Gemini 失败率 / 超时率 / 作者过滤误杀率 / 生成時間 p50/p95）+ 判定欄
-     （≥18 条"自然" で live 許可 / <18 で Phase B 戻し）。
-  2. `scripts/sample_drafts_for_review.py` — storage facade 経由で
-     `ai_reply_decision='drafted'` を最新 N 件抽出し、Markdown 形式
-     （post_id / 原帖 / 草稿 / ラベル欄）で stdout 出力。`--limit N`
-     `--since Nd` `--seed S`（再現性用）オプション。
-  3. `scripts/ai_reply_metrics.py` — `--since 7d` で期間集計し JSON/表で
-     失败率・超时率・filter 率を出力。storage facade 経由のみ（module-level
-     関数直叩き禁止、D0e の方針を踏襲）。
-- **DoD**:
-  - `docs/ai_reply_dry_run_report.md` 存在 & 3 メトリクス欄 + 20 行サンプル表を含む（grep で確認可）。
-  - `python scripts/sample_drafts_for_review.py --limit 3 --seed 0` が
-    空 DB でも例外なく Markdown を返す。
-  - `python scripts/ai_reply_metrics.py --since 7d` が空 DB でも
-    `{"runs":0,...}` 形式の JSON を返す。
-  - `tests/test_sample_drafts_smoke.py` / `tests/test_ai_reply_metrics_smoke.py`
-    追加（storage facade を in-memory で mock）。
-  - 両スクリプトが `ai_reply_storage` facade のみを import し、
-    `storage.fetch_drafted_posts` を直接 import しない。
-- **Depends**: D0a, D0b, D0c, D0d, D0e
-- **Status**: cc:完了 [6bb90d6]
-- **Owner**: Coding Agent
-- **Effort**: medium
+D0a (GUI 发布决策 → `settings.ai_reply.mode`) `ef31ac3`；
+D0b (`publish_draft` → `ai_reply_status` 同步) `1ef48bb`；
+D0c (GUI 预览语义澄清) `51a82c2`；
+D0d (`_preview_manager` 退出释放) `8d65aba`；
+D0e (草稿读取 → `ai_reply_storage` facade) `6a325fd`；
+D1a (真实样本评估 — scaffolding) `6bb90d6`。
+詳細は [`Plans.archive.md`](Plans.archive.md)。
 
 **D1b 真实样本评估 — 評価実施（User 分）**
 - **内容**: D1a の道具を使って実データで評価:
@@ -206,4 +125,4 @@ C2 (GUI「AI 草稿」tab + 单条 publish) `f0b3cd3`。
 ---
 
 ## Completed
-Moved to [`Plans.archive.md`](Plans.archive.md). Last updated: 2026-04-18.
+Moved to [`Plans.archive.md`](Plans.archive.md). Last updated: 2026-04-19.

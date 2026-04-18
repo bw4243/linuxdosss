@@ -7,6 +7,58 @@ work remains `Plans.md`. Entries are newest first.
 
 ## v8.5 Refactor — completed tasks
 
+### Phase D — 观察期 (2026-04-19 hotfix + scaffolding 完)
+
+**D0a GUI 发布决策统一到 `settings.ai_reply.mode`** — `cc:完了 [ef31ac3]` (2026-04-18)
+- `linux_do_gui.py:48/1349` が読んでいた module-level `AI_REPLY_PREVIEW_ONLY`
+  を廃棄し `settings.ai_reply.mode` に一本化。`mode=="live"` のみ `do_reply()`、
+  `off` で生成スキップ、`dry_run` で log のみ。`tests/test_gui_reply_mode.py`
+  （Tk 不起動）で 3 mode の分岐を固定。
+- 见 `ef31ac3 fix(gui): unify reply publish decision on settings.ai_reply.mode (D0a)`。
+
+**D0b `publish_draft` 补齐 `ai_reply_status` 同步** — `cc:完了 [1ef48bb]` (2026-04-19)
+- `ai_reply_manager.py:820-822` が `update_ai_reply_decision` のみ呼んでいた結果、
+  `ai_reply_status` / `ai_reply_content` / `ai_reply_at` が `decision` 軸と脱節して
+  いた。`update_ai_reply_status(post_id, "replied", draft)` を追記し、
+  `get_ai_reply_stats()` 集計の不一致を除去。`test_publish_draft_syncs_status` 追加。
+- 见 `1ef48bb fix(ai-reply): sync ai_reply_status in publish_draft (D0b)`。
+
+**D0c GUI 预览语义澄清** — `cc:完了 [51a82c2]` (2026-04-19)
+- `linux_do_gui.py:1347-1350` の「記帳已完成」コメントが落库と誤読される件を修正。
+  GUI 浏览路径には `post_id` がなく草稿 tab へ流れない事実をコメント + log 文案に明示。
+- 见 `51a82c2 docs(gui): clarify GUI preview doesn't feed draft tab (D0c)`。
+
+**D0d `_preview_manager` 退出时释放** — `cc:完了 [8d65aba]` (2026-04-19)
+- `linux_do_gui.py:_close()` (1934-1943) が `_preview_manager.close()` を呼ばず、
+  `api_client` / `topic_content_fetcher` / `reply_publisher` が GUI 起動のたびに漏れて
+  いたのを修正。`test_preview_manager_release` 追加。
+- 见 `8d65aba fix(gui): release _preview_manager on window close (D0d)`。
+
+**D0e 草稿读取走存储抽象** — `cc:完了 [6a325fd]` (2026-04-19)
+- `LinuxDo/linuxdo/ai_reply_storage.py` facade を新設し、`list_drafts(limit)` /
+  `set_drafted(post_id, draft)` / `mark_draft_published(post_id, draft)` /
+  `discard_draft(post_id)` を公開。GUI + `ai_reply_manager` を facade 経由に切替、
+  `from .storage import fetch_drafted_posts` 直接参照 = 0 を CI で固定。
+  `test_ai_reply_storage.py` で facade 行為を担保。
+- 见 `6a325fd refactor(storage): route draft ops through ai_reply_storage facade (D0e)`。
+
+**D1a 真实样本评估 — scaffolding** — `cc:完了 [6bb90d6]` (2026-04-19)
+- D1b 人工評価に必要な道具を先行整備:
+  (1) `scripts/sample_drafts_for_review.py` — `--limit` / `--since` / `--seed` 付き
+  Markdown 出力（空 DB でも header + placeholder 行を返す）、
+  (2) `scripts/ai_reply_metrics.py` — `--since` 付き JSON 出力（空 DB で
+  `{"runs":0,...}`）、
+  (3) `docs/ai_reply_dry_run_report.md` テンプレ — 4 メトリクス欄（Gemini failure /
+  timeout / author-filter FP / generation latency）+ 20 行サンプル表（`try-run.md`
+  の 1-5 + 低中高 スケール）、
+  (4) `storage.get_ai_reply_metrics_since` + facade `get_metrics_since` — scripts を
+  facade-only に限定し D0e 境界を踏襲、
+  (5) 38 smoke tests（pure formatter / duration parser / mocked facade / empty DB）。
+- 见 `6bb90d6 feat(tooling): D1 dry-run evaluation scaffolding (D1a)` +
+  `a52f64e docs(plans): mark D1a done [6bb90d6]`。
+
+---
+
 ### Phase C — dry-run 链路 + 草稿预览 (2026-04-18 完)
 
 **C1 三态 `mode` 开关** — `cc:完了 [7a2a394]` (2026-04-18)
