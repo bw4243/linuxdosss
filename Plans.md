@@ -78,7 +78,7 @@ A3 (日志统一到 structlog 关键事件) 已完成 `5377b04`；详见 [`Plans
   - 既存 `test_ai_reply_manager.py` 無修正で green
   - `update_ai_reply_status` の呼び出し順・引数が mock assert で不変
 - **Depends**: B2a, B2b
-- **Status**: cc:TODO
+- **Status**: cc:完了 [dec0ed6]
 - **Owner**: Coding Agent
 - **Effort**: medium-high
 
