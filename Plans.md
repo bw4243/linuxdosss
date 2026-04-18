@@ -52,9 +52,12 @@ These are hard rules unless explicitly overridden in a task.
   方向 B = 抽奖机器人（AI 回复主线，浏览/点赞降级）。当前 Plans 按 **方向 A** 编写。
 - **DoD**: 在本节下方写明选定方向 + 一行理由；若选 B，把本文件里"GUI 保留浏览 tab"相关条目删掉。
 - **Depends**: 无
-- **Status**: cc:TODO
+- **Status**: cc:完了 [pending-commit]
 - **Owner**: Product (User)
 - **Effort**: low (一次对话的决定)
+
+**决定（2026-04-18）**: 选 **方向 A — 刷帖助手**。
+理由: 本仓库由两个独立项目合并而来（刷帖/点赞 GUI + AI 抽奖），产品目标是两套玩法并列且彼此独立可用，GUI 浏览 tab 必须保留。Phase A 按当前 Plans 继续推进。
 
 ---
 
