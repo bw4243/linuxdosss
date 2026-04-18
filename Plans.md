@@ -100,21 +100,54 @@ C2 (GUI「AI 草稿」tab + 单条 publish) `f0b3cd3`。
 
 ---
 
-**D1 真实样本评估**
-- **内容**: dry_run ≥7 天、20 条草稿を人工標注（AI 套话 / 相関性 / 举报リスク）。
-  Gemini 失败率・超时率・作者过滤误杀率を記録。
-- **DoD**: 20 条 ≥18 条が "自然" 判定 → live 許可。<18 条 → Phase B へ戻し prompt/selector 調整。
-  評価結果は `docs/ai_reply_dry_run_report.md` に記録。
+**D1a 真实样本评估 — scaffolding（Coding Agent 分）**
+- **内容**: D1b（人工評価）に必要な道具を先行整備:
+  1. `docs/ai_reply_dry_run_report.md` テンプレ — 20 サンプル表 + メトリクス欄
+     （Gemini 失败率 / 超时率 / 作者过滤误杀率 / 生成時間 p50/p95）+ 判定欄
+     （≥18 条"自然" で live 許可 / <18 で Phase B 戻し）。
+  2. `scripts/sample_drafts_for_review.py` — storage facade 経由で
+     `ai_reply_decision='drafted'` を最新 N 件抽出し、Markdown 形式
+     （post_id / 原帖 / 草稿 / ラベル欄）で stdout 出力。`--limit N`
+     `--since Nd` `--seed S`（再現性用）オプション。
+  3. `scripts/ai_reply_metrics.py` — `--since 7d` で期間集計し JSON/表で
+     失败率・超时率・filter 率を出力。storage facade 経由のみ（module-level
+     関数直叩き禁止、D0e の方針を踏襲）。
+- **DoD**:
+  - `docs/ai_reply_dry_run_report.md` 存在 & 3 メトリクス欄 + 20 行サンプル表を含む（grep で確認可）。
+  - `python scripts/sample_drafts_for_review.py --limit 3 --seed 0` が
+    空 DB でも例外なく Markdown を返す。
+  - `python scripts/ai_reply_metrics.py --since 7d` が空 DB でも
+    `{"runs":0,...}` 形式の JSON を返す。
+  - `tests/test_sample_drafts_smoke.py` / `tests/test_ai_reply_metrics_smoke.py`
+    追加（storage facade を in-memory で mock）。
+  - 両スクリプトが `ai_reply_storage` facade のみを import し、
+    `storage.fetch_drafted_posts` を直接 import しない。
 - **Depends**: D0a, D0b, D0c, D0d, D0e
 - **Status**: cc:TODO
-- **Owner**: Product (User) + Coding Agent
+- **Owner**: Coding Agent
+- **Effort**: medium
+
+**D1b 真实样本评估 — 評価実施（User 分）**
+- **内容**: D1a の道具を使って実データで評価:
+  1. `settings.ai_reply.mode=dry_run` で ≥7 天稼働。
+  2. `scripts/sample_drafts_for_review.py --limit 20 --since 7d` で抽出。
+  3. 20 条を人工標注（AI 套话 / 相関性 / 举报リスク、3 項目 0–2 スケール）。
+  4. `scripts/ai_reply_metrics.py --since 7d` でメトリクス取得。
+  5. 結果を `docs/ai_reply_dry_run_report.md` に記入し PR。
+- **DoD**: 20 条 ≥18 条が "自然" 判定 → `settings.ai_reply.mode=live` 許可
+  （別 PR で切り替え）。<18 条 → Phase B へ戻し prompt/selector 調整
+  （新タスクで起票）。判定に関わらず `docs/ai_reply_dry_run_report.md`
+  が checked-in 済み。
+- **Depends**: D1a
+- **Status**: cc:TODO
+- **Owner**: Product (User)
 - **Effort**: medium
 
 **D2 清理 v8.2 模板残留**
 - **内容**: use case 路径 2 週間安定稼働後、GUI の `s.cfg["tpl"]` 68 模板配列と関連参照を削除。
   rollback は git revert で対応可能。
 - **DoD**: `grep -n 'tpl' linux_do_gui.py` = 0（doc 除く）。`CHANGELOG.md` に v8.5.0 の模板廃止を明記。
-- **Depends**: D1 通过
+- **Depends**: D1b 通过
 - **Status**: cc:TODO
 - **Owner**: Coding Agent
 - **Effort**: low
