@@ -1,23 +1,13 @@
 # Plans.md
 
-> Source of truth for active refactor work.
-> `feature_list.json` tracks feature-level state; this file tracks sprint-level execution.
-
-## Conventions
-
-Source of truth moved to [`.claude/rules/project-rules.md`](.claude/rules/project-rules.md).
-Every agent (worker / reviewer / scaffolder / human) reads that file for task format,
-coding / commit / sync / safety rules, and reviewer checks. Changes go there,
-not here.
-
----
+> Source of truth for active refactor work. Conventions live in
+> [`.claude/rules/project-rules.md`](.claude/rules/project-rules.md);
+> `feature_list.json` tracks feature-level state, this file tracks sprint execution.
 
 ## Pre-decisions
 
-PD-1 (产品定位 — 方向 A 刷帖助手) 已在 2026-04-18 解决；详见
-[`Plans.archive.md`](Plans.archive.md)。**新的 PD 条目**在此节下记录，未解决时阻塞 Phase A+。
-
-（当前无 open PD。）
+PD-1 (产品定位 — 方向 A 刷帖助手) 解决于 2026-04-18（详见 [`Plans.archive.md`](Plans.archive.md)）。
+当前无 open PD。新 PD 条目在此节记录，未解决时阻塞 Phase A+。
 
 ---
 
@@ -43,23 +33,64 @@ A3 (日志统一到 structlog 关键事件) 已完成 `5377b04`；详见 [`Plans
 - **Owner**: Coding Agent
 - **Effort**: low
 
-**B2 两个 use case 落地**
-- **内容**: 新增 `LinuxDo/linuxdo/use_cases/`：
-  - `reply_to_lottery_topics.py` → `ReplyToLotteryTopicsUseCase`（批处理，对应当前 `ai_reply_manager.reply_post()`）
-  - `generate_reply_draft.py` → `GenerateReplyDraftUseCase`（单帖，GUI 调用）
-
-  统一 `UseCaseResult` dataclass：`outcome: Literal["skipped","drafted","published","failed"]`
-  + `reason` + `draft` + `error`。use case **不 import tkinter / DrissionPage**。
-  `ai_reply_manager.reply_post()` 保留为 adapter，内部委托给 use case。
+**B2a `UseCaseResult` + `_evaluate_reply_gate` 抽出**
+- **内容**: `LinuxDo/linuxdo/use_cases/{__init__,result}.py` 新設。
+  `UseCaseResult = @dataclass(frozen=True)`: `outcome: Literal["skipped","drafted","published","failed"]`
+  + `reason` + `draft` + `error`。`ai_reply_manager.py` の 5 ゲート
+  (lottery / max / rate-limit / author / content) を `_evaluate_reply_gate()` に集約し
+  `reply_post` / `generate_reply_for_content` から呼ぶ（シグネチャ不変・behavior 等価）。
+  use case クラスは B2b/B2c で新設。
 - **DoD**:
-  - `linux_do_gui.py::_generate_ai_reply_content` 改为构造 use case 调用
-  - `grep -n '_generate_reply\|_can_reply_now\|_should_reply_to_post\|reply_count_this_run' linux_do_gui.py` = 0
-    （0b6565c 已达成，本任务确保不回退）
-  - 新增 `tests/test_reply_to_lottery_topics_use_case.py` + `tests/test_generate_reply_draft_use_case.py`
+  - `tests/test_use_case_result.py` で値域/等価性/immutability
+  - 5 早期 return が同一ヘルパー経由に統合（diff で重複消失）
+  - 既存 `test_generate_reply_for_content.py` 全 green
 - **Depends**: B1, A2
 - **Status**: cc:TODO
 - **Owner**: Coding Agent
-- **Effort**: high
+- **Effort**: low
+
+**B2b `GenerateReplyDraftUseCase`（単帖）+ facade adapter 化**
+- **内容**: `use_cases/generate_reply_draft.py` 新設（tkinter/DrissionPage import 禁止）。
+  `topic_content + main_author_id` を受け `UseCaseResult` を返す。
+  `AIReplyManager.generate_reply_for_content()` は use case 呼び出しに差し替え、
+  return 契約 `Tuple[bool, str, Optional[str]]` と counter / `last_reply_time`
+  更新タイミングを維持。publisher / dry-run は対象外（C1/C2）。
+- **DoD**:
+  - `tests/test_generate_reply_draft_use_case.py`: drafted + 5 skipped reasons
+    (`not_lottery` / `max_replies_reached` / `rate_limited` / `author_filtered` /
+    `content_filtered`) + `generate_failed` 網羅
+  - 既存 `test_generate_reply_for_content.py` 無修正で green
+  - GUI `_generate_ai_reply_content` 経由で skipped / drafted 両パス手動確認 1 回
+- **Depends**: B2a
+- **Status**: cc:TODO
+- **Owner**: Coding Agent
+- **Effort**: medium
+
+**B2c `ReplyToLotteryTopicsUseCase`（batch）+ `reply_post` adapter 化**
+- **内容**: `use_cases/reply_to_lottery_topics.py` 新設。posts iterable を受け、
+  B2b の use case をループ再利用して `List[UseCaseResult]` を返す。
+  `AIReplyManager.reply_post()` は thin adapter 化。`update_ai_reply_status` 書き込みと
+  A3 のログイベント名 (`decision.made` / `draft.generated` / `publish.attempted` /
+  `publish.failed`) は温存。
+- **DoD**:
+  - `tests/test_reply_to_lottery_topics_use_case.py`: lottery 混在 / rate-limit hit /
+    max 到達 / author skip 網羅
+  - 既存 `test_ai_reply_manager.py` 無修正で green
+  - `update_ai_reply_status` の呼び出し順・引数が mock assert で不変
+- **Depends**: B2a, B2b
+- **Status**: cc:TODO
+- **Owner**: Coding Agent
+- **Effort**: medium-high
+
+**B2d GUI 回帰ガード**
+- **内容**: `tests/test_gui_no_private_access.py` 新設。`linux_do_gui.py` に対して
+  `'_generate_reply\|_can_reply_now\|_should_reply_to_post\|reply_count_this_run' = 0`
+  を assert（0b6565c 状態を CI で固定）。GUI ロジック不変。
+- **DoD**: 新テスト green / GUI スモーク（AI 评论 on + 帖子浏览 1 件）で回帰なし
+- **Depends**: B2c
+- **Status**: cc:TODO
+- **Owner**: Coding Agent
+- **Effort**: low
 
 ### Phase C — dry-run 链路 + 草稿预览（约 1 周）
 
@@ -71,7 +102,7 @@ A3 (日志统一到 structlog 关键事件) 已完成 `5377b04`；详见 [`Plans
   - 新装用户默认 `dry_run`；`mode=off` 行为与 v8.3 等价
   - `tests/test_dry_run_draft_flow.py` 覆盖三种 mode 的分支
   - CHANGELOG 写明 mode 映射规则
-- **Depends**: B2
+- **Depends**: B2c
 - **Status**: cc:TODO
 - **Owner**: Coding Agent
 - **Effort**: medium
@@ -93,35 +124,28 @@ A3 (日志统一到 structlog 关键事件) 已完成 `5377b04`；详见 [`Plans
 ### Phase D — 观察期 & 收尾（约 1 周）
 
 **D1 真实样本评估**
-- **内容**: 跑 dry_run ≥7 天，人工抽 20 条草稿标注：是否像 AI 套话 / 是否相关 / 是否会被举报。
-  记录 Gemini 失败率、超时率、作者过滤误杀率。
-- **DoD**:
-  - 20 条样本 ≥18 条被"论坛朋友"人工判定为"自然" → 允许切 live
-  - <18 条 → 回到 Phase B 调 prompt / selector，不进 live
-  - 评估结果写入 `docs/ai_reply_dry_run_report.md`
+- **内容**: dry_run ≥7 天、20 条草稿を人工標注（AI 套话 / 相関性 / 举报リスク）。
+  Gemini 失败率・超时率・作者过滤误杀率を記録。
+- **DoD**: 20 条 ≥18 条が "自然" 判定 → live 許可。<18 条 → Phase B へ戻し prompt/selector 調整。
+  評価結果は `docs/ai_reply_dry_run_report.md` に記録。
 - **Depends**: C2
 - **Status**: cc:TODO
 - **Owner**: Product (User) + Coding Agent
 - **Effort**: medium
 
 **D2 清理 v8.2 模板残留**
-- **内容**: 确认 use case 路径稳定跑 2 周后，删除 GUI 里 `s.cfg["tpl"]` 68 模板数组及相关引用。
-  删除前先写 rollback 脚本（git revert 即可）。
-- **DoD**:
-  - `grep -n 'tpl' linux_do_gui.py` 命中为 0（或仅文档）
-  - `CHANGELOG.md` 写明 v8.5.0 不再支持模板回复
+- **内容**: use case 路径 2 週間安定稼働後、GUI の `s.cfg["tpl"]` 68 模板配列と関連参照を削除。
+  rollback は git revert で対応可能。
+- **DoD**: `grep -n 'tpl' linux_do_gui.py` = 0（doc 除く）。`CHANGELOG.md` に v8.5.0 の模板廃止を明記。
 - **Depends**: D1 通过
 - **Status**: cc:TODO
 - **Owner**: Coding Agent
 - **Effort**: low
 
 **D3 最终文档**
-- **内容**: 新增 `docs/architecture.md`，一张图描述：
-  `linuxdo latest → scraper → lottery_detector → use_case → selector → generator → dry_run draft | live publish → storage`。
-  更新 `CLAUDE.md` 项目规则、`AGENTS.md` 版本号到 v8.5.0。
-- **DoD**:
-  - 新人能根据 `architecture.md` 找到每一步对应的模块
-  - `CHANGELOG.md` v8.5.0 条目齐全
+- **内容**: `docs/architecture.md` 新設（`latest → scraper → lottery_detector → use_case → selector
+  → generator → dry_run draft | live publish → storage`）。`CLAUDE.md` + `AGENTS.md` を v8.5.0 に更新。
+- **DoD**: `architecture.md` で各ステップの対応モジュールが追える。`CHANGELOG.md` の v8.5.0 条目が完備。
 - **Depends**: D2
 - **Status**: cc:TODO
 - **Owner**: Coding Agent
@@ -131,14 +155,12 @@ A3 (日志统一到 structlog 关键事件) 已完成 `5377b04`；详见 [`Plans
 
 ## Milestones & rollback criteria
 
-| M | 周 | 对应 Phase | DoD | 回退判据 |
-|---|---|---|---|---|
-| M1 配置/基础设施 | W1 | Phase A | 三个 `A*` 任务完成 | 启动变慢 >2s 或出现配置丢失 bug → revert settings.py，分块重做 |
-| M2 use case 抽离 | W2–3 | Phase B | GUI 不摸私有成员；两个 use case + selector 有测试 | 行为回归（点赞率 / 回复数偏离 >30%）→ 保留 use case 但 `ai_reply_manager` 恢复旧实现 |
-| M3 dry-run | W4 | Phase C | 默认 `mode=dry_run`；草稿 tab 可用 | 草稿错误率 >20% → 停在 dry_run，不切 live |
-| M4 观察 + 清理 | W5–6 | Phase D | 20 条样本 ≥18 合格；v8.2 模板代码删除 | 不达标 → 调 prompt/selector，D2/D3 延后 |
+- **M1 (W1, Phase A)** — 三个 `A*` 完成 / 回退: 启动 >2s or 配置丢失 → revert settings.py
+- **M2 (W2–3, Phase B)** — GUI 不摸私有；use case + selector 有测试 / 回退: 行为偏离 >30% → use case 保留、`ai_reply_manager` 恢复旧实现
+- **M3 (W4, Phase C)** — `mode=dry_run` 默认；草稿 tab 可用 / 回退: 错误率 >20% → 停在 dry_run
+- **M4 (W5–6, Phase D)** — 20 样本 ≥18 合格；v8.2 模板删除 / 回退: 不达标 → 调 prompt、D2/D3 延后
 
-发版节奏：Phase A → `v8.5.0-alpha`，B → `-beta`，C → `-rc`，D → `v8.5.0`。
+发版节奏: Phase A → `v8.5.0-alpha`、B → `-beta`、C → `-rc`、D → `v8.5.0`。
 
 ---
 
