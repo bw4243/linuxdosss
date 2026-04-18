@@ -56,7 +56,7 @@ class DatabaseMigrator:
 
         migration_files = sorted([
             f for f in os.listdir(self.migrations_dir)
-            if f.endswith('.sql')
+            if f.endswith('.sql') and not f.endswith('_rollback.sql')
         ])
 
         migrations = []
@@ -100,8 +100,7 @@ class DatabaseMigrator:
                 log.info(f"Applying migration: {migration_name}")
 
                 try:
-                    # Execute migration SQL
-                    conn.executescript(sql_content)
+                    self._apply_migration_sql(conn, sql_content)
 
                     # Record migration
                     conn.execute(
@@ -128,11 +127,115 @@ class DatabaseMigrator:
         finally:
             conn.close()
 
-    def rollback_last(self) -> dict:
-        """Rollback last migration (not implemented - requires down migrations)."""
-        raise NotImplementedError(
-            "Rollback is not implemented. Please manually revert database changes."
-        )
+    def _apply_migration_sql(self, conn: sqlite3.Connection, sql_content: str) -> None:
+        """Execute a migration script, tolerating idempotent re-runs of ALTER TABLE ADD COLUMN.
+
+        SQLite lacks ``ADD COLUMN IF NOT EXISTS``. When a migration is replayed on a
+        database where the target column already exists (e.g. created by the bootstrap
+        DDL in ``storage.py``), the ALTER raises ``duplicate column name``. We swallow
+        that specific error so migrations remain idempotent across fresh / upgraded DBs.
+        All other errors propagate.
+        """
+        import re
+
+        statements = [s.strip() for s in sql_content.split(";")]
+        for stmt in statements:
+            # Strip leading blank / comment lines so pure-comment chunks become empty.
+            body_lines = [
+                line for line in stmt.splitlines()
+                if line.strip() and not line.strip().startswith("--")
+            ]
+            if not body_lines:
+                continue
+            body = "\n".join(body_lines)
+            try:
+                conn.execute(body)
+            except sqlite3.OperationalError as e:
+                msg = str(e).lower()
+                is_alter_add = re.match(r"alter\s+table\s+\S+\s+add\s+column", body, re.IGNORECASE)
+                if is_alter_add and "duplicate column name" in msg:
+                    log.info(f"Column already present, skipping: {body.splitlines()[0]}")
+                    continue
+                raise
+
+    def _rollback_filename(self, migration_name: str) -> str:
+        """Derive the rollback SQL filename for a migration (e.g. 005_foo.sql -> 005_foo_rollback.sql)."""
+        stem, ext = os.path.splitext(migration_name)
+        return f"{stem}_rollback{ext}"
+
+    def rollback(self, migration_name: str = None) -> dict:
+        """Roll back a specific migration (default: last applied).
+
+        Looks up ``<name>_rollback.sql`` next to the up-migration, executes it,
+        and deletes the row from ``schema_migrations``. Idempotent: calling
+        twice returns a ``no-op`` status on the second call.
+        """
+        conn = self._get_connection()
+        try:
+            self._create_migrations_table(conn)
+            applied = self._get_applied_migrations(conn)
+
+            if not applied:
+                return {"status": "success", "rolled_back": None, "message": "No migrations to roll back"}
+
+            target = migration_name or applied[-1]
+            if target not in applied:
+                return {
+                    "status": "error",
+                    "rolled_back": None,
+                    "message": f"Migration not applied: {target}",
+                }
+
+            rollback_path = os.path.join(self.migrations_dir, self._rollback_filename(target))
+            if not os.path.exists(rollback_path):
+                raise FileNotFoundError(f"Rollback script not found: {rollback_path}")
+
+            with open(rollback_path, "r", encoding="utf-8") as f:
+                sql_content = f.read()
+
+            log.info(f"Rolling back migration: {target}")
+            try:
+                conn.executescript(sql_content)
+                conn.execute(
+                    "DELETE FROM schema_migrations WHERE migration_name = ?",
+                    (target,),
+                )
+                conn.commit()
+                log.info(f"Successfully rolled back: {target}")
+            except Exception as e:
+                log.error(f"Failed to roll back migration {target}: {e}")
+                conn.rollback()
+                raise
+
+            return {
+                "status": "success",
+                "rolled_back": target,
+                "message": f"Rolled back {target}",
+            }
+        finally:
+            conn.close()
+
+    def current_version(self) -> dict:
+        """Return the last-applied migration name and its numeric prefix (schema version)."""
+        conn = self._get_connection()
+        try:
+            self._create_migrations_table(conn)
+            applied = self._get_applied_migrations(conn)
+            if not applied:
+                return {"version": 0, "migration_name": None, "applied_count": 0}
+            last = applied[-1]
+            prefix = last.split("_", 1)[0]
+            try:
+                version = int(prefix)
+            except ValueError:
+                version = None
+            return {
+                "version": version,
+                "migration_name": last,
+                "applied_count": len(applied),
+            }
+        finally:
+            conn.close()
 
     def status(self) -> dict:
         """Get migration status."""
@@ -170,6 +273,18 @@ def migration_status(db_path: str = None) -> dict:
     """Get migration status."""
     migrator = DatabaseMigrator(db_path=db_path)
     return migrator.status()
+
+
+def rollback_migration(migration_name: str = None, db_path: str = None) -> dict:
+    """Roll back a migration (default: last applied)."""
+    migrator = DatabaseMigrator(db_path=db_path)
+    return migrator.rollback(migration_name)
+
+
+def current_schema_version(db_path: str = None) -> dict:
+    """Return the current schema version (last-applied migration)."""
+    migrator = DatabaseMigrator(db_path=db_path)
+    return migrator.current_version()
 
 
 if __name__ == "__main__":

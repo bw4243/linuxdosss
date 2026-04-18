@@ -501,6 +501,9 @@ def main() -> None:
     migrate_sub = migrate_parser.add_subparsers(dest="migrate_cmd")
     migrate_sub.add_parser("run", help="Run pending migrations")
     migrate_sub.add_parser("status", help="Show migration status")
+    migrate_sub.add_parser("version", help="Show current schema version")
+    rollback_parser = migrate_sub.add_parser("rollback", help="Roll back a migration (default: last applied)")
+    rollback_parser.add_argument("name", nargs="?", default=None, help="Migration filename (optional)")
 
     # Configuration validation command
     validate_parser = sub.add_parser("validate", help="Validate configuration")
@@ -1216,6 +1219,10 @@ def handle_migrate_command(args) -> None:
         show_migration_status()
     elif migrate_cmd == "run":
         run_migrations()
+    elif migrate_cmd == "version":
+        show_migration_version()
+    elif migrate_cmd == "rollback":
+        rollback_migration_cmd(getattr(args, "name", None))
     else:
         # Default to run if no subcommand specified
         run_migrations()
@@ -1272,6 +1279,44 @@ def run_migrations() -> None:
             
     except Exception as e:
         print(f"❌ Migration failed: {e}")
+        import traceback
+        traceback.print_exc()
+        exit(1)
+
+
+def show_migration_version() -> None:
+    """Print current schema version (last-applied migration)."""
+    from linuxdo.db_migrate import current_schema_version
+
+    try:
+        info = current_schema_version()
+        version = info["version"] if info["version"] is not None else "(unversioned)"
+        print(f"Schema version: {version}")
+        print(f"Last migration: {info['migration_name'] or '(none)'}")
+        print(f"Applied count:  {info['applied_count']}")
+    except Exception as e:
+        print(f"❌ Failed to read schema version: {e}")
+        exit(1)
+
+
+def rollback_migration_cmd(name: str = None) -> None:
+    """Roll back a migration by name (default: last applied)."""
+    from linuxdo.db_migrate import rollback_migration
+
+    target_label = name or "last applied migration"
+    print(f"🔄 Rolling back {target_label}...\n")
+    try:
+        result = rollback_migration(name)
+        if result["status"] == "success":
+            if result["rolled_back"]:
+                print(f"✅ Rolled back: {result['rolled_back']}")
+            else:
+                print(f"ℹ️  {result['message']}")
+        else:
+            print(f"❌ Rollback failed: {result.get('message', 'Unknown error')}")
+            exit(1)
+    except Exception as e:
+        print(f"❌ Rollback failed: {e}")
         import traceback
         traceback.print_exc()
         exit(1)
