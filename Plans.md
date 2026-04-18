@@ -130,7 +130,7 @@ A3b-3/4 は Backlog に残置。
   - 既存関数名 `print_banner` / `print_next_steps` / `_print_zuanke8_summary`
     は rename しない（本タスクは `print()` call 側のみ）
 - **Depends**: A3b-1
-- **Status**: cc:TODO
+- **Status**: cc:完了 [b5b2ceb]
 - **Owner**: Coding Agent
 - **Effort**: low
 
