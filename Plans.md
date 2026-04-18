@@ -46,7 +46,7 @@ C2 (GUI「AI 草稿」tab + 单条 publish) `f0b3cd3`。
 - **DoD**: 不再有 module-level `AI_REPLY_PREVIEW_ONLY` 直接驱动发布分支；
   新增 `tests/test_gui_reply_mode.py`（不启动 Tk）覆盖三个 mode 的行为。
 - **Depends**: C1
-- **Status**: cc:TODO
+- **Status**: cc:完了 [ef31ac3]
 - **Owner**: Coding Agent
 - **Effort**: low
 
@@ -57,7 +57,7 @@ C2 (GUI「AI 草稿」tab + 单条 publish) `f0b3cd3`。
   成功发布后一并写 `update_ai_reply_status(post_id, "replied", draft)`。
 - **DoD**: `test_publish_draft_syncs_status` 通过；统计查询返回一致。
 - **Depends**: C2
-- **Status**: cc:TODO
+- **Status**: cc:完了 [1ef48bb]
 - **Owner**: Coding Agent
 - **Effort**: low
 
@@ -68,7 +68,7 @@ C2 (GUI「AI 草稿」tab + 单条 publish) `f0b3cd3`。
   更新注释 + 日志文案，明确 GUI 预览一次性。
 - **DoD**: 注释不再暗示持久化；日志含「一次性预览」字样。
 - **Depends**: D0a
-- **Status**: cc:TODO
+- **Status**: cc:完了 [51a82c2]
 - **Owner**: Coding Agent
 - **Effort**: low
 
@@ -79,7 +79,7 @@ C2 (GUI「AI 草稿」tab + 单条 publish) `f0b3cd3`。
 - **DoD**: `_close` 调用链中可见 `_preview_manager.close()`；
   `test_preview_manager_release` 覆盖。
 - **Depends**: C2
-- **Status**: cc:TODO
+- **Status**: cc:完了 [8d65aba]
 - **Owner**: Coding Agent
 - **Effort**: low
 
@@ -94,7 +94,7 @@ C2 (GUI「AI 草稿」tab + 单条 publish) `f0b3cd3`。
   = 0；`ai_reply_manager.publish_draft / discard_draft` 改用 facade；
   `test_ai_reply_storage.py` 覆盖 facade 行为。
 - **Depends**: D0b
-- **Status**: cc:TODO
+- **Status**: cc:完了 [6a325fd]
 - **Owner**: Coding Agent
 - **Effort**: medium
 
