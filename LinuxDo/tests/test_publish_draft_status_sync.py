@@ -34,7 +34,12 @@ def _manager_source_path() -> Path:
 
 
 def test_publish_draft_source_syncs_both_columns():
-    """Static guard — the success branch updates decision + status."""
+    """Static guard — the success branch delegates to the dual-write
+    facade (``mark_draft_published``) which writes decision + status
+    in one place. Prior to D0e the two calls lived inline in
+    ``publish_draft``; migrating them to the facade in D0e is still
+    valid as long as the dual-write semantic is preserved.
+    """
     src = _manager_source_path().read_text(encoding="utf-8")
     match = re.search(
         r"async def publish_draft\(.*?(?=\n    (?:async )?def |\nclass )",
@@ -43,25 +48,26 @@ def test_publish_draft_source_syncs_both_columns():
     )
     assert match, "publish_draft method not found in ai_reply_manager.py"
     body = match.group(0)
-    assert "update_ai_reply_decision(" in body, (
-        "publish_draft must call update_ai_reply_decision on success."
-    )
-    assert "update_ai_reply_status(" in body, (
-        "publish_draft must call update_ai_reply_status to sync the "
-        "legacy column used by get_ai_reply_stats — see D0b."
-    )
-    # Both calls must be inside the `if result.outcome == 'published'`
-    # block, not scattered across the method (which would make failed
-    # publishes also flip status to replied).
+
     success_block = re.search(
         r'if result\.outcome == "published":.*?(?=\n        return |\Z)',
         body,
         re.DOTALL,
     )
     assert success_block, "success branch pattern not found"
-    assert "update_ai_reply_status(" in success_block.group(0), (
-        "update_ai_reply_status must live inside the success branch; "
-        "failed publishes must leave the row as drafted."
+
+    # Must land in the success branch — not before or after.
+    success = success_block.group(0)
+    accept_facade = "mark_draft_published" in success
+    accept_inline = (
+        "update_ai_reply_decision(" in success
+        and "update_ai_reply_status(" in success
+    )
+    assert accept_facade or accept_inline, (
+        "publish_draft success branch must dual-write decision+status "
+        "— either via ai_reply_storage.mark_draft_published() (preferred) "
+        "or the two underscored storage helpers in the same branch. "
+        "See D0b incident + D0e facade."
     )
 
 
@@ -97,19 +103,23 @@ class TestPublishDraft:
 
     @pytest.mark.asyncio
     async def test_publish_draft_success_syncs_decision_and_status(self, manager):
+        # D0e: publish_draft now delegates the dual-write to the facade.
+        # Patch the facade callable that ai_reply_manager bound at import
+        # time (``_mark_draft_published_facade``) — not the facade module
+        # function, because the ``as`` import captures a separate binding.
         with patch.object(
             manager,
             "_publish_reply",
             AsyncMock(return_value=PublishResult(success=True, post_id=42)),
-        ), patch("linuxdo.ai_reply_manager.update_ai_reply_decision") as decision, \
-             patch("linuxdo.ai_reply_manager.update_ai_reply_status") as status:
+        ), patch(
+            "linuxdo.ai_reply_manager._mark_draft_published_facade"
+        ) as mark_published:
             result = await manager.publish_draft(
                 post_id=7, topic_id=123, draft="审核后的回复"
             )
 
         assert result.outcome == "published"
-        decision.assert_called_once_with(7, "published", draft="审核后的回复")
-        status.assert_called_once_with(7, "replied", "审核后的回复")
+        mark_published.assert_called_once_with(7, "审核后的回复")
 
     @pytest.mark.asyncio
     async def test_publish_draft_failure_writes_neither_column(self, manager):
@@ -118,13 +128,13 @@ class TestPublishDraft:
             manager,
             "_publish_reply",
             AsyncMock(return_value=PublishResult(success=False, error_message="net")),
-        ), patch("linuxdo.ai_reply_manager.update_ai_reply_decision") as decision, \
-             patch("linuxdo.ai_reply_manager.update_ai_reply_status") as status:
+        ), patch(
+            "linuxdo.ai_reply_manager._mark_draft_published_facade"
+        ) as mark_published:
             result = await manager.publish_draft(
                 post_id=7, topic_id=123, draft="失败的回复"
             )
 
         assert result.outcome != "published"
-        decision.assert_not_called()
-        status.assert_not_called()
+        mark_published.assert_not_called()
 

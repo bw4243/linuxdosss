@@ -19,6 +19,11 @@ from .ai_reply_generator import AIReplyGenerator, ReplyGenerationError
 # Use optimized version of ReplyPublisher (based on reply.js analysis)
 from .reply_publisher_optimized import ReplyPublisherOptimized as ReplyPublisher, PublishResult
 from .storage import update_ai_reply_status, update_ai_reply_decision, fetch_posts_for_ai_reply
+from .ai_reply_storage import (
+    set_drafted as _set_drafted_facade,
+    mark_draft_published as _mark_draft_published_facade,
+    discard_draft as _discard_draft_facade,
+)
 from .ai_reply_errors import (
     ContentFetchError, handle_ai_reply_error, log_skip_reason,
     log_ai_reply_stats, error_tracker
@@ -812,26 +817,26 @@ class AIReplyManager:
         """Publish a stored draft — C2 GUI 草稿 tab 的「发布」入口。
 
         即使全局 ``mode='dry_run'``，这条人工审核路径也允许单条发布。
-        成功后同步更新两列：``ai_reply_decision='published'``（C2 决策轴）
-        与 ``ai_reply_status='replied'`` + ``ai_reply_content=draft``
-        + ``ai_reply_at=now``（老的状态轴，供 ``get_ai_reply_stats`` /
-        健康检查使用）。两列脱节会让统计错位，见 D0b 评审。
+        成功后委托 ``ai_reply_storage.mark_draft_published`` 原子更新
+        两列（``ai_reply_decision='published'`` + ``ai_reply_status=
+        'replied'`` + ``ai_reply_content`` + ``ai_reply_at``），
+        避免 C2 决策轴与老状态轴脱节（D0b 事件）。
         失败时保留 ``drafted`` 让用户可以重试。
         """
         use_case = PublishReplyUseCase(self._publish_reply)
         result = await use_case.execute(topic_id, draft)
         if result.outcome == "published":
-            update_ai_reply_decision(post_id, "published", draft=draft)
-            update_ai_reply_status(post_id, "replied", draft)
+            _mark_draft_published_facade(post_id, draft)
         return result
 
     def discard_draft(self, post_id: int) -> bool:
         """Discard a stored draft — C2 GUI 草稿 tab 的「丢弃」入口。
 
-        把 ``ai_reply_decision`` 改成 ``skipped`` 并清空草稿正文，
-        这样预览列表里就不会再出现这条。
+        委托给 ``ai_reply_storage.discard_draft``：
+        ``decision='skipped'`` + 清空 ``ai_reply_draft``，让预览列表
+        里不再出现这条。
         """
-        return update_ai_reply_decision(post_id, "skipped", draft=None)
+        return _discard_draft_facade(post_id)
 
     async def regenerate_draft(
         self,
@@ -854,7 +859,7 @@ class AIReplyManager:
             return UseCaseResult(outcome="skipped", reason=reason)
         if not draft:
             return UseCaseResult(outcome="failed", reason="generate_failed")
-        update_ai_reply_decision(post_id, "drafted", draft=draft)
+        _set_drafted_facade(post_id, draft)
         return UseCaseResult(outcome="drafted", reason="", draft=draft)
 
     def _evaluate_reply_gate(

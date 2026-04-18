@@ -67,8 +67,8 @@ try:
     from LinuxDo.linuxdo.api_scraper import TopicContent, Reply
     from LinuxDo.linuxdo.config import cfg as AI_CFG
     from LinuxDo.linuxdo.settings import get_settings as _get_linuxdo_settings
-    from LinuxDo.linuxdo.storage import (
-        fetch_drafted_posts as _fetch_drafted_posts,
+    from LinuxDo.linuxdo.ai_reply_storage import (
+        list_drafts as _list_drafts,
     )
 except ImportError:
     AIReplyManager = None  # Fallback for GUI-only mode when LinuxDo/ package is absent
@@ -76,7 +76,7 @@ except ImportError:
     Reply = None
     AI_CFG = None
     _get_linuxdo_settings = None
-    _fetch_drafted_posts = None
+    _list_drafts = None
 
 # Linux 输入法兼容性修复（必须在导入 tkinter 之前设置）
 import platform
@@ -1363,7 +1363,7 @@ class Bot:
                     reply_content = s._generate_ai_reply_content(topic)
                     if reply_content:
                         # 记账已在 generate_reply_for_content 内部完成（
-                        # reply_count_this_run / last_reply_time）。发布与否
+                        # 限流计数 + last reply timestamp）。发布与否
                         # 只看 settings.ai_reply.mode，不再引用老的
                         # AI_REPLY_PREVIEW_ONLY，避免语义分裂。
                         #
@@ -2616,12 +2616,17 @@ class GUI:
         s.rt.after(100, s._draft_refresh)
 
     def _draft_refresh(s):
-        """Reload the draft list from storage (同步、仅查询本地 SQLite)。"""
-        if _fetch_drafted_posts is None:
+        """Reload the draft list via the ``ai_reply_storage`` facade.
+
+        GUI 不再直接 import ``storage.fetch_drafted_posts`` —— 那样
+        会把 SQLite 细节漏到 GUI 层。facade 隐藏底层后端，后续若切
+        MySQL 这里无需改（D0e）。
+        """
+        if _list_drafts is None:
             s._draft_status.set("LinuxDo 包不可用")
             return
         try:
-            rows = _fetch_drafted_posts(limit=50)
+            rows = _list_drafts(limit=50)
         except Exception as e:
             s._draft_status.set(f"查询失败: {e}")
             return
