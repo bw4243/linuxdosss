@@ -1366,10 +1366,18 @@ class Bot:
                         # reply_count_this_run / last_reply_time）。发布与否
                         # 只看 settings.ai_reply.mode，不再引用老的
                         # AI_REPLY_PREVIEW_ONLY，避免语义分裂。
+                        #
+                        # D0c 注意：dry_run 分支不持久化草稿。GUI 浏览路径
+                        # 拿不到 posts.id（它没走 scraper→storage 的摄入
+                        # 流水线），因此无法写 ai_reply_decision='drafted'。
+                        # 「AI 草稿」tab 的数据由 CLI pipeline 的
+                        # _process_single_post 填入；GUI 预览是一次性日志。
                         if mode == "live":
                             s.do_reply(reply_content)
                         else:  # dry_run
-                            s.lg(f"[一次性预览 dry_run] AI 评论内容: {reply_content}")
+                            s.lg(
+                                f"[一次性预览 dry_run，未落库] AI 评论内容: {reply_content}"
+                            )
 
             return True
         except Exception as e:
