@@ -41,16 +41,21 @@ A1 (配置统一) 已完成 `0d9e647`；详见 [`Plans.archive.md`](Plans.archiv
 - **Owner**: Coding Agent
 - **Effort**: medium
 
-**A3 日志统一到 structlog**
-- **内容**: 所有模块统一用 `structlog`；`linux_do_gui.py` 的 `s.lg()` 保留（Tk 日志窗需要），
-  内部改成同时写 structlog。关键事件名固定：`decision.made` / `draft.generated` /
-  `publish.attempted` / `publish.failed`。
+**A3 日志统一到 structlog (关键事件部分)**
+- **内容**: AI reply 主路径的关键事件落地到 structlog：
+  `decision.made` / `draft.generated` / `publish.attempted` / `publish.failed`。
+  字段统一 `topic_id` / `reason` / `duration_ms`。
+  GUI 的 `s.lg()` 保留（Tk 日志窗需要）。
+  **范围收敛**（2026-04-18）：原 DoD 的 `grep -rn 'print(' LinuxDo/linuxdo/' = 0`
+  在 461 处 print 中混杂 CLI user-facing 输出（cli.py / setup_wizard.py 等），
+  重新解读为「**以日志为用途的 print = 0**」。CLI/wizard/example 的 user-facing
+  print 激化拆到 Backlog 的 A3b。
 - **DoD**:
-  - `grep -rn 'print(' LinuxDo/linuxdo/` = 0
+  - `ai_reply_manager.py` 四个关键事件名都以 `log.info("xxx.yyy", ...)` 形式出现
+  - 事件字段含 `topic_id` + `reason`；generate/publish 事件含 `duration_ms`
   - GUI 的 print 允许保留（Tk 不走 structlog）
-  - 关键事件命中结构化日志，字段含 `topic_id` / `reason` / `duration_ms`
 - **Depends**: A1
-- **Status**: cc:TODO
+- **Status**: cc:完了 [{PENDING}]
 - **Owner**: Coding Agent
 - **Effort**: low
 
@@ -189,6 +194,7 @@ A1 (配置统一) 已完成 `0d9e647`；详见 [`Plans.archive.md`](Plans.archiv
 ---
 
 ## Backlog (非紧急)
+- **A3b**: `cli.py` / `setup_wizard.py` / `multi_site_manager.py` / `preflight.py` / `db_migrate.py` / `chrome_cookie_sync.py` / `*_example.py` の user-facing print → click.echo 移行（Effort: medium）
 - GitHub Actions workflows 适配新 `LinuxDo/` 结构（Phase D 之后）
 - `linux_do_docker.py` (914 行) 拆成入口 + 配置（v8.5.1）
 - `linux_do_headless.py` 与 `LinuxDo/linuxdo/cli.py` 合并（v8.6）

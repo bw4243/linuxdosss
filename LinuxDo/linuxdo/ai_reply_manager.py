@@ -498,14 +498,20 @@ class AIReplyManager:
         """
         # Check if topic has minimum required replies using TopicContentFetcher
         if not self.topic_content_fetcher.has_enough_replies(len(topic_content.replies)):
+            reason = f"insufficient_replies ({len(topic_content.replies)} < {cfg.ai_reply_min_existing_replies})"
             log_skip_reason(
-                f"Insufficient replies ({len(topic_content.replies)} < {cfg.ai_reply_min_existing_replies})",
+                reason,
                 topic_id=topic_content.topic_id,
                 additional_data={
                     'actual_replies': len(topic_content.replies),
                     'required_replies': cfg.ai_reply_min_existing_replies
                 }
             )
+            log.info("decision.made",
+                     topic_id=topic_content.topic_id,
+                     decision="skip",
+                     reason=reason,
+                     component="ai_reply_manager")
             return False
         
         # Check if any replies are from users we should skip
@@ -527,16 +533,26 @@ class AIReplyManager:
         # This is a double-check since we already filtered by title
         if not self._is_content_lottery_related(topic_content):
             log_skip_reason(
-                "Content not lottery-related",
+                "content_not_lottery_related",
                 topic_id=topic_content.topic_id,
                 additional_data={'title': topic_content.title[:100]}
             )
+            log.info("decision.made",
+                     topic_id=topic_content.topic_id,
+                     decision="skip",
+                     reason="content_not_lottery_related",
+                     component="ai_reply_manager")
             return False
-        
+
         log.debug(f"Topic meets all reply conditions",
                  topic_id=topic_content.topic_id,
                  reply_count=len(topic_content.replies),
                  skipped_users_count=len(skipped_users),
+                 component="ai_reply_manager")
+        log.info("decision.made",
+                 topic_id=topic_content.topic_id,
+                 decision="reply",
+                 reason="conditions_met",
                  component="ai_reply_manager")
         return True
     
@@ -610,20 +626,28 @@ class AIReplyManager:
             log.debug(f"Starting AI reply generation",
                      topic_id=topic_content.topic_id,
                      component="ai_reply_manager")
-            
+
+            gen_start = time.time()
             reply_content = await self.ai_reply_generator.generate_reply(topic_content)
-            
+            gen_duration_ms = int((time.time() - gen_start) * 1000)
+
             if reply_content:
                 log.debug(f"Successfully generated reply",
                          topic_id=topic_content.topic_id,
                          reply_length=len(reply_content),
                          reply_preview=reply_content[:50] + ('...' if len(reply_content) > 50 else ''),
                          component="ai_reply_manager")
+                log.info("draft.generated",
+                         topic_id=topic_content.topic_id,
+                         reason="ok",
+                         reply_length=len(reply_content),
+                         duration_ms=gen_duration_ms,
+                         component="ai_reply_manager")
             else:
                 log.warning(f"AI reply generator returned empty content",
                            topic_id=topic_content.topic_id,
                            component="ai_reply_manager")
-            
+
             return reply_content
             
         except ReplyGenerationError as e:
@@ -661,9 +685,16 @@ class AIReplyManager:
                      topic_id=topic_id,
                      content_length=len(reply_content),
                      component="ai_reply_manager")
-            
+            log.info("publish.attempted",
+                     topic_id=topic_id,
+                     reason="ok",
+                     content_length=len(reply_content),
+                     component="ai_reply_manager")
+
+            pub_start = time.time()
             result = await self.reply_publisher.publish_reply(topic_id, reply_content)
-            
+            pub_duration_ms = int((time.time() - pub_start) * 1000)
+
             if result.success:
                 log.debug(f"Successfully published reply",
                          topic_id=topic_id,
@@ -675,9 +706,15 @@ class AIReplyManager:
                            error_message=result.error_message,
                            retry_after=result.retry_after,
                            component="ai_reply_manager")
-            
+                log.error("publish.failed",
+                          topic_id=topic_id,
+                          reason=result.error_message or "unknown",
+                          duration_ms=pub_duration_ms,
+                          retry_after=result.retry_after,
+                          component="ai_reply_manager")
+
             return result
-            
+
         except Exception as e:
             error = handle_ai_reply_error(
                 e, "reply_publish",
@@ -688,6 +725,10 @@ class AIReplyManager:
                      topic_id=topic_id,
                      error_message=str(e),
                      component="ai_reply_manager")
+            log.error("publish.failed",
+                      topic_id=topic_id,
+                      reason=f"exception:{type(e).__name__}",
+                      component="ai_reply_manager")
             return PublishResult(success=False, error_message=str(e))
     
     def _can_reply_now(self) -> bool:
