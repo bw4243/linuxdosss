@@ -55,7 +55,7 @@ A1 (配置统一) 已完成 `0d9e647`；详见 [`Plans.archive.md`](Plans.archiv
   - 事件字段含 `topic_id` + `reason`；generate/publish 事件含 `duration_ms`
   - GUI 的 print 允许保留（Tk 不走 structlog）
 - **Depends**: A1
-- **Status**: cc:完了 [{PENDING}]
+- **Status**: cc:完了 [5377b04]
 - **Owner**: Coding Agent
 - **Effort**: low
 
