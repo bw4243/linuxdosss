@@ -812,13 +812,17 @@ class AIReplyManager:
         """Publish a stored draft — C2 GUI 草稿 tab 的「发布」入口。
 
         即使全局 ``mode='dry_run'``，这条人工审核路径也允许单条发布。
-        成功后把 ``ai_reply_decision`` 标为 ``published``；失败时保留
-        ``drafted`` 让用户可以重试。
+        成功后同步更新两列：``ai_reply_decision='published'``（C2 决策轴）
+        与 ``ai_reply_status='replied'`` + ``ai_reply_content=draft``
+        + ``ai_reply_at=now``（老的状态轴，供 ``get_ai_reply_stats`` /
+        健康检查使用）。两列脱节会让统计错位，见 D0b 评审。
+        失败时保留 ``drafted`` 让用户可以重试。
         """
         use_case = PublishReplyUseCase(self._publish_reply)
         result = await use_case.execute(topic_id, draft)
         if result.outcome == "published":
             update_ai_reply_decision(post_id, "published", draft=draft)
+            update_ai_reply_status(post_id, "replied", draft)
         return result
 
     def discard_draft(self, post_id: int) -> bool:
