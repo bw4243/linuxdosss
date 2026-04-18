@@ -20,6 +20,10 @@ from google.generativeai.types import HarmCategory, HarmBlockThreshold
 
 from .config import cfg
 from .api_scraper import TopicContent, Reply
+from .strategies.reply_context_selector import (
+    LatestNRepliesSelector,
+    ReplyContextSelector,
+)
 from .ai_reply_errors import (
     ReplyGenerationError, ValidationError, ConfigurationError,
     handle_ai_reply_error, log_skip_reason
@@ -68,10 +72,23 @@ class AIReplyGenerator:
     contextually appropriate responses that match the forum's culture.
     """
     
-    def __init__(self):
-        """Initialize the AI reply generator."""
+    def __init__(self, context_selector: Optional[ReplyContextSelector] = None):
+        """Initialize the AI reply generator.
+
+        Args:
+            context_selector: Chooses which replies feed the prompt's "other
+                users' replies" section. Defaults to
+                ``LatestNRepliesSelector(n=cfg.ai_reply_context_replies)``.
+                This is *not* the same knob as ``cfg.ai_reply_sample_size``,
+                which is reserved for style-analysis sub-sampling.
+        """
         self.model = None
         self._initialize_model()
+        self.context_selector: ReplyContextSelector = (
+            context_selector
+            if context_selector is not None
+            else LatestNRepliesSelector(n=cfg.ai_reply_context_replies)
+        )
         
         # Content filtering patterns
         self.forbidden_patterns = [
@@ -387,11 +404,17 @@ class AIReplyGenerator:
                      has_requirements=requirements is not None and requirements.has_requirements,
                      component="ai_reply_generator")
             
-            # Analyze existing reply styles with deep analysis
+            # Analyze existing reply styles across ALL replies.
+            # Style analysis intentionally sees the full set; only the
+            # prompt-context subset is narrowed below.
             style_analysis = self._analyze_reply_style(topic_content.replies)
-            
+
+            # Pick which replies become prompt context. _build_reply_prompt
+            # consumes this already-selected TopicContent as-is.
+            context_topic = self.context_selector.select(topic_content)
+
             # Build the enhanced prompt with deep imitation instructions
-            prompt = self._build_reply_prompt(topic_content, style_analysis, requirements)
+            prompt = self._build_reply_prompt(context_topic, style_analysis, requirements)
             
             # Generate reply using AI
             reply_content = await self._generate_with_ai(prompt, topic_content.topic_id)
@@ -556,14 +579,11 @@ class AIReplyGenerator:
 - 语言风格：{style_analysis.language_style}
         """.strip()
         
-        # Get sample replies for deep analysis (use more samples for better imitation)
-        sample_size = min(cfg.ai_reply_sample_size, len(topic_content.replies))
-        sample_replies = topic_content.replies[-sample_size:] if len(topic_content.replies) > sample_size else topic_content.replies
-        
-        # Format reply examples with detailed context
+        # topic_content.replies is already the prompt-context subset chosen
+        # by the caller's ReplyContextSelector. Do not slice further here.
         replies_examples = "\n".join([
             f"{i+1}. {reply.username}: {reply.content}"
-            for i, reply in enumerate(sample_replies)
+            for i, reply in enumerate(topic_content.replies)
         ])
         
         # Add requirements section if available

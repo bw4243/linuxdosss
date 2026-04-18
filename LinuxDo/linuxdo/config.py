@@ -233,6 +233,7 @@ class Config:
     ai_reply_min_existing_replies: int
     ai_reply_max_reply_length: int
     ai_reply_sample_size: int
+    ai_reply_context_replies: int
     ai_reply_skip_users: str
     ai_reply_skip_user_id_min: int
     ai_reply_skip_user_id_max: int
@@ -479,6 +480,13 @@ class Config:
 
             ai_reply_sample_size = _validate_positive_int(
                 _env("AI_REPLY_SAMPLE_SIZE", "10"), "AI_REPLY_SAMPLE_SIZE", min_val=1
+            )
+
+            # Number of replies shown to the AI as prompt context (B1).
+            # Independent from AI_REPLY_SAMPLE_SIZE, which is reserved for
+            # style-analysis sub-sampling.
+            ai_reply_context_replies = _validate_positive_int(
+                _env("AI_REPLY_CONTEXT_REPLIES", "2"), "AI_REPLY_CONTEXT_REPLIES", min_val=0
             )
 
             ai_reply_skip_users = _env("AI_REPLY_SKIP_USERS", "1,admin") or "1,admin"
@@ -883,6 +891,7 @@ class Config:
                 ai_reply_min_existing_replies=ai_reply_min_existing_replies,
                 ai_reply_max_reply_length=ai_reply_max_reply_length,
                 ai_reply_sample_size=ai_reply_sample_size,
+                ai_reply_context_replies=ai_reply_context_replies,
                 ai_reply_skip_users=ai_reply_skip_users,
                 ai_reply_skip_user_id_min=ai_reply_skip_user_id_min,
                 ai_reply_skip_user_id_max=ai_reply_skip_user_id_max,

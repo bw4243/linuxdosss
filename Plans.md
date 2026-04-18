@@ -39,7 +39,7 @@ A3 (日志统一到 structlog 关键事件) 已完成 `5377b04`；详见 [`Plans
   - 新增 `tests/test_latest_n_replies_selector.py`（n=0/1/2/5 / 空 replies / replies 不足 n）
   - `AIReplyGenerator` 不再出现 "最近 N 条" 的硬编码
 - **Depends**: A1, A3
-- **Status**: cc:TODO
+- **Status**: cc:完了 [PENDING]
 - **Owner**: Coding Agent
 - **Effort**: low
 

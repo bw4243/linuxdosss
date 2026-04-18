@@ -86,6 +86,9 @@ class AiReplySettings:
     min_existing_replies: int
     max_reply_length: int
     sample_size: int
+    # Number of replies shown to the AI as prompt context (distinct from
+    # `sample_size`, which is reserved for style-analysis sub-sampling).
+    context_replies: int
     skip_users: str
     skip_user_id_min: int
     skip_user_id_max: int
@@ -199,6 +202,7 @@ def _build(cfg: Config) -> AppSettings:
         min_existing_replies=cfg.ai_reply_min_existing_replies,
         max_reply_length=cfg.ai_reply_max_reply_length,
         sample_size=cfg.ai_reply_sample_size,
+        context_replies=cfg.ai_reply_context_replies,
         skip_users=cfg.ai_reply_skip_users,
         skip_user_id_min=cfg.ai_reply_skip_user_id_min,
         skip_user_id_max=cfg.ai_reply_skip_user_id_max,
