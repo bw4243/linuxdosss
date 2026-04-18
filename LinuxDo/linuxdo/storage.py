@@ -413,6 +413,42 @@ def update_ai_reply_status(post_id: int, ai_reply_status: str, ai_reply_content:
             return False
 
 
+_VALID_AI_REPLY_DECISIONS = {"skipped", "drafted", "published", "failed"}
+
+
+def update_ai_reply_decision(
+    post_id: int,
+    decision: str,
+    draft: Optional[str] = None,
+) -> bool:
+    """Persist the A2 decision columns (``ai_reply_decision`` / ``ai_reply_decided_at``
+    / ``ai_reply_draft``). Used by the C1 dry-run path to store generated drafts
+    without publishing, and by live path to stamp the terminal decision."""
+    if decision not in _VALID_AI_REPLY_DECISIONS:
+        log.error(f"Invalid AI reply decision: {decision}")
+        return False
+    if not isinstance(post_id, int) or post_id <= 0:
+        log.error(f"Invalid post_id: {post_id}")
+        return False
+
+    with _get_connection() as conn:
+        try:
+            cursor = conn.execute(
+                "UPDATE posts SET ai_reply_decision=?, "
+                "ai_reply_decided_at=CAST(strftime('%s','now') AS INTEGER), "
+                "ai_reply_draft=? WHERE id=?",
+                (decision, draft, post_id),
+            )
+            conn.commit()
+            if cursor.rowcount == 0:
+                log.warning(f"No post found with id {post_id} to update AI reply decision")
+                return False
+            return True
+        except sqlite3.DatabaseError as e:
+            log.exception(f"Failed to update post {post_id} AI reply decision: {e}")
+            return False
+
+
 def fetch_posts_for_ai_reply(limit: Optional[int] = None) -> List[Tuple[int, str, str, int, Optional[int]]]:
     """Fetch posts that are candidates for AI reply (status='notified' and ai_reply_status is NULL)."""
     sql = """

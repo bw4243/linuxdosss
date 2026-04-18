@@ -7,6 +7,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 ## [Unreleased]
 
 ### Added
+- `AiReplySettings.mode` three-state switch (`off` / `dry_run` / `live`) driving the AI reply pipeline. `dry_run` runs gates + draft generation and persists the result into `posts.ai_reply_draft` + `ai_reply_decision='drafted'` without invoking the publisher; `live` preserves the existing publish path; `off` short-circuits `process_lottery_posts` (C1).
+- `storage.update_ai_reply_decision(post_id, decision, draft=...)` helper writing the A2 decision columns used by dry-run and live paths (C1).
 - `AIReplyManager.generate_reply_for_content()` public facade encapsulating lottery/limit/interval/author/content checks + counter updates (review P0-A)
 - GUI-side persistent asyncio event loop with 30s `asyncio.wait_for` timeout for Gemini calls (review P0-A)
 - Risk dialog now warns that topic title/body/replies are uploaded to Google Gemini (review P2)
@@ -17,6 +19,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 - Web UI for monitoring, admin panels
 
 ### Changed
+- **AI reply mode mapping (C1)**: new `AI_REPLY_MODE` env var takes precedence. When unset, legacy `AI_REPLY_ENABLED` / `AI_REPLY_PREVIEW_ONLY` map as follows — `ENABLED=false` → `off`; `ENABLED=true` + `PREVIEW_ONLY=true` → `dry_run`; `ENABLED=true` + `PREVIEW_ONLY` unset/false → `live`. When none of those env vars are set (new installs), the resolved mode defaults to `dry_run` for safety.
 - `do_reply(content)` is now a required positional arg; template fallback removed (review P1-A)
 - `_collect_current_topic_content` returns `(TopicContent, main_author_id)` to avoid a second JS round-trip (review P1-A)
 - `Bot.close()` tears down in order `run=False → manager.close() → loop.close() → browser.quit()` (review P1-A)

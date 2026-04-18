@@ -11,12 +11,42 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass
 from functools import lru_cache
-from typing import Optional
+from typing import Literal, Optional
 
 from .config import Config, cfg as _legacy_cfg
 
 
 AI_REPLY_REQUIRED_PLACEHOLDERS = ("title", "content", "style_analysis", "max_length")
+
+ReplyMode = Literal["off", "dry_run", "live"]
+_VALID_MODES = {"off", "dry_run", "live"}
+
+
+def _resolve_ai_reply_mode(cfg: Config) -> ReplyMode:
+    """Resolve ``AiReplySettings.mode`` from env + legacy toggles (C1).
+
+    Precedence:
+      1. ``AI_REPLY_MODE`` explicit (off/dry_run/live) — overrides everything.
+      2. Legacy ``AI_REPLY_ENABLED`` set → map via
+         ``AI_REPLY_PREVIEW_ONLY``: enabled+preview → dry_run,
+         enabled alone → live, disabled → off.
+      3. No relevant env set → ``dry_run`` (new-install safe default).
+    """
+    explicit = os.getenv("AI_REPLY_MODE")
+    if explicit is not None and explicit.strip():
+        value = explicit.strip().lower()
+        if value not in _VALID_MODES:
+            raise ValueError(
+                f"AI_REPLY_MODE must be one of off/dry_run/live, got: {explicit!r}"
+            )
+        return value  # type: ignore[return-value]
+
+    if os.getenv("AI_REPLY_ENABLED") is not None:
+        if not cfg.ai_reply_enabled:
+            return "off"
+        return "dry_run" if _env_flag("AI_REPLY_PREVIEW_ONLY", False) else "live"
+
+    return "dry_run"
 
 
 def _env_flag(name: str, default: bool = False) -> bool:
@@ -79,6 +109,7 @@ class ScraperSettings:
 @dataclass(frozen=True)
 class AiReplySettings:
     enabled: bool
+    mode: ReplyMode
     keywords: str
     interval_minutes: int
     max_per_run: int
@@ -195,6 +226,7 @@ def _build(cfg: Config) -> AppSettings:
     )
     ai_reply = AiReplySettings(
         enabled=cfg.ai_reply_enabled,
+        mode=_resolve_ai_reply_mode(cfg),
         keywords=cfg.ai_reply_keywords,
         interval_minutes=cfg.ai_reply_interval_minutes,
         max_per_run=cfg.ai_reply_max_per_run,

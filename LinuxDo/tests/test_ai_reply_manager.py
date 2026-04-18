@@ -159,14 +159,18 @@ class TestAIReplyManager:
     @pytest.mark.asyncio
     async def test_process_single_post_success(self, ai_reply_manager, sample_topic_content):
         """Test successful single post processing."""
+        fake_settings = Mock()
+        fake_settings.ai_reply.mode = "live"
         with patch.object(ai_reply_manager, '_fetch_topic_content', return_value=sample_topic_content), \
              patch.object(ai_reply_manager, '_should_reply_to_post', return_value=True), \
              patch.object(ai_reply_manager, '_generate_reply', return_value="测试回复"), \
              patch.object(ai_reply_manager, '_publish_reply', return_value=PublishResult(success=True, post_id=456)), \
+             patch('linuxdo.ai_reply_manager.get_settings', return_value=fake_settings), \
+             patch('linuxdo.ai_reply_manager.update_ai_reply_decision'), \
              patch('linuxdo.ai_reply_manager.update_ai_reply_status') as mock_update:
-            
+
             result = await ai_reply_manager._process_single_post(1, "http://example.com", "抽奖活动", 123)
-            
+
             assert result is True
             mock_update.assert_any_call(1, 'pending')
             mock_update.assert_any_call(1, 'replied', '测试回复')
@@ -202,10 +206,11 @@ class TestAIReplyManager:
         with patch.object(ai_reply_manager, '_fetch_topic_content', return_value=sample_topic_content), \
              patch.object(ai_reply_manager, '_should_reply_to_post', return_value=True), \
              patch.object(ai_reply_manager, '_generate_reply', return_value=None), \
+             patch('linuxdo.ai_reply_manager.update_ai_reply_decision'), \
              patch('linuxdo.ai_reply_manager.update_ai_reply_status') as mock_update:
-            
+
             result = await ai_reply_manager._process_single_post(1, "http://example.com", "抽奖活动", 123)
-            
+
             assert result is False
             mock_update.assert_any_call(1, 'pending')
             mock_update.assert_any_call(1, 'failed')
@@ -213,14 +218,18 @@ class TestAIReplyManager:
     @pytest.mark.asyncio
     async def test_process_single_post_publish_failed(self, ai_reply_manager, sample_topic_content):
         """Test single post processing when reply publishing fails."""
+        fake_settings = Mock()
+        fake_settings.ai_reply.mode = "live"
         with patch.object(ai_reply_manager, '_fetch_topic_content', return_value=sample_topic_content), \
              patch.object(ai_reply_manager, '_should_reply_to_post', return_value=True), \
              patch.object(ai_reply_manager, '_generate_reply', return_value="测试回复"), \
              patch.object(ai_reply_manager, '_publish_reply', return_value=PublishResult(success=False, error_message="发布失败")), \
+             patch('linuxdo.ai_reply_manager.get_settings', return_value=fake_settings), \
+             patch('linuxdo.ai_reply_manager.update_ai_reply_decision'), \
              patch('linuxdo.ai_reply_manager.update_ai_reply_status') as mock_update:
-            
+
             result = await ai_reply_manager._process_single_post(1, "http://example.com", "抽奖活动", 123)
-            
+
             assert result is False
             mock_update.assert_any_call(1, 'pending')
             mock_update.assert_any_call(1, 'failed')

@@ -18,7 +18,7 @@ from .topic_content_fetcher import TopicContentFetcher
 from .ai_reply_generator import AIReplyGenerator, ReplyGenerationError
 # Use optimized version of ReplyPublisher (based on reply.js analysis)
 from .reply_publisher_optimized import ReplyPublisherOptimized as ReplyPublisher, PublishResult
-from .storage import update_ai_reply_status, fetch_posts_for_ai_reply
+from .storage import update_ai_reply_status, update_ai_reply_decision, fetch_posts_for_ai_reply
 from .ai_reply_errors import (
     ContentFetchError, handle_ai_reply_error, log_skip_reason,
     log_ai_reply_stats, error_tracker
@@ -28,6 +28,7 @@ from .use_cases import (
     ReplyToLotteryTopicsUseCase,
     UseCaseResult,
 )
+from .settings import get_settings
 
 try:
     from .structured_logging import get_logger, OperationContext
@@ -127,6 +128,11 @@ class AIReplyManager:
         """
         if not cfg.ai_reply_enabled:
             log.debug("AI reply feature is disabled, skipping processing",
+                     component="ai_reply_manager")
+            return 0
+
+        if get_settings().ai_reply.mode == "off":
+            log.debug("AI reply mode=off, skipping processing",
                      component="ai_reply_manager")
             return 0
         
@@ -381,8 +387,23 @@ class AIReplyManager:
                                topic_id=topic_id,
                                component="ai_reply_manager")
                     update_ai_reply_status(post_id, 'failed')
+                    update_ai_reply_decision(post_id, 'failed')
                     return False
-                
+
+                mode = get_settings().ai_reply.mode
+                if mode == "dry_run":
+                    # C1: persist draft, skip publisher, stay safe by default
+                    update_ai_reply_decision(post_id, 'drafted', draft=reply_content)
+                    update_ai_reply_status(post_id, 'skipped', reply_content)
+                    duration = time.time() - start_time
+                    log.info(f"Generated dry-run draft (no publish)",
+                            post_id=post_id,
+                            topic_id=topic_id,
+                            reply_length=len(reply_content),
+                            duration_seconds=round(duration, 3),
+                            component="ai_reply_manager")
+                    return True
+
                 # Step 4: Publish reply
                 publish_result = await self._publish_reply(topic_id, reply_content)
                 if not publish_result.success:
@@ -392,10 +413,12 @@ class AIReplyManager:
                              error_message=publish_result.error_message,
                              component="ai_reply_manager")
                     update_ai_reply_status(post_id, 'failed')
+                    update_ai_reply_decision(post_id, 'failed', draft=reply_content)
                     return False
-                
+
                 # Step 5: Update status as successful
                 update_ai_reply_status(post_id, 'replied', reply_content)
+                update_ai_reply_decision(post_id, 'published', draft=reply_content)
                 
                 duration = time.time() - start_time
                 
