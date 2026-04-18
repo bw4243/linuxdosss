@@ -26,38 +26,8 @@ PD-1 (产品定位 — 方向 A 刷帖助手) 已在 2026-04-18 解决；详见
 ### Phase A — 基础设施收敛（约 1 周）
 
 A1 (配置统一) 已完成 `0d9e647`；详见 [`Plans.archive.md`](Plans.archive.md)。
-
-**A2 状态表加列 + migration 工具**
-- **内容**: `posts` 表新增 `ai_reply_decision TEXT` / `ai_reply_decided_at INTEGER` / `ai_reply_draft TEXT`
-  + 索引。新增 `LinuxDo/linuxdo/migrations/003_reply_decision.sql` 及回滚脚本。
-  回滚脚本用"建新表 + 拷贝 + rename"方式（SQLite <3.35 不支持 DROP COLUMN）。
-  不引入 `topic_events` / `reply_attempts` 新表（YAGNI）。
-- **DoD**:
-  - `python -m linuxdo.cli migrate` 幂等、可回滚
-  - 回滚脚本在 SQLite 3.30 + 3.40 上都跑过
-  - CLI 输出当前 schema 版本号
-- **Depends**: A1
-- **Status**: cc:完了 [3a8c358]
-- **Owner**: Coding Agent
-- **Effort**: medium
-
-**A3 日志统一到 structlog (关键事件部分)**
-- **内容**: AI reply 主路径的关键事件落地到 structlog：
-  `decision.made` / `draft.generated` / `publish.attempted` / `publish.failed`。
-  字段统一 `topic_id` / `reason` / `duration_ms`。
-  GUI 的 `s.lg()` 保留（Tk 日志窗需要）。
-  **范围收敛**（2026-04-18）：原 DoD 的 `grep -rn 'print(' LinuxDo/linuxdo/' = 0`
-  在 461 处 print 中混杂 CLI user-facing 输出（cli.py / setup_wizard.py 等），
-  重新解读为「**以日志为用途的 print = 0**」。CLI/wizard/example 的 user-facing
-  print 激化拆到 Backlog 的 A3b。
-- **DoD**:
-  - `ai_reply_manager.py` 四个关键事件名都以 `log.info("xxx.yyy", ...)` 形式出现
-  - 事件字段含 `topic_id` + `reason`；generate/publish 事件含 `duration_ms`
-  - GUI 的 print 允许保留（Tk 不走 structlog）
-- **Depends**: A1
-- **Status**: cc:完了 [5377b04]
-- **Owner**: Coding Agent
-- **Effort**: low
+A2 (状态表加列 + migration 工具) 已完成 `3a8c358`；详见 [`Plans.archive.md`](Plans.archive.md)。
+A3 (日志统一到 structlog 关键事件) 已完成 `5377b04`；详见 [`Plans.archive.md`](Plans.archive.md)。
 
 ### Phase B — use case 抽离（约 1.5~2 周）
 
