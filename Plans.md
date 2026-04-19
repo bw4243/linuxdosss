@@ -63,7 +63,7 @@ D1a (真实样本评估 — scaffolding) `6bb90d6`。
   - 现有“空 DB 但 schema 正常 → runs=0 / placeholder row”语义保留
   - 为 fail-fast 路径补 smoke tests（覆盖至少：缺表、缺列、正常空库）
 - **Depends**: D1a
-- **Status**: cc:TODO
+- **Status**: cc:完了 [2370113]
 - **Owner**: Coding Agent
 - **Effort**: low
 
