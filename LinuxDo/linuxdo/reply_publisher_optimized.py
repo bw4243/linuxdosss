@@ -15,6 +15,7 @@ See DISCOURSE_POST_REQUEST_ANALYSIS.md for detailed analysis.
 import asyncio
 import json
 import logging
+import random
 import re
 import time
 from typing import Optional, Dict, Any
@@ -377,13 +378,27 @@ class ReplyPublisherOptimized:
         # - typingTime: actual time spent typing
         # - composerTime: total time from opening composer to submitting
         content_length = len(content.strip())
-        
-        # Realistic typing speed: 50-100 chars/sec (2000-4000 chars/min)
-        # Formula: 20ms per character + 1s base delay + randomness
-        typing_duration = min(int(content_length * 20 + 1000), 60000)  # Max 60s
-        
-        # Composer duration includes typing + thinking/editing time (usually 2-5s longer)
-        composer_duration = typing_duration + 2000  # Add 2s for thinking time
+
+        # Randomized typing / composer durations.
+        # The previous fixed formula (content_length * 20 + 1000) was easy for
+        # Discourse to spot: every reply of length N produced the same exact
+        # typingTime. Real humans type at variable speeds and pause to
+        # re-read / delete / retype. Draw three independent factors per call:
+        #   - per_char_ms: individual typing cadence (15-28 ms/char ≈ 35-65 wpm)
+        #   - base_ms:     composer warm-up / cursor placement (800-1500 ms)
+        #   - edit_factor: retyping/editing multiplier (1.0-1.3)
+        # Floor at 1000 ms so single-character contents still look plausible;
+        # cap at 60 s per Discourse's own upper bound for typingTime.
+        per_char_ms = random.uniform(15, 28)
+        base_ms = random.uniform(800, 1500)
+        edit_factor = random.uniform(1.0, 1.3)
+        typing_duration = min(
+            max(int((content_length * per_char_ms + base_ms) * edit_factor), 1000),
+            60000,
+        )
+
+        # Composer window = typing + thinking/reviewing tail.
+        composer_duration = typing_duration + random.randint(1500, 3500)
         
         # Discourse API expects specific format matching createProperties() from reply.js
         # This structure is defined by serializedFieldsForCreate() in the Composer model
