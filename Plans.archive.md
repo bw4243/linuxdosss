@@ -57,6 +57,33 @@ work remains `Plans.md`. Entries are newest first.
 - 见 `6bb90d6 feat(tooling): D1 dry-run evaluation scaffolding (D1a)` +
   `a52f64e docs(plans): mark D1a done [6bb90d6]`。
 
+**D1x-a 评估脚本 fail-fast / schema 预检** — `cc:完了 [2370113]` (2026-04-19)
+- 修补 D1a 脚本 "DB/表缺失时伪装成 0 数据" 的问题。为
+  `scripts/ai_reply_metrics.py` 与 `scripts/sample_drafts_for_review.py`
+  增加统一预检：(1) DB 文件可访问；(2) `posts` 表存在；(3) A2/D1 所需列
+  存在（至少 `ai_reply_decision` / `ai_reply_decided_at` / `ai_reply_draft`，
+  metrics 路径还需 `ai_reply_status` / `ai_reply_at`）。预检失败时脚本必须
+  stderr 输出明确错误并返回非 0；不再以 "空结果" 伪装成功。保持 D0e facade 边界。
+- DoD: 缺 DB / 缺表 / 缺列时两脚本均非 0 退出；错误信息含缺失对象名；
+  空 DB 且 schema 正常时 runs=0 / placeholder 行语义保留；fail-fast 路径
+  smoke tests 补齐。
+- 见 `2370113 feat(scripts): fail-fast schema preflight for D1 tooling (D1x-a)` +
+  `818d3ca docs(plans): mark D1x-a done [2370113]`。
+
+**D1x-b 样本数量守卫 + 文档收口** — `cc:完了 [310295e]` (2026-04-19)
+- 把 D1b 的 "20 条样本" 要求从人工约定提升为工具/文档强约束，并收口旧流程文档:
+  (1) `scripts/sample_drafts_for_review.py` 默认在 `rows < --limit` 时
+  返回非 0，避免 6/11/17 条样本被误当成 D1b 完成；
+  (2) `docs/try-run.md` Day 7 流程改为正式使用
+  `sample_drafts_for_review.py` + `ai_reply_metrics.py`；
+  (3) 旧 SQL / `scripts/sample_drafts.py` 路径标为 legacy / 备用；
+  (4) `scripts/sample_drafts.py` 若保留，文档中明确其不满足 D0e facade 边界。
+- DoD: 少于 `--limit` 时不再静默成功；`try-run.md` 与 `ai_reply_dry_run_report.md`
+  的命令、样本规则、输出目标一致；`--allow-partial` 类开关（若引入）默认仍阻止
+  D1b 误判；测试覆盖 partial 分支。
+- 见 `310295e feat(scripts): guard sample count + consolidate D1b docs (D1x-b)` +
+  `f5c5fac docs(plans): mark D1x-b done [310295e]`。
+
 ---
 
 ### Phase C — dry-run 链路 + 草稿预览 (2026-04-18 完)
@@ -155,6 +182,45 @@ work remains `Plans.md`. Entries are newest first.
   `topic_id` + `reason`；generate/publish 含 `duration_ms`；GUI 的 print 保留。
 - 见 `5377b04 feat(logging): emit structured key events in AI reply pipeline (A3)` +
   `d1c8148 docs(plans): mark A3 done`。
+
+---
+
+### A3 tail — user-facing print → click.echo (2026-04 完)
+
+A3 完成时 (`5377b04`) 被 deferred 的 user-facing print → `click.echo` 迁移。
+实测 457 prints / 8 文件，作为单发任务过大，拆成 4 子任务按依赖顺序落地。
+`click.secho` 上色、stderr 分流、argparse → click 化均不在本 tail 范围。
+
+**A3b-1 pilot (preflight / db_migrate / chrome_cookie_sync)** — `cc:完了 [1893114]`
+- 在 `LinuxDo/pyproject.toml` 追加 `click>=8.1.7`，将 3 个低风险文件（`preflight.py`
+  11 prints / `db_migrate.py` 1 print / `chrome_cookie_sync.py` 1 print）的
+  user-facing `print()` 机械替换为 `click.echo()`。最小 diff，pilot 定模式。
+- DoD: 3 个文件 `grep '^\s*print\('` = 0，`py_compile` 全部成功，
+  `test_migrations.py` + `test_migration_reply_decision.py` green。
+- 见 `1893114 feat(scripts): migrate preflight/db_migrate/chrome_cookie_sync to click.echo (A3b-1)`。
+
+**A3b-2 setup_wizard + multi_site_manager** — `cc:完了 [b5b2ceb]`
+- 按 A3b-1 模式迁移 `setup_wizard.py` (42 prints) + `multi_site_manager.py` (49 prints)。
+  中等规模文件验证 pilot 模式可 scale。既有函数名 `print_banner` / `print_next_steps` /
+  `_print_zuanke8_summary` 不 rename（本任务仅改 call 侧）。
+- DoD: 2 个文件 `grep '^\s*print\('` = 0，`py_compile` 成功，`import click` 已加。
+- 见 `b5b2ceb feat(scripts): migrate setup_wizard + multi_site_manager to click.echo (A3b-2)`。
+
+**A3b-3 cli.py (large CLI surface)** — `cc:完了 [9fb7beb]`
+- `LinuxDo/linuxdo/cli.py` (1326 行 / 232 prints) 一次性机械替换。argparse → click 化
+  另起任务不做；`click.secho` 上色与 stderr 分流同样不在本任务。
+- DoD: `grep '^\s*print\('` = 0，`grep '^\s*click\.echo\('` = 232，
+  `py_compile` green，`argparse` 相关代码（`ArgumentParser` / `add_subparsers` 等）不动。
+- 见 `9fb7beb feat(cli): migrate print to click.echo (A3b-3)`。
+
+**A3b-4 example files** — `cc:完了 [9603713]`
+- `monitor_source_parser_example.py` (55 prints) + `monitor_state_example.py` (66 prints)
+  机械替换。`end=` / `sep=` / `file=` / `flush=` 特殊用法不存在，沿用 A3b-1/2/3 模式。
+  Business logic / state handling 完全不变。
+- DoD: 2 个文件 `grep '^\s*print\('` = 0，`py_compile` 成功，`import click` 已加；
+  `traceback.print_exc()` / stderr 分流 / argparse 重构均属范围外不动。
+- 见 `9603713 feat(cli): migrate monitor examples print→click.echo (A3b-4)` +
+  `546a042 docs(plans): mark A3b-4 done [9603713]`。
 
 ---
 
