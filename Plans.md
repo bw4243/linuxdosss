@@ -299,7 +299,7 @@ D1x-b (样本数量守卫 + 文档收口) `310295e`。
   - 回归: env 未设置时行为等同当前硬编码
   - `_print_config_summary`（A1 引入的）输出这 5 个值
 - **Depends**: 无
-- **Status**: cc:TODO
+- **Status**: cc:完了 [78ad15c]
 - **Owner**: Coding Agent
 - **Effort**: low
 
