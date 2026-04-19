@@ -134,6 +134,23 @@ A3b-3/4 は Backlog に残置。
 - **Owner**: Coding Agent
 - **Effort**: low
 
+**A3b-3 `print` → `click.echo` 移行 — cli.py (large CLI surface)**
+- **内容**: A3b-1/2 と同じ機械置換パターンで `LinuxDo/linuxdo/cli.py`
+  (1326 行 / 232 prints) を一括移行。argparse → click 化は別タスクとし、
+  本タスクは print → click.echo の純粋な機械置換のみに限定する。
+  色付け (`click.secho`) や stderr 振分けも引き続き別タスク扱い。
+- **DoD**:
+  - `grep -cE '^\s*print\(' LinuxDo/linuxdo/cli.py` = 0
+  - `grep -cE '^\s*click\.echo\(' LinuxDo/linuxdo/cli.py` = 232
+  - `python -m py_compile LinuxDo/linuxdo/cli.py` 成功
+  - `import click` が追加済（依存は A3b-1 で `pyproject.toml` に追加済）
+  - `argparse` 由来のコード (`ArgumentParser` / `add_subparsers` 等) は
+    一切触らない（A3b-3 の範囲外、Backlog 注記の通り）
+- **Depends**: A3b-2
+- **Status**: cc:TODO
+- **Owner**: Coding Agent
+- **Effort**: low
+
 ---
 
 ## Milestones & rollback criteria
@@ -169,7 +186,6 @@ A3b-3/4 は Backlog に残置。
 ---
 
 ## Backlog (非紧急)
-- **A3b-3**: `LinuxDo/linuxdo/cli.py` の user-facing print → click.echo 移行（232 prints、A3b-2 完了後、argparse → click 移行は別タスク）
 - **A3b-4**: `monitor_source_parser_example.py` + `monitor_state_example.py` の print → click.echo 移行（121 prints、低優先度・example ゆえ）
 - GitHub Actions workflows 适配新 `LinuxDo/` 结构（Phase D 之后）
 - `linux_do_docker.py` (914 行) 拆成入口 + 配置（v8.5.1）
