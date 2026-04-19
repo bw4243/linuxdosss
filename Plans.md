@@ -36,7 +36,8 @@ C2 (GUI「AI 草稿」tab + 单条 publish) `f0b3cd3`。
 ### Phase D — 观察期 & 收尾（约 1 周、进行中）
 
 > D0 hotfix 系列（C1/C2 post-review で発見された致命 bug）は 2026-04-19 に完了。
-> D1a scaffolding も完了、残りは D1b の 7 日 dry_run + 20 条評価を待つ。
+> D1a scaffolding も完了。ただし post-review で D1b 実施前に補うべき
+> tooling hardening が 2 点見つかったため、D1b は D1x-a/b 完了後に開始する。
 
 D0a (GUI 发布决策 → `settings.ai_reply.mode`) `ef31ac3`；
 D0b (`publish_draft` → `ai_reply_status` 同步) `1ef48bb`；
@@ -45,6 +46,47 @@ D0d (`_preview_manager` 退出释放) `8d65aba`；
 D0e (草稿读取 → `ai_reply_storage` facade) `6a325fd`；
 D1a (真实样本评估 — scaffolding) `6bb90d6`。
 詳細は [`Plans.archive.md`](Plans.archive.md)。
+
+**D1x-a 评估脚本 fail-fast / schema 预检（D1b blocker）**
+- **内容**: 修补 D1a 脚本当前“DB/表缺失时伪装成 0 数据”的问题。为
+  `scripts/ai_reply_metrics.py` 与 `scripts/sample_drafts_for_review.py`
+  增加统一预检：
+  1. DB 文件可访问；
+  2. `posts` 表存在；
+  3. A2/D1 所需列存在（至少 `ai_reply_decision` / `ai_reply_decided_at` /
+     `ai_reply_draft`，metrics 路径还需 `ai_reply_status` / `ai_reply_at`）。
+  预检失败时脚本必须 stderr 输出明确错误并返回非 0；不得再输出“空结果”
+  伪装成功。优先保持 D0e 边界：脚本只经 `ai_reply_storage` facade 触达存储。
+- **DoD**:
+  - DB 文件缺失 / `posts` 表缺失 / 缺列时，两个脚本均非 0 退出
+  - 错误信息包含缺失对象名（文件 / 表 / 列），方便用户在 Day 0 自检
+  - 现有“空 DB 但 schema 正常 → runs=0 / placeholder row”语义保留
+  - 为 fail-fast 路径补 smoke tests（覆盖至少：缺表、缺列、正常空库）
+- **Depends**: D1a
+- **Status**: cc:TODO
+- **Owner**: Coding Agent
+- **Effort**: low
+
+**D1x-b 样本数量守卫 + 文档收口（D1b blocker）**
+- **内容**: 把 D1b 的“20 条样本”要求从人工约定提升为工具/文档强约束，并
+  收口旧流程文档。
+  1. `scripts/sample_drafts_for_review.py` 默认在 `rows < --limit` 时
+     返回非 0（或等价 hard warning），避免 6/11/17 条样本被误当成 D1b 完成；
+  2. `docs/try-run.md` Day 7 流程改为正式使用
+     `sample_drafts_for_review.py` + `ai_reply_metrics.py`；
+  3. 旧 SQL / `scripts/sample_drafts.py` 路径标为 legacy / 备用，不再作为主流程；
+  4. 若保留 `scripts/sample_drafts.py`，文档中明确其不满足 D0e facade 边界。
+- **DoD**:
+  - `python3 scripts/sample_drafts_for_review.py --limit 20 ...` 在少于 20 条
+    草稿时不会静默成功
+  - `docs/try-run.md` 与 `docs/ai_reply_dry_run_report.md` 的命令、样本规则、
+    输出目标一致，不再出现主流程分叉
+  - 如新增 `--allow-partial` 或类似开关，默认行为必须仍阻止 D1b 误判
+  - 补测试覆盖“少于 limit 时失败 / 显式允许 partial 时成功”（若实现该开关）
+- **Depends**: D1x-a
+- **Status**: cc:TODO
+- **Owner**: Coding Agent
+- **Effort**: low
 
 **D1b 真实样本评估 — 評価実施（User 分）**
 - **内容**: D1a の道具を使って実データで評価:
@@ -58,7 +100,7 @@ D1a (真实样本评估 — scaffolding) `6bb90d6`。
   （別 PR で切り替え）。<18 条 → Phase B へ戻し prompt/selector 調整
   （新タスクで起票）。判定に関わらず `docs/ai_reply_dry_run_report.md`
   が checked-in 済み。
-- **Depends**: D1a
+- **Depends**: D1x-b
 - **Status**: cc:TODO
 - **Owner**: Product (User)
 - **Effort**: medium
@@ -86,7 +128,7 @@ D1a (真实样本评估 — scaffolding) `6bb90d6`。
 A3 完了時 (`5377b04`) に deferred とされた user-facing print → `click.echo`
 移行。実測 457 prints / 8 ファイルで単発タスクとしては大きすぎるため
 A3b を 4 サブタスクに分割。A3b-1（pilot）完了後、A3b-2 を active に昇格。
-A3b-3/4 は Backlog に残置。
+現在は A3b-1/2/3 完了、残タスクは A3b-4 のみ。
 
 **A3b-1 `print` → `click.echo` 移行 — pilot (trivial files)**
 - **内容**: `click==8.1.7` を `LinuxDo/requirements.txt` に追加し、以下 3
@@ -151,6 +193,27 @@ A3b-3/4 は Backlog に残置。
 - **Owner**: Coding Agent
 - **Effort**: low
 
+**A3b-4 `print` → `click.echo` 移行 — example files (low risk tail)**
+- **内容**: `monitor_source_parser_example.py` 与
+  `monitor_state_example.py` に残る example/demo 用 `print()` を
+  `click.echo()` に機械置換する。review 済みで、`end=` / `sep=` /
+  `file=` / `flush=` を使う特殊ケースは現時点で存在しないため、A3b-1/2/3
+  と同じ最小差分パターンでよい。example 文件ゆえ business logic / state
+  handling は一切変更しない。
+  - `LinuxDo/linuxdo/monitor_source_parser_example.py` (55 prints)
+  - `LinuxDo/linuxdo/monitor_state_example.py` (66 prints)
+- **DoD**:
+  - `grep -cE '^\s*print\(' LinuxDo/linuxdo/monitor_source_parser_example.py` = 0
+  - `grep -cE '^\s*print\(' LinuxDo/linuxdo/monitor_state_example.py` = 0
+  - `python -m py_compile` が 2 文件で成功
+  - `import click` 已添加，且仅替换 user-facing 输出；示例函数名与调用顺序不变
+  - 不顺手处理 `traceback.print_exc()`、stderr 分流、argparse/click 重构
+    （均属范围外）
+- **Depends**: A3b-3
+- **Status**: cc:TODO
+- **Owner**: Coding Agent
+- **Effort**: low
+
 ---
 
 ## Milestones & rollback criteria
@@ -186,7 +249,6 @@ A3b-3/4 は Backlog に残置。
 ---
 
 ## Backlog (非紧急)
-- **A3b-4**: `monitor_source_parser_example.py` + `monitor_state_example.py` の print → click.echo 移行（121 prints、低優先度・example ゆえ）
 - GitHub Actions workflows 适配新 `LinuxDo/` 结构（Phase D 之后）
 - `linux_do_docker.py` (914 行) 拆成入口 + 配置（v8.5.1）
 - `linux_do_headless.py` 与 `LinuxDo/linuxdo/cli.py` 合并（v8.6）
