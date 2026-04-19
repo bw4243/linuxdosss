@@ -160,7 +160,7 @@ D1x-b (样本数量守卫 + 文档收口) `310295e`。
   - 新单测覆盖 `is_cloudflare_challenge`: header 匹配 / 403+body 匹配 / 200 不匹配
   - `python3 -m py_compile LinuxDo/linuxdo/api_scraper.py` 成功
 - **Depends**: 无（可与 CF-1 并行）
-- **Status**: cc:TODO
+- **Status**: cc:完了 [3cf2957]
 - **Owner**: Coding Agent
 - **Effort**: low
 
