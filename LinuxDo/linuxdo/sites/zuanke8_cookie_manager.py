@@ -247,9 +247,12 @@ class Zuanke8CookieManager:
         try:
             # 构建检查 URL
             check_url = urljoin(self.base_url, self.login_check_url)
-            
-            # 发送请求检查登录状态（禁用 SSL 验证以避免证书问题）
-            response = session.get(check_url, timeout=30, verify=False)
+
+            # TLS verification on by default; ZUANKE8_CA_BUNDLE_PATH is the
+            # escape hatch for self-signed certs (same contract as
+            # Zuanke8Site.__init__).
+            ca_bundle = os.getenv('ZUANKE8_CA_BUNDLE_PATH') or True
+            response = session.get(check_url, timeout=30, verify=ca_bundle)
             response.raise_for_status()
             
             # 检查是否重定向到登录页面

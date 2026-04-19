@@ -1,5 +1,6 @@
 """赚客吧 (zuanke8.com) site implementation."""
 
+import os
 import re
 import json
 import time
@@ -320,7 +321,15 @@ class Zuanke8Site(BaseSite):
     
     def __init__(self, config: Dict[str, Any]):
         super().__init__(config)
-        self.session = requests.Session(impersonate="chrome", verify=False)
+        # Pin a concrete Chrome version so the TLS/JA3 fingerprint stays
+        # stable across curl_cffi releases; bare "chrome" picks the library
+        # default which can drift. Keep TLS verification on — the previous
+        # verify=False both exposed us to MITM and neutered impersonation.
+        # ZUANKE8_CA_BUNDLE_PATH is the escape hatch if zuanke8 ever ships
+        # a self-signed cert (point it at a PEM bundle).
+        impersonate = os.getenv('ZUANKE8_CURL_IMPERSONATE', 'chrome120')
+        ca_bundle = os.getenv('ZUANKE8_CA_BUNDLE_PATH') or True
+        self.session = requests.Session(impersonate=impersonate, verify=ca_bundle)
         self.base_url = self.get_base_url()
         
         # 初始化 Cookie 管理器
