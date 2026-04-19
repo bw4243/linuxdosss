@@ -1,16 +1,21 @@
-"""Smoke tests for ``scripts/sample_drafts_for_review.py`` (D1a).
+"""Smoke tests for ``scripts/sample_drafts_for_review.py`` (D1a, D1x-a).
 
 Loads the script as a module without executing its ``__main__`` block,
 then exercises the pure formatter + the CLI ``main()`` with a mocked
 facade. The real facade import path is bypassed via monkeypatching
 ``_load_facade``, so these tests never touch SQLite or ``cfg``.
+
+D1x-a adds a schema preflight stage before facade access; the
+``TestPreflight`` class covers the fail-fast path, and ``TestMain``
+uses an autouse fixture to stub preflight as "ok" so existing
+assertions keep reading the facade output only.
 """
 from __future__ import annotations
 
 import importlib.util
 import sys
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 
 import pytest
 
@@ -31,6 +36,16 @@ def _load_script() -> ModuleType:
 @pytest.fixture
 def script() -> ModuleType:
     return _load_script()
+
+
+def _ok_probe(_cols):
+    return SimpleNamespace(ok=True, db_path="fake", error=None, missing=())
+
+
+def _fail_probe(message: str, missing=()):
+    return SimpleNamespace(
+        ok=False, db_path="fake", error=message, missing=missing
+    )
 
 
 class TestFormatter:
@@ -102,6 +117,14 @@ class TestFilterSince:
 
 
 class TestMain:
+    @pytest.fixture(autouse=True)
+    def _stub_preflight_ok(self, script, monkeypatch):
+        """Default preflight to 'ok' so TestMain exercises only the facade path.
+        TestPreflight below tests the preflight-failure branch explicitly."""
+        monkeypatch.setattr(
+            script, "_load_verify_schema", lambda: _ok_probe
+        )
+
     def test_empty_db_exits_zero_and_renders_header(
         self, script, monkeypatch, capsys
     ):
@@ -158,3 +181,118 @@ class TestMain:
         monkeypatch.setattr(script, "_load_facade", lambda: (lambda limit: []))
         assert script.main(["--limit", "0"]) != 0
         assert script.main(["--limit", "-3"]) != 0
+
+
+class TestPreflight:
+    """D1x-a — schema preflight fail-fast before facade / random draws."""
+
+    def test_required_columns_cover_draft_axis(self, script):
+        cols = script.REQUIRED_COLUMNS_DRAFTS
+        assert "ai_reply_decision" in cols
+        assert "ai_reply_decided_at" in cols
+        assert "ai_reply_draft" in cols
+        # The sampler only reads decision-axis rows; status/at aren't
+        # required here (metrics script has its own column set).
+        assert "ai_reply_status" not in cols
+
+    def test_missing_db_exits_nonzero_and_prints_error(
+        self, script, monkeypatch, capsys
+    ):
+        monkeypatch.setattr(
+            script,
+            "_load_verify_schema",
+            lambda: (
+                lambda cols: _fail_probe(
+                    "database file not found: /tmp/no.db",
+                    missing=("/tmp/no.db",),
+                )
+            ),
+        )
+        rc = script.main(["--limit", "5"])
+        assert rc != 0
+        err = capsys.readouterr().err
+        assert "preflight failed" in err
+        assert "/tmp/no.db" in err
+
+    def test_missing_table_exits_nonzero(self, script, monkeypatch, capsys):
+        monkeypatch.setattr(
+            script,
+            "_load_verify_schema",
+            lambda: (
+                lambda cols: _fail_probe(
+                    "required table 'posts' not found in /db.sqlite",
+                    missing=("posts",),
+                )
+            ),
+        )
+        rc = script.main(["--limit", "5"])
+        assert rc != 0
+        assert "posts" in capsys.readouterr().err
+
+    def test_missing_column_exits_nonzero(self, script, monkeypatch, capsys):
+        monkeypatch.setattr(
+            script,
+            "_load_verify_schema",
+            lambda: (
+                lambda cols: _fail_probe(
+                    "required column(s) missing in posts: ai_reply_draft",
+                    missing=("ai_reply_draft",),
+                )
+            ),
+        )
+        rc = script.main(["--limit", "5"])
+        assert rc != 0
+        assert "ai_reply_draft" in capsys.readouterr().err
+
+    def test_facade_not_touched_on_preflight_failure(
+        self, script, monkeypatch
+    ):
+        calls = {"facade": 0}
+
+        def _boom_facade():
+            calls["facade"] += 1
+            return lambda limit: []
+
+        monkeypatch.setattr(script, "_load_facade", _boom_facade)
+        monkeypatch.setattr(
+            script,
+            "_load_verify_schema",
+            lambda: (lambda cols: _fail_probe("schema broken")),
+        )
+        rc = script.main(["--limit", "5"])
+        assert rc != 0
+        assert calls["facade"] == 0
+
+    def test_ok_preflight_still_renders_empty_placeholder(
+        self, script, monkeypatch, capsys
+    ):
+        """DoD: valid-but-empty DB still exits 0 with the header + placeholder."""
+        monkeypatch.setattr(
+            script, "_load_verify_schema", lambda: _ok_probe
+        )
+        monkeypatch.setattr(script, "_load_facade", lambda: (lambda limit: []))
+        rc = script.main(["--limit", "5"])
+        assert rc == 0
+        out = capsys.readouterr().out
+        assert "_no drafts found" in out
+
+    def test_preflight_runs_before_argparse_side_effects(
+        self, script, monkeypatch, capsys
+    ):
+        """Bad --since is caught FIRST (local validation), but a valid arg
+        set must still hit preflight before any facade work."""
+        monkeypatch.setattr(
+            script,
+            "_load_verify_schema",
+            lambda: (lambda cols: _fail_probe("schema missing")),
+        )
+        called = {"facade": 0}
+
+        def _tracking_facade():
+            called["facade"] += 1
+            return lambda limit: []
+
+        monkeypatch.setattr(script, "_load_facade", _tracking_facade)
+        rc = script.main(["--limit", "3", "--since", "7d"])
+        assert rc != 0
+        assert called["facade"] == 0

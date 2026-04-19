@@ -167,3 +167,138 @@ class TestFacadeRuntime:
         assert ok is True
         decision.assert_called_once_with(11, "skipped", draft=None)
 
+
+@pytest.mark.skipif(
+    not _runtime_ok,
+    reason="runtime import of ai_reply_storage unavailable (deps / Python <3.9)",
+)
+class TestVerifySchema:
+    """D1x-a — schema preflight fail-fast for D1 evaluation scripts.
+
+    Each test writes a real SQLite file through ``sqlite3`` directly
+    (not via storage.py) so the probe exercises its own file/table/column
+    checks rather than the migration helper. Scripts pass ``db_path``
+    to avoid touching ``cfg``.
+    """
+
+    def test_missing_db_file_returns_error(self, tmp_path):
+        missing = tmp_path / "ghost.db"
+        result = ai_reply_storage.verify_schema(
+            ["ai_reply_decision"], db_path=str(missing)
+        )
+        assert result.ok is False
+        assert "not found" in result.error
+        assert str(missing) in result.error
+        assert result.missing == (str(missing),)
+
+    def test_db_path_is_directory_rejected(self, tmp_path):
+        result = ai_reply_storage.verify_schema(
+            ["ai_reply_decision"], db_path=str(tmp_path)
+        )
+        assert result.ok is False
+        assert "not a regular file" in result.error
+
+    def test_missing_posts_table(self, tmp_path):
+        import sqlite3 as _sqlite3
+
+        db_path = tmp_path / "no_posts.db"
+        conn = _sqlite3.connect(str(db_path))
+        conn.execute("CREATE TABLE other(x INTEGER)")
+        conn.close()
+
+        result = ai_reply_storage.verify_schema(
+            ["ai_reply_decision"], db_path=str(db_path)
+        )
+        assert result.ok is False
+        assert "posts" in result.error
+        assert result.missing == ("posts",)
+
+    def test_missing_one_required_column(self, tmp_path):
+        import sqlite3 as _sqlite3
+
+        db_path = tmp_path / "partial.db"
+        conn = _sqlite3.connect(str(db_path))
+        conn.execute("CREATE TABLE posts(id INTEGER, ai_reply_decision TEXT)")
+        conn.close()
+
+        result = ai_reply_storage.verify_schema(
+            ["ai_reply_decision", "ai_reply_decided_at"], db_path=str(db_path)
+        )
+        assert result.ok is False
+        assert result.missing == ("ai_reply_decided_at",)
+        assert "ai_reply_decided_at" in result.error
+
+    def test_multiple_missing_columns_listed(self, tmp_path):
+        import sqlite3 as _sqlite3
+
+        db_path = tmp_path / "minimal.db"
+        conn = _sqlite3.connect(str(db_path))
+        conn.execute("CREATE TABLE posts(id INTEGER)")
+        conn.close()
+
+        result = ai_reply_storage.verify_schema(
+            ["ai_reply_decision", "ai_reply_decided_at", "ai_reply_draft"],
+            db_path=str(db_path),
+        )
+        assert result.ok is False
+        assert result.missing == (
+            "ai_reply_decision",
+            "ai_reply_decided_at",
+            "ai_reply_draft",
+        )
+        # All three names show up in the error line for Day-0 diagnosis
+        for col in result.missing:
+            assert col in result.error
+
+    def test_all_columns_present(self, tmp_path):
+        import sqlite3 as _sqlite3
+
+        db_path = tmp_path / "ok.db"
+        conn = _sqlite3.connect(str(db_path))
+        conn.execute(
+            "CREATE TABLE posts("
+            "id INTEGER PRIMARY KEY, "
+            "ai_reply_decision TEXT, "
+            "ai_reply_decided_at INTEGER, "
+            "ai_reply_draft TEXT"
+            ")"
+        )
+        conn.close()
+
+        result = ai_reply_storage.verify_schema(
+            ["ai_reply_decision", "ai_reply_decided_at", "ai_reply_draft"],
+            db_path=str(db_path),
+        )
+        assert result.ok is True
+        assert result.error is None
+        assert result.missing == ()
+
+    def test_empty_valid_db_probes_as_ok(self, tmp_path):
+        """Empty-but-schema-valid DB must pass — callers then render runs=0."""
+        import sqlite3 as _sqlite3
+
+        db_path = tmp_path / "empty_ok.db"
+        conn = _sqlite3.connect(str(db_path))
+        conn.execute(
+            "CREATE TABLE posts(id INTEGER PRIMARY KEY, ai_reply_decision TEXT)"
+        )
+        conn.close()
+
+        result = ai_reply_storage.verify_schema(
+            ["ai_reply_decision"], db_path=str(db_path)
+        )
+        assert result.ok is True
+        assert result.missing == ()
+
+    def test_probe_does_not_create_db_file(self, tmp_path):
+        """D1x-a invariant: a failing probe must NOT leave a DB file behind
+        (otherwise a later retry wrongly succeeds with an empty schema)."""
+        ghost = tmp_path / "should_not_appear.db"
+        ai_reply_storage.verify_schema(
+            ["ai_reply_decision"], db_path=str(ghost)
+        )
+        assert not ghost.exists(), (
+            "verify_schema opened the DB in read-only URI mode, so a "
+            "missing file must stay missing."
+        )
+

@@ -31,6 +31,14 @@ from typing import List, Optional, Sequence, Tuple
 REPO_ROOT = Path(__file__).resolve().parent.parent
 LINUXDO_ROOT = REPO_ROOT / "LinuxDo"
 
+# Columns D1b draft export relies on. Metrics-only columns (status/at)
+# are NOT required here — this script only reads decision-axis rows.
+REQUIRED_COLUMNS_DRAFTS = (
+    "ai_reply_decision",
+    "ai_reply_decided_at",
+    "ai_reply_draft",
+)
+
 DraftRow = Tuple[int, Optional[int], str, str, Optional[int]]
 
 _MD_HEADER = (
@@ -140,6 +148,15 @@ def _load_facade():
     return list_drafts
 
 
+def _load_verify_schema():
+    """Hook for D1x-a preflight — separate from ``_load_facade`` so smoke
+    tests can stub each side independently."""
+    sys.path.insert(0, str(LINUXDO_ROOT))
+    from linuxdo.ai_reply_storage import verify_schema  # type: ignore[import-not-found]
+
+    return verify_schema
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     args = _parse_args(argv)
     if args.limit <= 0:
@@ -153,6 +170,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         except ValueError as exc:
             print(f"# bad --since: {exc}", file=sys.stderr)
             return 2
+
+    verify_schema = _load_verify_schema()
+    probe = verify_schema(REQUIRED_COLUMNS_DRAFTS)
+    if not probe.ok:
+        print(f"# preflight failed: {probe.error}", file=sys.stderr)
+        return 3
 
     list_drafts = _load_facade()
 

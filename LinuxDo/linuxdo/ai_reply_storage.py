@@ -13,8 +13,11 @@ caused the D0b incident.
 """
 from __future__ import annotations
 
-from typing import List, Optional, Tuple
+import sqlite3
+from pathlib import Path
+from typing import List, NamedTuple, Optional, Sequence, Tuple
 
+from .config import cfg
 from .storage import (
     fetch_drafted_posts as _fetch_drafted_posts,
     get_ai_reply_metrics_since as _get_ai_reply_metrics_since,
@@ -77,3 +80,107 @@ def get_metrics_since(since_epoch: int) -> dict:
     on the facade so dry-run tooling stays on the D0e boundary.
     """
     return _get_ai_reply_metrics_since(since_epoch)
+
+
+class SchemaProbeResult(NamedTuple):
+    """Result of :func:`verify_schema` — fail-fast preflight for CLI scripts.
+
+    ``ok`` is True only when the DB file exists, ``posts`` is present,
+    and every requested column exists. On failure, ``error`` is a
+    human-readable message (safe to print to stderr) and ``missing``
+    names the missing object(s): the DB path, the table, or the columns.
+    """
+
+    ok: bool
+    db_path: str
+    error: Optional[str]
+    missing: Tuple[str, ...]
+
+
+def verify_schema(
+    required_columns: Sequence[str],
+    *,
+    db_path: Optional[str] = None,
+) -> SchemaProbeResult:
+    """Read-only schema probe for D1 evaluation scripts.
+
+    Runs three checks in order and returns on the first failure:
+
+    1. ``db_path`` (or ``cfg.db_path``) points at an existing regular file.
+    2. Table ``posts`` exists.
+    3. Every column in ``required_columns`` is present in ``posts``.
+
+    Opens the file via ``file:<path>?mode=ro`` so the probe NEVER creates
+    the DB — which the shared ConnectionPool would. That's the whole
+    point of this preflight: a missing DB must surface as an error
+    instead of silently becoming an "empty" (runs=0) success.
+    """
+    resolved_path = db_path if db_path is not None else cfg.db_path
+    path_obj = Path(resolved_path)
+    if not path_obj.exists():
+        return SchemaProbeResult(
+            ok=False,
+            db_path=resolved_path,
+            error=f"database file not found: {resolved_path}",
+            missing=(resolved_path,),
+        )
+    if not path_obj.is_file():
+        return SchemaProbeResult(
+            ok=False,
+            db_path=resolved_path,
+            error=f"database path is not a regular file: {resolved_path}",
+            missing=(resolved_path,),
+        )
+
+    uri = f"file:{resolved_path}?mode=ro"
+    try:
+        conn = sqlite3.connect(uri, uri=True)
+    except sqlite3.Error as exc:
+        return SchemaProbeResult(
+            ok=False,
+            db_path=resolved_path,
+            error=f"cannot open database (read-only) at {resolved_path}: {exc}",
+            missing=(),
+        )
+    try:
+        cur = conn.cursor()
+        cur.execute(
+            "SELECT name FROM sqlite_master "
+            "WHERE type='table' AND name='posts'"
+        )
+        if cur.fetchone() is None:
+            return SchemaProbeResult(
+                ok=False,
+                db_path=resolved_path,
+                error=(
+                    f"required table 'posts' not found in {resolved_path} "
+                    "(run `python -m linuxdo.cli migrate`)"
+                ),
+                missing=("posts",),
+            )
+        cur.execute("PRAGMA table_info(posts)")
+        present = {row[1] for row in cur.fetchall()}
+        missing_cols = tuple(c for c in required_columns if c not in present)
+        if missing_cols:
+            return SchemaProbeResult(
+                ok=False,
+                db_path=resolved_path,
+                error=(
+                    f"required column(s) missing in posts at {resolved_path}: "
+                    f"{', '.join(missing_cols)} "
+                    "(run `python -m linuxdo.cli migrate`)"
+                ),
+                missing=missing_cols,
+            )
+    except sqlite3.Error as exc:
+        return SchemaProbeResult(
+            ok=False,
+            db_path=resolved_path,
+            error=f"schema probe failed at {resolved_path}: {exc}",
+            missing=(),
+        )
+    finally:
+        conn.close()
+    return SchemaProbeResult(
+        ok=True, db_path=resolved_path, error=None, missing=()
+    )

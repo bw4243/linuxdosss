@@ -36,6 +36,18 @@ from typing import Any, Dict, Mapping, Optional, Sequence
 REPO_ROOT = Path(__file__).resolve().parent.parent
 LINUXDO_ROOT = REPO_ROOT / "LinuxDo"
 
+# Columns this script's aggregation relies on (A2 decision axis + legacy
+# status axis). Preflight rejects DBs missing any of these so "empty
+# results" always means "schema is fine, no rows yet", never "schema is
+# broken and we silently returned runs=0".
+REQUIRED_COLUMNS_METRICS = (
+    "ai_reply_decision",
+    "ai_reply_decided_at",
+    "ai_reply_draft",
+    "ai_reply_status",
+    "ai_reply_at",
+)
+
 
 def parse_since(spec: str) -> int:
     """Parse a duration like ``7d`` / ``24h`` / ``30m`` into seconds."""
@@ -124,6 +136,15 @@ def _load_facade():
     return get_metrics_since
 
 
+def _load_verify_schema():
+    """Hook for D1x-a preflight — kept separate so smoke tests can stub it
+    independently of ``_load_facade`` (the facade data path)."""
+    sys.path.insert(0, str(LINUXDO_ROOT))
+    from linuxdo.ai_reply_storage import verify_schema  # type: ignore[import-not-found]
+
+    return verify_schema
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     args = _parse_args(argv)
     try:
@@ -131,6 +152,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     except ValueError as exc:
         print(f"# bad --since: {exc}", file=sys.stderr)
         return 2
+
+    verify_schema = _load_verify_schema()
+    probe = verify_schema(REQUIRED_COLUMNS_METRICS)
+    if not probe.ok:
+        print(f"# preflight failed: {probe.error}", file=sys.stderr)
+        return 3
 
     end_epoch = int(time.time())
     start_epoch = max(0, end_epoch - duration_s)
