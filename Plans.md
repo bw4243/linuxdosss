@@ -182,7 +182,7 @@ D1x-b (样本数量守卫 + 文档收口) `310295e`。
   - 既有 `test_reply_publisher.py` / `test_reply_publisher_optimized.py` 全部 green
   - CHANGELOG 条目说明哪一版被保留、迁移指引
 - **Depends**: CF-2（需要共享的 `is_cloudflare_challenge` helper）
-- **Status**: cc:TODO
+- **Status**: cc:完了 [88a76ca]
 - **Owner**: Coding Agent
 - **Effort**: medium
 
