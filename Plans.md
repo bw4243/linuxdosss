@@ -210,7 +210,7 @@ A3b を 4 サブタスクに分割。A3b-1（pilot）完了後、A3b-2 を activ
   - 不顺手处理 `traceback.print_exc()`、stderr 分流、argparse/click 重构
     （均属范围外）
 - **Depends**: A3b-3
-- **Status**: cc:TODO
+- **Status**: cc:完了 [9603713]
 - **Owner**: Coding Agent
 - **Effort**: low
 
