@@ -147,7 +147,7 @@ A3b-3/4 は Backlog に残置。
   - `argparse` 由来のコード (`ArgumentParser` / `add_subparsers` 等) は
     一切触らない（A3b-3 の範囲外、Backlog 注記の通り）
 - **Depends**: A3b-2
-- **Status**: cc:TODO
+- **Status**: cc:完了 [9fb7beb]
 - **Owner**: Coding Agent
 - **Effort**: low
 
