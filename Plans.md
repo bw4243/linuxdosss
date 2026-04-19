@@ -325,7 +325,7 @@ D1x-b (样本数量守卫 + 文档收口) `310295e`。
   - 若 zuanke8 确有自签证书导致 verify 失败，`ZUANKE8_CA_BUNDLE_PATH` 生效
     （单测覆盖这条路径）
 - **Depends**: 无
-- **Status**: cc:TODO
+- **Status**: cc:完了 [1868500]
 - **Owner**: Coding Agent
 - **Effort**: low
 
