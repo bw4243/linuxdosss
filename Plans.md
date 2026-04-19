@@ -130,7 +130,7 @@ D1x-b (样本数量守卫 + 文档收口) `310295e`。
   - 既有测试整体（`pytest LinuxDo/tests/test_cloudflare_handling.py`）
     全部 green
 - **Depends**: 无（可与 CF-2 并行）
-- **Status**: cc:TODO
+- **Status**: cc:完了 [31a843d]
 - **Owner**: Coding Agent
 - **Effort**: low
 
