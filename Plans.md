@@ -255,7 +255,7 @@ D1x-b (样本数量守卫 + 文档收口) `310295e`。
   - 既有 `test_reply_publisher_optimized.py` 中若有精确 duration 断言，
     改为 range 断言（例: `1000 <= d <= 60000` 而非 `d == 2000`）
 - **Depends**: 无
-- **Status**: cc:TODO
+- **Status**: cc:完了 [ae176eb]
 - **Owner**: Coding Agent
 - **Effort**: low
 
