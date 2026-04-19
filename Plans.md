@@ -84,7 +84,7 @@ D1a (真实样本评估 — scaffolding) `6bb90d6`。
   - 如新增 `--allow-partial` 或类似开关，默认行为必须仍阻止 D1b 误判
   - 补测试覆盖“少于 limit 时失败 / 显式允许 partial 时成功”（若实现该开关）
 - **Depends**: D1x-a
-- **Status**: cc:TODO
+- **Status**: cc:完了 [310295e]
 - **Owner**: Coding Agent
 - **Effort**: low
 
