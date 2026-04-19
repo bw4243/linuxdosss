@@ -6,6 +6,7 @@ import os
 import time
 from typing import Optional
 
+import click
 from filelock import FileLock
 
 from .config import cfg
@@ -38,7 +39,7 @@ async def run_once() -> int:
     is_allowed, time_message = check_time_restriction()
     if not is_allowed:
         log.info(f"Skipping run due to time restriction: {time_message}")
-        print(f"⏰ {time_message}")
+        click.echo(f"⏰ {time_message}")
         return 0  # Return success code, just skipped
 
     collector = get_metrics_collector()
@@ -140,7 +141,7 @@ async def run_once() -> int:
             # Optional: print analysis results to console for visibility
             if cfg.show_analysis_results:
                 try:
-                    print("\n--- Analysis Results ---")
+                    click.echo("\n--- Analysis Results ---")
                     for title, res in zip(unique_titles, results):
                         post = title_to_post.get(title)
                         url = post[1] if post else None
@@ -148,12 +149,12 @@ async def run_once() -> int:
                         score = float(res.get("score", 0.0))
                         reason = str(res.get("reason", ""))
                         mark = "✓" if is_rel and score >= cfg.relevance_threshold else "·"
-                        print(f"{mark} [{score:.2f}] {title}")
+                        click.echo(f"{mark} [{score:.2f}] {title}")
                         if reason:
-                            print(f"    reason: {reason}")
+                            click.echo(f"    reason: {reason}")
                         if url:
-                            print(f"    url: {url}")
-                    print("")
+                            click.echo(f"    url: {url}")
+                    click.echo("")
                 except Exception:
                     # Do not fail the run if console printing has issues
                     pass
@@ -302,13 +303,13 @@ def run_multi_site() -> None:
     
     try:
         with lock.acquire(timeout=5):
-            print("🚀 Starting multi-site monitoring...")
+            click.echo("🚀 Starting multi-site monitoring...")
             
             manager = MultiSiteManager()
             results = manager.run_all_sites()
             
             # 显示结果摘要
-            print("\n=== Multi-Site Monitoring Results ===")
+            click.echo("\n=== Multi-Site Monitoring Results ===")
             # 优先使用 manager 返回的汇总信息，避免 KeyError 并确保一致
             summary = results.get('summary', {}) if isinstance(results, dict) else {}
             if summary:
@@ -322,9 +323,9 @@ def run_multi_site() -> None:
                 total_notified = sum(r.get('notified_posts', 0) for r in results.values() if isinstance(r, dict))
                 total_ai_replies = sum(r.get('ai_replies', 0) for r in results.values() if isinstance(r, dict))
             
-            print(f"Total new posts: {total_new}")
-            print(f"Total notifications sent: {total_notified}")
-            print(f"Total AI replies: {total_ai_replies}")
+            click.echo(f"Total new posts: {total_new}")
+            click.echo(f"Total notifications sent: {total_notified}")
+            click.echo(f"Total AI replies: {total_ai_replies}")
             
             # 显示各站点详情
             for site_name, result in results.items():
@@ -334,15 +335,15 @@ def run_multi_site() -> None:
                 if not isinstance(result, dict):
                     continue
                 if 'error' in result:
-                    print(f"❌ {site_name}: {result['error']}")
+                    click.echo(f"❌ {site_name}: {result['error']}")
                 else:
-                    print(f"✅ {site_name}: {result.get('new_posts', 0)} new, "
+                    click.echo(f"✅ {site_name}: {result.get('new_posts', 0)} new, "
                           f"{result.get('notified_posts', 0)} notified, "
                           f"{result.get('ai_replies', 0)} AI replies")
             
     except Exception as e:
         log.error(f"Multi-site monitoring failed: {e}")
-        print(f"❌ Multi-site monitoring failed: {e}")
+        click.echo(f"❌ Multi-site monitoring failed: {e}")
 
 
 def run_single_site(site_name: str) -> None:
@@ -360,46 +361,46 @@ def run_single_site(site_name: str) -> None:
     
     try:
         with lock.acquire(timeout=5):
-            print(f"🚀 Starting {site_name} monitoring...")
+            click.echo(f"🚀 Starting {site_name} monitoring...")
             
             manager = MultiSiteManager()
             
             # Check if site is configured and enabled
             if site_name not in manager.sites:
-                print(f"❌ Site '{site_name}' is not configured or enabled")
-                print("Available sites:")
+                click.echo(f"❌ Site '{site_name}' is not configured or enabled")
+                click.echo("Available sites:")
                 for available_site in manager.sites.keys():
-                    print(f"  - {available_site}")
+                    click.echo(f"  - {available_site}")
                 return
             
             # Run monitoring for the specific site
             result = manager.run_single_site(site_name)
             
             # Display results
-            print(f"\n=== {site_name.upper()} Monitoring Results ===")
+            click.echo(f"\n=== {site_name.upper()} Monitoring Results ===")
             
             # Extract the actual result from the returned dictionary
             site_result = result.get(site_name, {})
             
             if 'error' in site_result:
-                print(f"❌ Error: {site_result['error']}")
+                click.echo(f"❌ Error: {site_result['error']}")
             else:
-                print(f"✅ New posts: {site_result.get('new_posts', 0)}")
-                print(f"✅ Notifications sent: {site_result.get('notified_posts', 0)}")
-                print(f"✅ AI replies: {site_result.get('ai_replies', 0)}")
-                print(f"📊 Analyzed posts: {site_result.get('analyzed_posts', 0)}")
-                print(f"📊 Processing time: {site_result.get('processing_time', 0):.2f}s")
-                print(f"🔐 Login status: {'✅ Valid' if site_result.get('login_status') else '❌ Invalid'}")
+                click.echo(f"✅ New posts: {site_result.get('new_posts', 0)}")
+                click.echo(f"✅ Notifications sent: {site_result.get('notified_posts', 0)}")
+                click.echo(f"✅ AI replies: {site_result.get('ai_replies', 0)}")
+                click.echo(f"📊 Analyzed posts: {site_result.get('analyzed_posts', 0)}")
+                click.echo(f"📊 Processing time: {site_result.get('processing_time', 0):.2f}s")
+                click.echo(f"🔐 Login status: {'✅ Valid' if site_result.get('login_status') else '❌ Invalid'}")
                 
                 # Show errors if any
                 if site_result.get('errors'):
-                    print(f"⚠️  Errors: {len(site_result['errors'])}")
+                    click.echo(f"⚠️  Errors: {len(site_result['errors'])}")
                     for error in site_result['errors'][:3]:  # Show first 3 errors
-                        print(f"  - {error}")
+                        click.echo(f"  - {error}")
             
     except Exception as e:
         log.error(f"Single site monitoring failed: {e}")
-        print(f"❌ {site_name} monitoring failed: {e}")
+        click.echo(f"❌ {site_name} monitoring failed: {e}")
 
 
 def handle_sites_command(args) -> None:
@@ -415,7 +416,7 @@ def handle_sites_command(args) -> None:
     elif args.sites_cmd == "list":
         list_configured_sites()
     else:
-        print("Available sites commands: status, run, list")
+        click.echo("Available sites commands: status, run, list")
 
 
 def show_sites_status() -> None:
@@ -426,20 +427,20 @@ def show_sites_status() -> None:
         manager = MultiSiteManager()
         status = manager.get_site_status()
         
-        print("\n=== Sites Status ===")
+        click.echo("\n=== Sites Status ===")
         for site_name, site_status in status.items():
             if 'error' in site_status:
-                print(f"❌ {site_name}: Error - {site_status['error']}")
+                click.echo(f"❌ {site_name}: Error - {site_status['error']}")
             else:
                 login_status = "✅ Logged in" if site_status.get('logged_in', False) else "❌ Not logged in"
                 ai_reply_status = "🤖 AI Reply enabled" if site_status.get('ai_reply_enabled', False) else "🚫 AI Reply disabled"
-                print(f"🌐 {site_name}:")
-                print(f"   URL: {site_status.get('base_url', 'N/A')}")
-                print(f"   Login: {login_status}")
-                print(f"   AI Reply: {ai_reply_status}")
+                click.echo(f"🌐 {site_name}:")
+                click.echo(f"   URL: {site_status.get('base_url', 'N/A')}")
+                click.echo(f"   Login: {login_status}")
+                click.echo(f"   AI Reply: {ai_reply_status}")
                 
     except Exception as e:
-        print(f"❌ Failed to get sites status: {e}")
+        click.echo(f"❌ Failed to get sites status: {e}")
 
 
 def list_configured_sites() -> None:
@@ -449,22 +450,22 @@ def list_configured_sites() -> None:
     try:
         manager = MultiSiteManager()
         
-        print("\n=== Configured Sites ===")
+        click.echo("\n=== Configured Sites ===")
         if not manager.sites:
-            print("No sites configured or enabled.")
+            click.echo("No sites configured or enabled.")
             return
             
         for site_name, site in manager.sites.items():
             config = site.config
-            print(f"📍 {site_name}:")
-            print(f"   Base URL: {site.get_base_url()}")
-            print(f"   AI Keywords: {', '.join(site.get_ai_keywords()[:5])}...")
-            print(f"   Max Posts: {config.get('max_posts_per_run', 'N/A')}")
-            print(f"   AI Reply: {'Enabled' if config.get('ai_reply_enabled', False) else 'Disabled'}")
-            print()
+            click.echo(f"📍 {site_name}:")
+            click.echo(f"   Base URL: {site.get_base_url()}")
+            click.echo(f"   AI Keywords: {', '.join(site.get_ai_keywords()[:5])}...")
+            click.echo(f"   Max Posts: {config.get('max_posts_per_run', 'N/A')}")
+            click.echo(f"   AI Reply: {'Enabled' if config.get('ai_reply_enabled', False) else 'Disabled'}")
+            click.echo()
             
     except Exception as e:
-        print(f"❌ Failed to list sites: {e}")
+        click.echo(f"❌ Failed to list sites: {e}")
 
 
 def main() -> None:
@@ -576,10 +577,10 @@ def main() -> None:
         from .prometheus_exporter import start_metrics_server
         port = getattr(args, 'port', 9090)
         host = getattr(args, 'host', '0.0.0.0')
-        print(f"Starting Prometheus metrics server on {host}:{port}")
-        print(f"Metrics endpoint: http://{host}:{port}/metrics")
-        print(f"Health endpoint: http://{host}:{port}/health")
-        print("Press Ctrl+C to stop...")
+        click.echo(f"Starting Prometheus metrics server on {host}:{port}")
+        click.echo(f"Metrics endpoint: http://{host}:{port}/metrics")
+        click.echo(f"Health endpoint: http://{host}:{port}/health")
+        click.echo("Press Ctrl+C to stop...")
         start_metrics_server(port=port, host=host)
         try:
             # Keep the main thread alive
@@ -587,24 +588,24 @@ def main() -> None:
             while True:
                 time.sleep(1)
         except KeyboardInterrupt:
-            print("\nShutting down metrics server...")
+            click.echo("\nShutting down metrics server...")
             from .prometheus_exporter import stop_metrics_server
             stop_metrics_server()
-            print("Metrics server stopped")
+            click.echo("Metrics server stopped")
     elif args.cmd == "web":
         from .web_api import start_web_api_server
         port = args.port  # None if not specified, will use cfg.web_ui_port in start_web_api_server
         host = getattr(args, 'host', '0.0.0.0')
         actual_port = port if port is not None else cfg.web_ui_port
-        print(f"Starting Web UI server on {host}:{actual_port}")
-        print(f"Web interface: http://{host}:{actual_port}")
-        print(f"API endpoints: http://{host}:{actual_port}/api/*")
-        print("\nAvailable endpoints:")
-        print(f"  - GET  /api/notifications  - Get push notifications list")
-        print(f"  - GET  /api/stats           - Get statistics")
-        print(f"  - GET  /api/sites           - Get monitored sites")
-        print(f"  - GET  /api/health          - Health check")
-        print("\nPress Ctrl+C to stop...")
+        click.echo(f"Starting Web UI server on {host}:{actual_port}")
+        click.echo(f"Web interface: http://{host}:{actual_port}")
+        click.echo(f"API endpoints: http://{host}:{actual_port}/api/*")
+        click.echo("\nAvailable endpoints:")
+        click.echo(f"  - GET  /api/notifications  - Get push notifications list")
+        click.echo(f"  - GET  /api/stats           - Get statistics")
+        click.echo(f"  - GET  /api/sites           - Get monitored sites")
+        click.echo(f"  - GET  /api/health          - Health check")
+        click.echo("\nPress Ctrl+C to stop...")
         start_web_api_server(port=port, host=host)
         try:
             # Keep the main thread alive
@@ -612,10 +613,10 @@ def main() -> None:
             while True:
                 time.sleep(1)
         except KeyboardInterrupt:
-            print("\nShutting down web server...")
+            click.echo("\nShutting down web server...")
             from .web_api import stop_web_api_server
             stop_web_api_server()
-            print("Web server stopped")
+            click.echo("Web server stopped")
     elif args.cmd == "validate":
         site = getattr(args, 'site', None)
         validate_configuration(site)
@@ -648,41 +649,41 @@ def validate_configuration(site: Optional[str] = None) -> None:
     try:
         if site:
             # Site-specific validation
-            print(f"\n=== {site.upper()} Configuration Validation ===")
+            click.echo(f"\n=== {site.upper()} Configuration Validation ===")
             
             if site == "zuanke8":
                 validate_zuanke8_configuration()
             elif site == "linuxdo":
                 validate_linuxdo_configuration()
             else:
-                print(f"[ERROR] Unknown site: {site}")
+                click.echo(f"[ERROR] Unknown site: {site}")
                 exit(1)
         else:
             # General configuration validation
             from .config_validator import validate_config
             result = validate_config()
             
-            print("\n=== Configuration Validation ===")
+            click.echo("\n=== Configuration Validation ===")
             
             if result['valid']:
-                print("[SUCCESS] Configuration is valid!")
+                click.echo("[SUCCESS] Configuration is valid!")
             else:
-                print("[ERROR] Configuration validation failed!")
-                print("\nErrors:")
+                click.echo("[ERROR] Configuration validation failed!")
+                click.echo("\nErrors:")
                 for error in result['errors']:
-                    print(f"  • {error}")
+                    click.echo(f"  • {error}")
             
             if result['warnings']:
-                print("\nWarnings:")
+                click.echo("\nWarnings:")
                 for warning in result['warnings']:
-                    print(f"  [WARNING] {warning}")
+                    click.echo(f"  [WARNING] {warning}")
             
             # Exit with error code if invalid
             if not result['valid']:
                 exit(1)
                 
     except Exception as e:
-        print(f"[ERROR] Validation failed: {e}")
+        click.echo(f"[ERROR] Validation failed: {e}")
         exit(1)
 
 
@@ -719,7 +720,7 @@ def validate_zuanke8_configuration() -> None:
         if response.status_code != 200:
             warnings.append(f"Zuanke8 website returned status code: {response.status_code}")
         else:
-            print("[SUCCESS] Network connectivity to Zuanke8 is working")
+            click.echo("[SUCCESS] Network connectivity to Zuanke8 is working")
     except Exception as e:
         warnings.append(f"Failed to connect to Zuanke8: {e}")
     
@@ -735,7 +736,7 @@ def validate_zuanke8_configuration() -> None:
         cookies = cookie_manager.load_cookies()
         
         if cookies:
-            print(f"[SUCCESS] Found {len(cookies)} cookies for Zuanke8")
+            click.echo(f"[SUCCESS] Found {len(cookies)} cookies for Zuanke8")
             
             # Test login status if cookies exist
             import requests
@@ -744,7 +745,7 @@ def validate_zuanke8_configuration() -> None:
                 session.cookies.set(name, value, domain='.zuanke8.com')
             
             if cookie_manager.validate_login(session):
-                print("[SUCCESS] Login validation successful")
+                click.echo("[SUCCESS] Login validation successful")
             else:
                 warnings.append("Login validation failed. Cookies may be expired.")
         else:
@@ -755,41 +756,41 @@ def validate_zuanke8_configuration() -> None:
     
     # Display results
     if errors:
-        print("\nErrors:")
+        click.echo("\nErrors:")
         for error in errors:
-            print(f"  [ERROR] {error}")
+            click.echo(f"  [ERROR] {error}")
     
     if warnings:
-        print("\nWarnings:")
+        click.echo("\nWarnings:")
         for warning in warnings:
-            print(f"  [WARNING] {warning}")
+            click.echo(f"  [WARNING] {warning}")
     
     if not errors and not warnings:
-        print("[SUCCESS] Zuanke8 configuration is valid!")
+        click.echo("[SUCCESS] Zuanke8 configuration is valid!")
     elif not errors:
-        print("[SUCCESS] Zuanke8 configuration is valid with warnings")
+        click.echo("[SUCCESS] Zuanke8 configuration is valid with warnings")
     else:
-        print("[ERROR] Zuanke8 configuration validation failed!")
+        click.echo("[ERROR] Zuanke8 configuration validation failed!")
         exit(1)
 
 
 def validate_linuxdo_configuration() -> None:
     """Validate LinuxDo-specific configuration."""
-    print("[SUCCESS] LinuxDo configuration validation (using existing cookie manager)")
+    click.echo("[SUCCESS] LinuxDo configuration validation (using existing cookie manager)")
     
     try:
         from .cookie_manager import CookieManager
         cookie_manager = CookieManager()
         summary = cookie_manager.get_cookie_summary()
         
-        print(f"[SUCCESS] Found {summary['total_cookies']} cookies")
-        print(f"[SUCCESS] Has auth cookies: {'Yes' if summary['has_auth_cookies'] else 'No'}")
+        click.echo(f"[SUCCESS] Found {summary['total_cookies']} cookies")
+        click.echo(f"[SUCCESS] Has auth cookies: {'Yes' if summary['has_auth_cookies'] else 'No'}")
         
         if not summary['has_auth_cookies']:
-            print("[WARNING] No authentication cookies found. Use 'cookie import --site linuxdo' to import cookies.")
+            click.echo("[WARNING] No authentication cookies found. Use 'cookie import --site linuxdo' to import cookies.")
             
     except Exception as e:
-        print(f"[ERROR] LinuxDo configuration validation failed: {e}")
+        click.echo(f"[ERROR] LinuxDo configuration validation failed: {e}")
         exit(1)
 
 
@@ -801,37 +802,37 @@ def show_health_status() -> None:
     try:
         health_data = health_check()
 
-        print("\n=== LinuxDo Monitor Health Check ===")
-        print(f"Overall Status: {health_data['status'].upper()}")
-        print(f"Healthy: {'Yes' if health_data['healthy'] else 'No'}")
+        click.echo("\n=== LinuxDo Monitor Health Check ===")
+        click.echo(f"Overall Status: {health_data['status'].upper()}")
+        click.echo(f"Healthy: {'Yes' if health_data['healthy'] else 'No'}")
 
-        print("\n--- Component Status ---")
+        click.echo("\n--- Component Status ---")
         for component, status in health_data['components'].items():
             status_text = "✓ Healthy" if status else "✗ Unhealthy"
-            print(f"{component.capitalize()}: {status_text}")
+            click.echo(f"{component.capitalize()}: {status_text}")
 
-        print("\n--- Performance ---")
+        click.echo("\n--- Performance ---")
         perf = health_data['performance']
-        print(f"Status: {perf['status'].capitalize()}")
-        print(f"Total Processing Time: {perf['total_time']:.2f}s")
-        print(f"Memory Usage: {perf['memory_mb']:.1f}MB")
+        click.echo(f"Status: {perf['status'].capitalize()}")
+        click.echo(f"Total Processing Time: {perf['total_time']:.2f}s")
+        click.echo(f"Memory Usage: {perf['memory_mb']:.1f}MB")
 
-        print("\n--- Statistics ---")
+        click.echo("\n--- Statistics ---")
         stats = health_data['statistics']
-        print(f"Matched Posts: {stats['matched_posts']}")
-        print(f"Filtered Posts: {stats['filtered_posts']}")
-        print(f"Errors: {stats['errors']}")
-        print(f"Consecutive Failures: {stats['consecutive_failures']}")
+        click.echo(f"Matched Posts: {stats['matched_posts']}")
+        click.echo(f"Filtered Posts: {stats['filtered_posts']}")
+        click.echo(f"Errors: {stats['errors']}")
+        click.echo(f"Consecutive Failures: {stats['consecutive_failures']}")
         
         # Show AI reply statistics if available
         if cfg.ai_reply_enabled:
-            print(f"AI Replies Published: {stats.get('ai_replies_published', 0)}")
+            click.echo(f"AI Replies Published: {stats.get('ai_replies_published', 0)}")
             
             # Show additional AI reply stats from database
             try:
                 from .storage import get_ai_reply_stats
                 ai_stats = get_ai_reply_stats()
-                print(f"AI Reply Status - Replied: {ai_stats.get('replied', 0)}, "
+                click.echo(f"AI Reply Status - Replied: {ai_stats.get('replied', 0)}, "
                       f"Skipped: {ai_stats.get('skipped', 0)}, "
                       f"Failed: {ai_stats.get('failed', 0)}, "
                       f"Eligible: {ai_stats.get('eligible_for_ai_reply', 0)}")
@@ -840,24 +841,24 @@ def show_health_status() -> None:
 
         if health_data['last_successful_run']:
             last_run = datetime.datetime.fromtimestamp(health_data['last_successful_run'])
-            print(f"Last Successful Run: {last_run.strftime('%Y-%m-%d %H:%M:%S')}")
+            click.echo(f"Last Successful Run: {last_run.strftime('%Y-%m-%d %H:%M:%S')}")
 
         if health_data['warnings']:
-            print("\n--- Warnings ---")
+            click.echo("\n--- Warnings ---")
             for warning in health_data['warnings']:
-                print(f"⚠ {warning}")
+                click.echo(f"⚠ {warning}")
 
-        print(f"\nTimestamp: {datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
+        click.echo(f"\nTimestamp: {datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
 
         # Show time restriction info
-        print(f"\n{format_time_restriction_info()}")
+        click.echo(f"\n{format_time_restriction_info()}")
 
         # Exit with error code if unhealthy
         if not health_data['healthy']:
             exit(1)
 
     except Exception as e:
-        print(f"Health check failed: {e}")
+        click.echo(f"Health check failed: {e}")
         exit(1)
 
 
@@ -872,7 +873,7 @@ def handle_cookie_command(args) -> None:
     elif site == "linuxdo" or site is None:
         handle_linuxdo_cookie_command(args)
     else:
-        print(f"[ERROR] Unknown site: {site}")
+        click.echo(f"[ERROR] Unknown site: {site}")
 
 
 def handle_zuanke8_cookie_command(args) -> None:
@@ -890,18 +891,18 @@ def handle_zuanke8_cookie_command(args) -> None:
         
         if args.cookie_cmd == "status":
             summary = cookie_manager.get_cookie_summary()
-            print("\n=== Zuanke8 Cookie Status ===")
-            print(f"Total cookies: {summary['total_cookies']}")
-            print(f"Has auth cookies: {'Yes' if summary['has_auth_cookies'] else 'No'}")
-            print(f"Cookie file exists: {'Yes' if summary['file_exists'] else 'No'}")
-            print(f"Cookie file path: {summary['file_path']}")
-            print(f"Encrypted: {'Yes' if summary['encrypted'] else 'No'}")
+            click.echo("\n=== Zuanke8 Cookie Status ===")
+            click.echo(f"Total cookies: {summary['total_cookies']}")
+            click.echo(f"Has auth cookies: {'Yes' if summary['has_auth_cookies'] else 'No'}")
+            click.echo(f"Cookie file exists: {'Yes' if summary['file_exists'] else 'No'}")
+            click.echo(f"Cookie file path: {summary['file_path']}")
+            click.echo(f"Encrypted: {'Yes' if summary['encrypted'] else 'No'}")
             
             if summary['last_modified']:
-                print(f"Last modified: {summary['last_modified']}")
+                click.echo(f"Last modified: {summary['last_modified']}")
             
             if summary['cookie_names']:
-                print(f"Cookie names: {', '.join(summary['cookie_names'])}")
+                click.echo(f"Cookie names: {', '.join(summary['cookie_names'])}")
             
             # Test login status if cookies exist
             if summary['total_cookies'] > 0:
@@ -913,28 +914,28 @@ def handle_zuanke8_cookie_command(args) -> None:
                         session.cookies.set(name, value, domain='.zuanke8.com')
                     
                     if cookie_manager.validate_login(session):
-                        print("✅ Login status: Valid")
+                        click.echo("✅ Login status: Valid")
                     else:
-                        print("❌ Login status: Invalid (cookies may be expired)")
+                        click.echo("❌ Login status: Invalid (cookies may be expired)")
                 except Exception as e:
-                    print(f"⚠️  Login status check failed: {e}")
+                    click.echo(f"⚠️  Login status check failed: {e}")
             
         elif args.cookie_cmd == "clear":
             cookie_manager.clear_cookies()
-            print("✅ Zuanke8 cookies cleared successfully")
+            click.echo("✅ Zuanke8 cookies cleared successfully")
             
         elif args.cookie_cmd == "import":
-            print("Please paste your Zuanke8 browser cookies (JSON format or Netscape format):")
-            print("You can get these from browser developer tools or cookie export extensions.")
-            print("Make sure to copy cookies from zuanke8.com domain.")
-            print("Press Ctrl+D (Linux/Mac) or Ctrl+Z (Windows) when done:")
+            click.echo("Please paste your Zuanke8 browser cookies (JSON format or Netscape format):")
+            click.echo("You can get these from browser developer tools or cookie export extensions.")
+            click.echo("Make sure to copy cookies from zuanke8.com domain.")
+            click.echo("Press Ctrl+D (Linux/Mac) or Ctrl+Z (Windows) when done:")
             
             try:
                 import sys
                 cookie_data = sys.stdin.read().strip()
                 if cookie_data:
                     if cookie_manager.import_from_browser(cookie_data):
-                        print("✅ Zuanke8 cookies imported successfully")
+                        click.echo("✅ Zuanke8 cookies imported successfully")
                         
                         # Test login after import
                         import requests
@@ -944,31 +945,31 @@ def handle_zuanke8_cookie_command(args) -> None:
                             session.cookies.set(name, value, domain='.zuanke8.com')
                         
                         if cookie_manager.validate_login(session):
-                            print("✅ Login validation successful")
+                            click.echo("✅ Login validation successful")
                         else:
-                            print("⚠️  Login validation failed. Please check if cookies are valid.")
+                            click.echo("⚠️  Login validation failed. Please check if cookies are valid.")
                     else:
-                        print("❌ Failed to import Zuanke8 cookies")
+                        click.echo("❌ Failed to import Zuanke8 cookies")
                 else:
-                    print("❌ No cookie data provided")
+                    click.echo("❌ No cookie data provided")
             except KeyboardInterrupt:
-                print("\n❌ Import cancelled")
+                click.echo("\n❌ Import cancelled")
                 
         elif args.cookie_cmd == "export":
             exported = cookie_manager.export_cookies_for_browser()
             if exported:
-                print("=== Exported Zuanke8 Cookies (JSON format) ===")
-                print(exported)
+                click.echo("=== Exported Zuanke8 Cookies (JSON format) ===")
+                click.echo(exported)
             else:
-                print("❌ No Zuanke8 cookies to export")
+                click.echo("❌ No Zuanke8 cookies to export")
         
         else:
-            print("❌ Unknown cookie command. Use: status, clear, import, or export")
+            click.echo("❌ Unknown cookie command. Use: status, clear, import, or export")
             
     except ImportError as e:
-        print(f"❌ Zuanke8 cookie manager not available: {e}")
+        click.echo(f"❌ Zuanke8 cookie manager not available: {e}")
     except Exception as e:
-        print(f"❌ Zuanke8 cookie management failed: {e}")
+        click.echo(f"❌ Zuanke8 cookie management failed: {e}")
 
 
 def handle_linuxdo_cookie_command(args) -> None:
@@ -977,42 +978,42 @@ def handle_linuxdo_cookie_command(args) -> None:
     
     if args.cookie_cmd == "status":
         summary = cookie_manager.get_cookie_summary()
-        print("\n=== LinuxDo Cookie Status ===")
-        print(f"Total cookies: {summary['total_cookies']}")
-        print(f"Has auth cookies: {'Yes' if summary['has_auth_cookies'] else 'No'}")
-        print(f"Cookie file exists: {'Yes' if summary['file_exists'] else 'No'}")
-        print(f"Cookie file path: {summary['file_path']}")
+        click.echo("\n=== LinuxDo Cookie Status ===")
+        click.echo(f"Total cookies: {summary['total_cookies']}")
+        click.echo(f"Has auth cookies: {'Yes' if summary['has_auth_cookies'] else 'No'}")
+        click.echo(f"Cookie file exists: {'Yes' if summary['file_exists'] else 'No'}")
+        click.echo(f"Cookie file path: {summary['file_path']}")
         
         if summary['cookie_names']:
-            print(f"Cookie names: {', '.join(summary['cookie_names'])}")
+            click.echo(f"Cookie names: {', '.join(summary['cookie_names'])}")
         
     elif args.cookie_cmd == "clear":
         cookie_manager.clear_cookies()
-        print("✅ LinuxDo cookies cleared successfully")
+        click.echo("✅ LinuxDo cookies cleared successfully")
         
     elif args.cookie_cmd == "import":
-        print("Please paste your LinuxDo browser cookies (JSON format or Netscape format):")
-        print("You can get these from browser developer tools or cookie export extensions.")
-        print("Press Ctrl+D (Linux/Mac) or Ctrl+Z (Windows) when done:")
+        click.echo("Please paste your LinuxDo browser cookies (JSON format or Netscape format):")
+        click.echo("You can get these from browser developer tools or cookie export extensions.")
+        click.echo("Press Ctrl+D (Linux/Mac) or Ctrl+Z (Windows) when done:")
         
         try:
             import sys
             cookie_data = sys.stdin.read().strip()
             if cookie_data:
                 cookie_manager.import_cookies_from_browser(cookie_data)
-                print("✅ LinuxDo cookies imported successfully")
+                click.echo("✅ LinuxDo cookies imported successfully")
             else:
-                print("❌ No cookie data provided")
+                click.echo("❌ No cookie data provided")
         except KeyboardInterrupt:
-            print("\n❌ Import cancelled")
+            click.echo("\n❌ Import cancelled")
             
     elif args.cookie_cmd == "export":
         exported = cookie_manager.export_cookies_for_browser()
         if exported:
-            print("=== Exported LinuxDo Cookies (JSON format) ===")
-            print(exported)
+            click.echo("=== Exported LinuxDo Cookies (JSON format) ===")
+            click.echo(exported)
         else:
-            print("❌ No LinuxDo cookies to export")
+            click.echo("❌ No LinuxDo cookies to export")
     
     elif args.cookie_cmd == "sync-local-chrome":
         # Import from local Chrome/Edge profile using browser_cookie3
@@ -1022,52 +1023,52 @@ def handle_linuxdo_cookie_command(args) -> None:
         if force_close:
             from .chrome_cookie_sync import _is_chrome_running
             if _is_chrome_running():
-                print("\n⚠️  Chrome is running. Force close requested.")
+                click.echo("\n⚠️  Chrome is running. Force close requested.")
                 
                 # Check for non-interactive mode or prompt user
                 if non_interactive:
-                    print("Non-interactive mode: auto-confirming")
+                    click.echo("Non-interactive mode: auto-confirming")
                     confirm = 'y'
                 else:
                     try:
                         confirm = input("This will close all Chrome windows. Continue? (y/N): ").strip().lower()
                     except EOFError:
-                        print("\n❌ Cannot read input (non-interactive environment). Use --yes/-y to auto-confirm.")
+                        click.echo("\n❌ Cannot read input (non-interactive environment). Use --yes/-y to auto-confirm.")
                         return
                 
                 if confirm not in ['y', 'yes']:
-                    print("❌ Cancelled")
+                    click.echo("❌ Cancelled")
                     return
         
         try:
             from .chrome_cookie_sync import sync_linuxdo_cookies
             imported = sync_linuxdo_cookies(force_close_chrome=force_close)
             if imported:
-                print("\n✅ Synced cookies from local Chrome/Edge:")
-                print(", ".join(imported.keys()))
+                click.echo("\n✅ Synced cookies from local Chrome/Edge:")
+                click.echo(", ".join(imported.keys()))
             else:
-                print("\n⚠️ No cookies imported from local browser. Make sure you are logged in linux.do in Chrome/Edge.")
+                click.echo("\n⚠️ No cookies imported from local browser. Make sure you are logged in linux.do in Chrome/Edge.")
         except ImportError:
-            print("\nInstalling dependency: browser_cookie3 ...")
+            click.echo("\nInstalling dependency: browser_cookie3 ...")
             import subprocess, sys
             code = subprocess.call([sys.executable, "-m", "pip", "install", "browser_cookie3>=0.19.1"], shell=False)
             if code != 0:
-                print("❌ Failed to install browser_cookie3. Please install it manually: pip install browser_cookie3")
+                click.echo("❌ Failed to install browser_cookie3. Please install it manually: pip install browser_cookie3")
             else:
                 from .chrome_cookie_sync import sync_linuxdo_cookies
                 imported = sync_linuxdo_cookies(force_close_chrome=force_close)
                 if imported:
-                    print("\n✅ Synced cookies from local Chrome/Edge:")
-                    print(", ".join(imported.keys()))
+                    click.echo("\n✅ Synced cookies from local Chrome/Edge:")
+                    click.echo(", ".join(imported.keys()))
                 else:
-                    print("\n⚠️ No cookies imported from local browser. Make sure you are logged in linux.do in Chrome/Edge.")
+                    click.echo("\n⚠️ No cookies imported from local browser. Make sure you are logged in linux.do in Chrome/Edge.")
     elif args.cookie_cmd in ("refresh", "refresh-clearance"):
         # Refresh cookies via CDP (DevTools). Best effort.
         try:
             from .chrome_cookie_sync import _load_from_cdp, _is_chrome_running, _close_chrome
             force_close = getattr(args, 'force_close', False)
             if force_close and _is_chrome_running():
-                print("\n⚠️  Closing Chrome to enable CDP...")
+                click.echo("\n⚠️  Closing Chrome to enable CDP...")
                 _close_chrome()
             cookies = _load_from_cdp('linux.do')
             if cookies:
@@ -1079,14 +1080,14 @@ def handle_linuxdo_cookie_command(args) -> None:
                 current = cookie_manager.load_cookies()
                 current.update(selected)
                 cookie_manager.save_cookies(current)
-                print("\n✅ Refreshed cookies via Chrome DevTools (CDP):")
-                print(", ".join(selected.keys()))
+                click.echo("\n✅ Refreshed cookies via Chrome DevTools (CDP):")
+                click.echo(", ".join(selected.keys()))
             else:
-                print("\n❌ Failed to refresh via CDP. Ensure Chrome is started with --remote-debugging-port=9222 or close Chrome and retry.")
+                click.echo("\n❌ Failed to refresh via CDP. Ensure Chrome is started with --remote-debugging-port=9222 or close Chrome and retry.")
         except Exception as e:
-            print(f"\n❌ CDP refresh failed: {e}")
+            click.echo(f"\n❌ CDP refresh failed: {e}")
     else:
-        print("❌ Unknown cookie command. Use: status, clear, import, export, or sync-local-chrome")
+        click.echo("❌ Unknown cookie command. Use: status, clear, import, export, or sync-local-chrome")
 
 
 def handle_time_command_old(args) -> None:
@@ -1094,26 +1095,26 @@ def handle_time_command_old(args) -> None:
     setup_logging()
 
     if args.time_cmd == "status":
-        print(format_time_restriction_info())
+        click.echo(format_time_restriction_info())
 
     elif args.time_cmd == "check":
         is_allowed, message = check_time_restriction()
         status = "✅ 允许" if is_allowed else "❌ 不允许"
-        print(f"\n⏰ 当前时间运行状态: {status}")
-        print(f"详情: {message}")
+        click.echo(f"\n⏰ 当前时间运行状态: {status}")
+        click.echo(f"详情: {message}")
 
         if not is_allowed:
             from .time_checker import get_next_allowed_time
             next_time = get_next_allowed_time()
-            print(f"下次允许运行: {next_time}")
+            click.echo(f"下次允许运行: {next_time}")
 
     elif args.time_cmd == "next":
         from .time_checker import get_next_allowed_time
         next_time = get_next_allowed_time()
-        print(f"\n⏰ 下次允许运行时间: {next_time}")
+        click.echo(f"\n⏰ 下次允许运行时间: {next_time}")
 
     else:
-        print("❌ Unknown time command. Use: status, check, or next")
+        click.echo("❌ Unknown time command. Use: status, check, or next")
 
 
 def handle_db_command(args) -> None:
@@ -1123,65 +1124,65 @@ def handle_db_command(args) -> None:
 
     if args.db_cmd == "analyze":
         from .storage import analyze_database_performance
-        print("\n=== Database Performance Analysis ===")
+        click.echo("\n=== Database Performance Analysis ===")
         analysis = analyze_database_performance()
 
         if "error" in analysis:
-            print(f"❌ Analysis failed: {analysis['error']}")
+            click.echo(f"❌ Analysis failed: {analysis['error']}")
             return
 
-        print(f"Database size: {analysis['database_size_mb']:.2f} MB")
-        print(f"Total posts: {analysis['table_stats']['total_posts']}")
+        click.echo(f"Database size: {analysis['database_size_mb']:.2f} MB")
+        click.echo(f"Total posts: {analysis['table_stats']['total_posts']}")
 
-        print("\nPosts by status:")
+        click.echo("\nPosts by status:")
         for status, count in analysis['table_stats'].get('by_status', {}).items():
-            print(f"  {status}: {count}")
+            click.echo(f"  {status}: {count}")
 
-        print(f"\nIndexes: {len(analysis['index_usage'])}")
+        click.echo(f"\nIndexes: {len(analysis['index_usage'])}")
         for idx in analysis['index_usage']:
             unique = "UNIQUE" if idx['unique'] else "NON-UNIQUE"
-            print(f"  - {idx['name']} ({unique})")
+            click.echo(f"  - {idx['name']} ({unique})")
 
         if analysis.get('recommendations'):
-            print("\n⚠️  Recommendations:")
+            click.echo("\n⚠️  Recommendations:")
             for rec in analysis['recommendations']:
-                print(f"  • {rec}")
+                click.echo(f"  • {rec}")
         else:
-            print("\n✅ No recommendations - database looks healthy")
+            click.echo("\n✅ No recommendations - database looks healthy")
 
     elif args.db_cmd == "optimize":
         from .storage import optimize_database
-        print("\n=== Optimizing Database ===")
-        print("This may take a few minutes for large databases...")
+        click.echo("\n=== Optimizing Database ===")
+        click.echo("This may take a few minutes for large databases...")
 
         results = optimize_database()
 
         if results['analyze_executed']:
-            print("✅ ANALYZE completed")
+            click.echo("✅ ANALYZE completed")
         if results['vacuum_executed']:
-            print("✅ VACUUM completed")
+            click.echo("✅ VACUUM completed")
 
         if results['errors']:
-            print("\n❌ Errors during optimization:")
+            click.echo("\n❌ Errors during optimization:")
             for error in results['errors']:
-                print(f"  • {error}")
+                click.echo(f"  • {error}")
         else:
-            print("\n✅ Database optimization completed successfully")
+            click.echo("\n✅ Database optimization completed successfully")
 
     elif args.db_cmd == "cleanup":
         from .storage import cleanup_old_posts
         days = getattr(args, 'days', 30)
 
-        print(f"\n=== Cleaning up posts older than {days} days ===")
+        click.echo(f"\n=== Cleaning up posts older than {days} days ===")
         deleted = cleanup_old_posts(days)
 
         if deleted > 0:
-            print(f"✅ Deleted {deleted} old posts")
+            click.echo(f"✅ Deleted {deleted} old posts")
         else:
-            print("ℹ️  No old posts to delete")
+            click.echo("ℹ️  No old posts to delete")
 
     else:
-        print("❌ Unknown database command. Use: analyze, optimize, or cleanup")
+        click.echo("❌ Unknown database command. Use: analyze, optimize, or cleanup")
 
 
 def handle_time_command_old(args) -> None:
@@ -1189,26 +1190,26 @@ def handle_time_command_old(args) -> None:
     setup_logging()
     
     if args.time_cmd == "status":
-        print(format_time_restriction_info())
+        click.echo(format_time_restriction_info())
         
     elif args.time_cmd == "check":
         is_allowed, message = check_time_restriction()
         status = "✅ 允许" if is_allowed else "❌ 不允许"
-        print(f"\n⏰ 当前时间运行状态: {status}")
-        print(f"详情: {message}")
+        click.echo(f"\n⏰ 当前时间运行状态: {status}")
+        click.echo(f"详情: {message}")
         
         if not is_allowed:
             from .time_checker import get_next_allowed_time
             next_time = get_next_allowed_time()
-            print(f"下次允许运行: {next_time}")
+            click.echo(f"下次允许运行: {next_time}")
             
     elif args.time_cmd == "next":
         from .time_checker import get_next_allowed_time
         next_time = get_next_allowed_time()
-        print(f"\n⏰ 下次允许运行时间: {next_time}")
+        click.echo(f"\n⏰ 下次允许运行时间: {next_time}")
         
     else:
-        print("❌ Unknown time command. Use: status, check, or next")
+        click.echo("❌ Unknown time command. Use: status, check, or next")
 
 
 def handle_migrate_command(args) -> None:
@@ -1232,30 +1233,30 @@ def show_migration_status() -> None:
     """Show migration status."""
     from linuxdo.db_migrate import migration_status
     
-    print("=== Database Migration Status ===\n")
+    click.echo("=== Database Migration Status ===\n")
     
     try:
         status = migration_status()
         
-        print(f"Database: {cfg.db_path}")
-        print(f"Applied migrations: {status['total_applied']}")
-        print(f"Pending migrations: {status['total_pending']}\n")
+        click.echo(f"Database: {cfg.db_path}")
+        click.echo(f"Applied migrations: {status['total_applied']}")
+        click.echo(f"Pending migrations: {status['total_pending']}\n")
         
         if status['applied']:
-            print("✅ Applied Migrations:")
+            click.echo("✅ Applied Migrations:")
             for migration in status['applied']:
-                print(f"   ✓ {migration}")
+                click.echo(f"   ✓ {migration}")
         
         if status['pending']:
-            print("\n⏳ Pending Migrations:")
+            click.echo("\n⏳ Pending Migrations:")
             for migration in status['pending']:
-                print(f"   • {migration}")
-            print("\nRun 'python -m linuxdo.cli migrate run' to apply pending migrations")
+                click.echo(f"   • {migration}")
+            click.echo("\nRun 'python -m linuxdo.cli migrate run' to apply pending migrations")
         else:
-            print("\n✅ Database is up to date!")
+            click.echo("\n✅ Database is up to date!")
             
     except Exception as e:
-        print(f"❌ Failed to get migration status: {e}")
+        click.echo(f"❌ Failed to get migration status: {e}")
         exit(1)
 
 
@@ -1263,22 +1264,22 @@ def run_migrations() -> None:
     """Run database migrations."""
     from linuxdo.db_migrate import run_migrations as do_migrate
     
-    print("🔄 Running database migrations...\n")
+    click.echo("🔄 Running database migrations...\n")
     
     try:
         result = do_migrate()
         
         if result['status'] == 'success':
             if result['applied'] > 0:
-                print(f"\n✅ Successfully applied {result['applied']} migration(s)")
+                click.echo(f"\n✅ Successfully applied {result['applied']} migration(s)")
             else:
-                print("✅ Database is up to date")
+                click.echo("✅ Database is up to date")
         else:
-            print(f"❌ Migration failed: {result.get('message', 'Unknown error')}")
+            click.echo(f"❌ Migration failed: {result.get('message', 'Unknown error')}")
             exit(1)
             
     except Exception as e:
-        print(f"❌ Migration failed: {e}")
+        click.echo(f"❌ Migration failed: {e}")
         import traceback
         traceback.print_exc()
         exit(1)
@@ -1291,11 +1292,11 @@ def show_migration_version() -> None:
     try:
         info = current_schema_version()
         version = info["version"] if info["version"] is not None else "(unversioned)"
-        print(f"Schema version: {version}")
-        print(f"Last migration: {info['migration_name'] or '(none)'}")
-        print(f"Applied count:  {info['applied_count']}")
+        click.echo(f"Schema version: {version}")
+        click.echo(f"Last migration: {info['migration_name'] or '(none)'}")
+        click.echo(f"Applied count:  {info['applied_count']}")
     except Exception as e:
-        print(f"❌ Failed to read schema version: {e}")
+        click.echo(f"❌ Failed to read schema version: {e}")
         exit(1)
 
 
@@ -1304,19 +1305,19 @@ def rollback_migration_cmd(name: str = None) -> None:
     from linuxdo.db_migrate import rollback_migration
 
     target_label = name or "last applied migration"
-    print(f"🔄 Rolling back {target_label}...\n")
+    click.echo(f"🔄 Rolling back {target_label}...\n")
     try:
         result = rollback_migration(name)
         if result["status"] == "success":
             if result["rolled_back"]:
-                print(f"✅ Rolled back: {result['rolled_back']}")
+                click.echo(f"✅ Rolled back: {result['rolled_back']}")
             else:
-                print(f"ℹ️  {result['message']}")
+                click.echo(f"ℹ️  {result['message']}")
         else:
-            print(f"❌ Rollback failed: {result.get('message', 'Unknown error')}")
+            click.echo(f"❌ Rollback failed: {result.get('message', 'Unknown error')}")
             exit(1)
     except Exception as e:
-        print(f"❌ Rollback failed: {e}")
+        click.echo(f"❌ Rollback failed: {e}")
         import traceback
         traceback.print_exc()
         exit(1)
