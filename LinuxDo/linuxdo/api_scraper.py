@@ -131,6 +131,22 @@ class LinuxDoAPIClient:
                     previous_failures=self._circuit_breaker_failures)
             self._circuit_breaker_failures = 0
             self._circuit_breaker_opened_at = None
+
+    @staticmethod
+    def _derive_impersonate_from_ua(user_agent: str) -> str:
+        """Pick a curl_cffi impersonate token that matches the User-Agent.
+
+        Parses ``Chrome/<N>`` out of the UA and returns ``f"chrome{N}"``. Falls
+        back to ``chrome120`` when the UA lacks a Chrome version (e.g. Firefox,
+        blank string). Unsupported versions are handled downstream by the
+        existing exception-handler fallback loop.
+        """
+        if not user_agent:
+            return 'chrome120'
+        match = re.search(r'Chrome/(\d+)', user_agent)
+        if match:
+            return f"chrome{match.group(1)}"
+        return 'chrome120'
     
     def _make_request(self, method: str, url: str, **kwargs) -> requests.Response:
         """Make HTTP request with curl_cffi and proper error handling."""
@@ -160,13 +176,16 @@ class LinuxDoAPIClient:
         kwargs['headers'] = headers
         kwargs['cookies'] = self.cookies
         kwargs['timeout'] = cfg.nav_timeout_ms / 1000
-        # Allow overriding impersonation to match how cf_clearance was minted
-        try:
-            imp = os.getenv('CURL_IMPERSONATE', 'chrome120')
-        except Exception:
-            imp = 'chrome120'
+        # Impersonate selection: env override > UA-derived > stable fallback.
+        # Keeping TLS/JA3 fingerprint aligned with the UA string is what
+        # Cloudflare Bot Management scores against — drift gives it a free signal.
+        env_imp = os.getenv('CURL_IMPERSONATE')
+        if env_imp:
+            imp = env_imp
+        else:
+            imp = self._derive_impersonate_from_ua(headers.get('User-Agent', ''))
         if imp:
-            kwargs['impersonate'] = imp  # Important for Cloudflare bypass
+            kwargs['impersonate'] = imp
         
         try:
             response = self.session.request(method, url, **kwargs)

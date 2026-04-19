@@ -117,6 +117,29 @@ class TestLinuxDoAPIClientCloudflare:
         assert first_call.kwargs["impersonate"] == "chrome999"
         assert second_call.kwargs["impersonate"] == "chrome120"
 
+    def test_derive_impersonate_falls_back_when_ua_lacks_chrome_version(self):
+        # non-Chrome UA (Firefox) — must not return "chromeNone" or blow up
+        assert self.client._derive_impersonate_from_ua(
+            "Mozilla/5.0 (X11; Linux x86_64; rv:120.0) Gecko/20100101 Firefox/120.0"
+        ) == "chrome120"
+        # empty UA
+        assert self.client._derive_impersonate_from_ua("") == "chrome120"
+
+    def test_make_request_env_override_takes_precedence_over_ua_derivation(self, monkeypatch):
+        # env override must win over UA-derived impersonate so operators can
+        # pin the token to match how the saved cf_clearance was originally minted
+        self.client.headers["User-Agent"] = (
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+            "(KHTML, like Gecko) Chrome/123.0.0.0 Safari/537.36"
+        )
+        monkeypatch.setenv("CURL_IMPERSONATE", "chrome116")
+        self.client.session = Mock()
+        self.client.session.request.return_value = MockResponse(200)
+
+        self.client._make_request("GET", "https://linux.do/t/123.json")
+
+        assert self.client.session.request.call_args.kwargs["impersonate"] == "chrome116"
+
 
 class TestCloudflareScripts:
     """Ensure diagnostics use the same request path as production code."""
