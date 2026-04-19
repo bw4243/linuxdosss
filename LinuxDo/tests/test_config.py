@@ -118,6 +118,88 @@ class TestConfigFromEnv:
                 config = Config.from_env()
                 assert config.headless == expected
 
+    def test_cf_phase_e_defaults_when_env_unset(self):
+        """CF-8: new env vars fall back to the documented defaults and match
+        the legacy hardcoded values so existing deployments don't shift."""
+        env_vars = {
+            "SCRAPE_INTERVAL_MINUTES": "10",
+            "LINUXDO_BASE_URL": "https://linux.do/",
+            "USER_DATA_DIR_PATH": "./test_user_data",
+            "DB_PATH": "./test_data/posts.db",
+            "LOCK_FILE_PATH": "./test_data/lock.file",
+            "MAX_NEW_ITEMS_PER_RUN": "20",
+            "HEADLESS": "true",
+            "RELEVANCE_THRESHOLD": "0.7",
+            "INTEREST_PROMPT": "test prompt",
+            "NAV_TIMEOUT_MS": "30000",
+            "MAX_RETRIES": "3",
+            "BASE_BACKOFF_SECONDS": "1.5",
+        }
+        with patch.dict(os.environ, env_vars, clear=True):
+            config = Config.from_env()
+            # Defaults baked into the old hardcoded paths
+            assert config.circuit_breaker_threshold == 3
+            assert config.circuit_breaker_timeout_seconds == 300
+            # REPLY_RETRY_MAX_ATTEMPTS inherits from MAX_RETRIES when unset
+            assert config.reply_retry_max_attempts == 3
+            # REPLY_RETRY_BASE_BACKOFF_SECONDS inherits from BASE_BACKOFF_SECONDS
+            assert config.reply_retry_base_backoff_seconds == 1.5
+            assert config.reply_retry_max_backoff_seconds == 30.0
+
+    def test_cf_phase_e_env_vars_honored(self):
+        """CF-8: operators can tune each knob independently via .env."""
+        env_vars = {
+            "SCRAPE_INTERVAL_MINUTES": "10",
+            "LINUXDO_BASE_URL": "https://linux.do/",
+            "USER_DATA_DIR_PATH": "./test_user_data",
+            "DB_PATH": "./test_data/posts.db",
+            "LOCK_FILE_PATH": "./test_data/lock.file",
+            "MAX_NEW_ITEMS_PER_RUN": "20",
+            "HEADLESS": "true",
+            "RELEVANCE_THRESHOLD": "0.7",
+            "INTEREST_PROMPT": "test prompt",
+            "NAV_TIMEOUT_MS": "30000",
+            "MAX_RETRIES": "3",
+            "BASE_BACKOFF_SECONDS": "1.5",
+            "CIRCUIT_BREAKER_THRESHOLD": "5",
+            "CIRCUIT_BREAKER_TIMEOUT_SECONDS": "600",
+            "REPLY_RETRY_MAX_ATTEMPTS": "7",
+            "REPLY_RETRY_BASE_BACKOFF_SECONDS": "2.0",
+            "REPLY_RETRY_MAX_BACKOFF_SECONDS": "60.0",
+        }
+        with patch.dict(os.environ, env_vars, clear=True):
+            config = Config.from_env()
+            assert config.circuit_breaker_threshold == 5
+            assert config.circuit_breaker_timeout_seconds == 600
+            assert config.reply_retry_max_attempts == 7
+            assert config.reply_retry_base_backoff_seconds == 2.0
+            assert config.reply_retry_max_backoff_seconds == 60.0
+
+    def test_cf_phase_e_rejects_max_backoff_below_base(self):
+        """Guard against a common operator mistake: MAX_BACKOFF < BASE_BACKOFF
+        would let exponential backoff exceed the cap immediately on the first
+        retry and silently waste the max value."""
+        env_vars = {
+            "SCRAPE_INTERVAL_MINUTES": "10",
+            "LINUXDO_BASE_URL": "https://linux.do/",
+            "USER_DATA_DIR_PATH": "./test_user_data",
+            "DB_PATH": "./test_data/posts.db",
+            "LOCK_FILE_PATH": "./test_data/lock.file",
+            "MAX_NEW_ITEMS_PER_RUN": "20",
+            "HEADLESS": "true",
+            "RELEVANCE_THRESHOLD": "0.7",
+            "INTEREST_PROMPT": "test prompt",
+            "NAV_TIMEOUT_MS": "30000",
+            "MAX_RETRIES": "3",
+            "BASE_BACKOFF_SECONDS": "1.5",
+            "REPLY_RETRY_BASE_BACKOFF_SECONDS": "10.0",
+            "REPLY_RETRY_MAX_BACKOFF_SECONDS": "5.0",
+        }
+        with patch.dict(os.environ, env_vars, clear=True):
+            with pytest.raises(Exception) as exc_info:
+                Config.from_env()
+            assert "REPLY_RETRY_MAX_BACKOFF_SECONDS" in str(exc_info.value)
+
 
 class TestConfigValidator:
     """Test comprehensive configuration validator."""

@@ -66,11 +66,11 @@ class LinuxDoAPIClient:
         self.cookies = self.cookie_manager.load_cookies()
         self.csrf_token = None
         
-        # Circuit breaker state for rate limiting
+        # Circuit breaker state for rate limiting (CF-8: thresholds from cfg).
         self._circuit_breaker_failures = 0
         self._circuit_breaker_opened_at = None
-        self._circuit_breaker_threshold = 3  # Open after 3 consecutive failures
-        self._circuit_breaker_timeout = 300  # 5 minutes cooldown
+        self._circuit_breaker_threshold = cfg.circuit_breaker_threshold
+        self._circuit_breaker_timeout = cfg.circuit_breaker_timeout_seconds
         
     def _create_session(self) -> requests.Session:
         """Create a new curl_cffi session with proper configuration."""

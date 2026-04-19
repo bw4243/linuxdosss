@@ -140,6 +140,15 @@ class TestLinuxDoAPIClientCloudflare:
 
         assert self.client.session.request.call_args.kwargs["impersonate"] == "chrome116"
 
+    def test_circuit_breaker_thresholds_sourced_from_config(self):
+        """CF-8: hardcoded constants (3 failures, 300s cooldown) are gone.
+        LinuxDoAPIClient must pull them from cfg so operators can tune without
+        editing code."""
+        from linuxdo.config import cfg as live_cfg
+        # __init__ wired both fields from cfg; snapshot them against cfg now
+        assert self.client._circuit_breaker_threshold == live_cfg.circuit_breaker_threshold
+        assert self.client._circuit_breaker_timeout == live_cfg.circuit_breaker_timeout_seconds
+
 
 class TestCloudflareScripts:
     """Ensure diagnostics use the same request path as production code."""

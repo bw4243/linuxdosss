@@ -82,8 +82,12 @@ class ReplyPublisherOptimized:
             api_client: Optional API client instance. If not provided, creates a new one.
         """
         self.api_client = api_client or LinuxDoAPIClient()
-        self.max_retries = cfg.max_retries
-        self.base_backoff = cfg.base_backoff_seconds
+        # CF-8: retry tunables flow through cfg; REPLY_RETRY_* env defaults to
+        # the legacy MAX_RETRIES / BASE_BACKOFF_SECONDS so existing deployments
+        # don't shift behavior.
+        self.max_retries = cfg.reply_retry_max_attempts
+        self.base_backoff = cfg.reply_retry_base_backoff_seconds
+        self.max_backoff = cfg.reply_retry_max_backoff_seconds
         
     async def publish_reply(self, topic_id: int, content: str, reply_to_post_number: Optional[int] = None, nested_post: Optional[bool] = None) -> PublishResult:
         """
@@ -459,7 +463,7 @@ class ReplyPublisherOptimized:
             try:
                 if attempt > 0:
                     # Exponential backoff with jitter
-                    delay = min(self.base_backoff * (2 ** (attempt - 1)), 30)
+                    delay = min(self.base_backoff * (2 ** (attempt - 1)), self.max_backoff)
                     log.debug(f"Retrying reply publish (attempt {attempt + 1}/{self.max_retries + 1}) "
                              f"for topic {topic_id} after {delay}s delay")
                     await asyncio.sleep(delay)

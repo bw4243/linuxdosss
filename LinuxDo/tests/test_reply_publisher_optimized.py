@@ -506,6 +506,14 @@ class TestTypingDurationRealism:
         assert len(set(gaps)) > 20
         assert all(1500 <= g <= 3500 for g in gaps)
 
+    def test_retry_tunables_sourced_from_config(self, reply_publisher):
+        """CF-8: max_retries / base_backoff / max_backoff come from cfg so
+        the hardcoded 30s cap is gone and operators can tune via env."""
+        from linuxdo.config import cfg as live_cfg
+        assert reply_publisher.max_retries == live_cfg.reply_retry_max_attempts
+        assert reply_publisher.base_backoff == live_cfg.reply_retry_base_backoff_seconds
+        assert reply_publisher.max_backoff == live_cfg.reply_retry_max_backoff_seconds
+
 
 class TestBackwardCompatibility:
     """Test backward compatibility with old ReplyPublisher."""
