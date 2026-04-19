@@ -137,6 +137,17 @@ def _parse_args(argv: Optional[Sequence[str]]) -> argparse.Namespace:
         default=None,
         help="if set, shuffle rows deterministically before taking --limit",
     )
+    p.add_argument(
+        "--allow-partial",
+        action="store_true",
+        default=False,
+        help=(
+            "export all available drafts even when fewer than --limit exist. "
+            "NOT valid for D1b evaluation — the default refuses to produce "
+            "a partial sample so 6/11/17-row exports can't masquerade as "
+            "D1b completion."
+        ),
+    )
     return p.parse_args(argv)
 
 
@@ -188,6 +199,22 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         cutoff = int(time.time()) - since_seconds
         rows = _filter_since(rows, cutoff)
 
+    available = len(rows)
+
+    # D1x-b sample quantity guard — refuse to produce a partial sample by
+    # default. A 6/11/17-row export being treated as "D1b done" was the
+    # original D1x-b motivation; --allow-partial is an explicit escape
+    # hatch for exploration / debugging only.
+    if available < args.limit and not args.allow_partial:
+        print(
+            f"# sample guard: only {available} draft(s) available "
+            f"(need --limit={args.limit}). "
+            "Run the dry-run longer, relax --since, or pass --allow-partial "
+            "to export what exists (NOT valid for D1b).",
+            file=sys.stderr,
+        )
+        return 4
+
     if args.seed is not None:
         random.Random(args.seed).shuffle(rows)
 
@@ -196,8 +223,15 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     print(format_drafts_markdown(rows))
     print(
         f"<!-- exported {len(rows)} draft(s); "
-        f"limit={args.limit} seed={args.seed} since={args.since} -->"
+        f"limit={args.limit} seed={args.seed} since={args.since} "
+        f"allow_partial={args.allow_partial} -->"
     )
+    if args.allow_partial and available < args.limit:
+        print(
+            f"# WARNING: exported {available}/{args.limit} draft(s) with "
+            "--allow-partial; NOT valid for D1b evaluation (need full sample).",
+            file=sys.stderr,
+        )
     return 0
 
 

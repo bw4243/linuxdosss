@@ -125,23 +125,27 @@ class TestMain:
             script, "_load_verify_schema", lambda: _ok_probe
         )
 
-    def test_empty_db_exits_zero_and_renders_header(
+    def test_empty_db_with_allow_partial_renders_header(
         self, script, monkeypatch, capsys
     ):
+        """D1x-b: empty DB is legal only with --allow-partial; default would
+        trigger the sample guard (see TestSampleQuantityGuard)."""
         monkeypatch.setattr(script, "_load_facade", lambda: (lambda limit: []))
-        rc = script.main(["--limit", "3", "--seed", "0"])
+        rc = script.main(["--limit", "3", "--seed", "0", "--allow-partial"])
         assert rc == 0
         out = capsys.readouterr().out
         assert "| post_id" in out
         assert "_no drafts found" in out
 
     def test_populated_rows_are_rendered(self, script, monkeypatch, capsys):
+        """Exactly --limit rows available → exports without needing
+        --allow-partial."""
         fake_rows = [
             (1, 100, "First", "Draft A", 1_700_000_000),
             (2, 200, "Second", "Draft B", 1_700_000_500),
         ]
         monkeypatch.setattr(script, "_load_facade", lambda: (lambda limit: fake_rows))
-        rc = script.main(["--limit", "5"])
+        rc = script.main(["--limit", "2"])
         assert rc == 0
         out = capsys.readouterr().out
         assert "First" in out
@@ -181,6 +185,112 @@ class TestMain:
         monkeypatch.setattr(script, "_load_facade", lambda: (lambda limit: []))
         assert script.main(["--limit", "0"]) != 0
         assert script.main(["--limit", "-3"]) != 0
+
+
+class TestSampleQuantityGuard:
+    """D1x-b — refuse to export fewer than --limit drafts by default."""
+
+    @pytest.fixture(autouse=True)
+    def _stub_preflight_ok(self, script, monkeypatch):
+        monkeypatch.setattr(
+            script, "_load_verify_schema", lambda: _ok_probe
+        )
+
+    def test_zero_rows_below_limit_fails_with_exit_4(
+        self, script, monkeypatch, capsys
+    ):
+        monkeypatch.setattr(script, "_load_facade", lambda: (lambda limit: []))
+        rc = script.main(["--limit", "20"])
+        assert rc == 4
+        err = capsys.readouterr().err
+        assert "sample guard" in err
+        assert "only 0 draft(s) available" in err
+        assert "--limit=20" in err
+        assert "--allow-partial" in err  # tells user how to override
+
+    def test_partial_rows_below_limit_fails_with_exit_4(
+        self, script, monkeypatch, capsys
+    ):
+        rows = [
+            (i, i, f"t{i}", f"d{i}", 1_700_000_000 + i) for i in range(6)
+        ]
+        monkeypatch.setattr(script, "_load_facade", lambda: (lambda limit: rows))
+        rc = script.main(["--limit", "20"])
+        assert rc == 4
+        assert "only 6 draft(s)" in capsys.readouterr().err
+
+    def test_rows_equal_to_limit_succeeds_without_allow_partial(
+        self, script, monkeypatch, capsys
+    ):
+        rows = [
+            (i, i, f"t{i}", f"d{i}", 1_700_000_000 + i) for i in range(20)
+        ]
+        monkeypatch.setattr(script, "_load_facade", lambda: (lambda limit: rows))
+        rc = script.main(["--limit", "20"])
+        assert rc == 0
+        out = capsys.readouterr().out
+        assert "| post_id" in out
+        # 20 data rows rendered
+        data_lines = [l for l in out.splitlines() if l.startswith("| ") and "post_id" not in l and "---" not in l and "_no drafts" not in l]
+        assert len(data_lines) == 20
+
+    def test_rows_greater_than_limit_succeeds(
+        self, script, monkeypatch, capsys
+    ):
+        rows = [
+            (i, i, f"t{i}", f"d{i}", 1_700_000_000 + i) for i in range(50)
+        ]
+        monkeypatch.setattr(script, "_load_facade", lambda: (lambda limit: rows))
+        rc = script.main(["--limit", "20"])
+        assert rc == 0
+
+    def test_allow_partial_exports_what_exists(
+        self, script, monkeypatch, capsys
+    ):
+        rows = [
+            (i, i, f"t{i}", f"d{i}", 1_700_000_000 + i) for i in range(6)
+        ]
+        monkeypatch.setattr(script, "_load_facade", lambda: (lambda limit: rows))
+        rc = script.main(["--limit", "20", "--allow-partial"])
+        assert rc == 0
+        captured = capsys.readouterr()
+        # stdout: Markdown table with 6 rows
+        assert "| post_id" in captured.out
+        assert "allow_partial=True" in captured.out  # in the footer comment
+        # stderr: explicit warning that this isn't valid for D1b
+        assert "WARNING" in captured.err
+        assert "6/20" in captured.err
+        assert "NOT valid for D1b" in captured.err
+
+    def test_allow_partial_with_enough_rows_no_warning(
+        self, script, monkeypatch, capsys
+    ):
+        """--allow-partial is harmless when the sample is already complete:
+        no warning should be printed."""
+        rows = [
+            (i, i, f"t{i}", f"d{i}", 1_700_000_000 + i) for i in range(25)
+        ]
+        monkeypatch.setattr(script, "_load_facade", lambda: (lambda limit: rows))
+        rc = script.main(["--limit", "20", "--allow-partial"])
+        assert rc == 0
+        err = capsys.readouterr().err
+        assert "WARNING" not in err
+
+    def test_since_filter_narrowing_below_limit_fails(
+        self, script, monkeypatch, capsys
+    ):
+        """Guard fires on post-filter row count, not raw DB count. 50 drafts
+        total but only 3 inside --since → exit 4 by default."""
+        now = 1_700_000_000
+        rows = [
+            (i, i, f"t{i}", f"d{i}", now - (i + 1) * 3600) for i in range(50)
+        ]
+        monkeypatch.setattr(script, "_load_facade", lambda: (lambda limit: rows))
+        monkeypatch.setattr(script.time, "time", lambda: float(now))
+        # --since 3h keeps rows with decided_at >= now - 3*3600 → only 3 rows
+        rc = script.main(["--limit", "20", "--since", "3h"])
+        assert rc == 4
+        assert "only 3 draft(s)" in capsys.readouterr().err
 
 
 class TestPreflight:
@@ -266,12 +376,14 @@ class TestPreflight:
     def test_ok_preflight_still_renders_empty_placeholder(
         self, script, monkeypatch, capsys
     ):
-        """DoD: valid-but-empty DB still exits 0 with the header + placeholder."""
+        """DoD: valid-but-empty DB still exits 0 with header + placeholder
+        when --allow-partial is explicit. (Default now blocks via D1x-b
+        sample guard — see TestSampleQuantityGuard.)"""
         monkeypatch.setattr(
             script, "_load_verify_schema", lambda: _ok_probe
         )
         monkeypatch.setattr(script, "_load_facade", lambda: (lambda limit: []))
-        rc = script.main(["--limit", "5"])
+        rc = script.main(["--limit", "5", "--allow-partial"])
         assert rc == 0
         out = capsys.readouterr().out
         assert "_no drafts found" in out
