@@ -47,6 +47,42 @@ class TestLinuxDoAPIClientCloudflare:
         with patch.object(self.client, "_make_request", return_value=response):
             assert self.client.check_login_status(require_cf_clearance=True) is True
 
+    def test_has_valid_auth_cookies_rejects_missing_core(self):
+        self.client.cookies = {"_t": "token"}  # _forum_session absent
+        assert self.client.has_valid_auth_cookies() is False
+        assert self.client.has_valid_auth_cookies(require_cf_clearance=True) is False
+
+    def test_has_valid_auth_cookies_accepts_core_when_not_requiring_clearance(self):
+        # default case: core cookies present, cf_clearance absent
+        assert self.client.has_valid_auth_cookies() is True
+        assert self.client.has_valid_auth_cookies(require_cf_clearance=False) is True
+
+    def test_has_valid_auth_cookies_requires_cf_clearance_for_write_flows(self):
+        assert self.client.has_valid_auth_cookies(require_cf_clearance=True) is False
+        self.client.cookies["cf_clearance"] = "clearance"
+        assert self.client.has_valid_auth_cookies(require_cf_clearance=True) is True
+
+    def test_is_cloudflare_challenge_header_signal(self):
+        resp = MockResponse(403, headers={"cf-mitigated": "challenge"})
+        assert self.client.is_cloudflare_challenge(resp) is True
+
+    def test_is_cloudflare_challenge_header_case_insensitive(self):
+        resp = MockResponse(200, headers={"cf-mitigated": "CHALLENGE"})
+        assert self.client.is_cloudflare_challenge(resp) is True
+
+    def test_is_cloudflare_challenge_body_fallback_on_403(self):
+        resp = MockResponse(403, text="<html>Attention Required | Cloudflare</html>")
+        assert self.client.is_cloudflare_challenge(resp) is True
+
+    def test_is_cloudflare_challenge_false_on_200_without_markers(self):
+        resp = MockResponse(200, json_data={"user": {"id": 1}})
+        assert self.client.is_cloudflare_challenge(resp) is False
+
+    def test_is_cloudflare_challenge_false_on_plain_403(self):
+        # 403 without challenge/cloudflare markers — regular permission denial
+        resp = MockResponse(403, text="forbidden: insufficient trust level")
+        assert self.client.is_cloudflare_challenge(resp) is False
+
     def test_make_request_uses_impersonate_derived_from_user_agent(self):
         self.client.headers["User-Agent"] = (
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "

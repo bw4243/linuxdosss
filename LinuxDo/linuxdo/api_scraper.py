@@ -352,13 +352,47 @@ class LinuxDoAPIClient:
 
         return None
     
+    def has_valid_auth_cookies(self, require_cf_clearance: bool = False) -> bool:
+        """Return True when current cookies satisfy the authentication gate.
+
+        Always verifies both ``_t`` and ``_forum_session``. When
+        ``require_cf_clearance`` is True, additionally requires
+        ``cf_clearance`` for write-flow safety.
+        """
+        cookies = self.cookies or {}
+        if not (cookies.get('_t') and cookies.get('_forum_session')):
+            return False
+        if require_cf_clearance and not cookies.get('cf_clearance'):
+            return False
+        return True
+
+    def is_cloudflare_challenge(self, response) -> bool:
+        """Return True when the response indicates a Cloudflare challenge.
+
+        Primary signal: ``cf-mitigated: challenge`` response header.
+        Fallback: HTTP 403 with challenge/cloudflare markers in the body
+        (CF occasionally omits the header on HTML challenge pages).
+        """
+        try:
+            headers = getattr(response, 'headers', {}) or {}
+            if str(headers.get('cf-mitigated', '')).lower() == 'challenge':
+                return True
+            if getattr(response, 'status_code', None) == 403:
+                body = (getattr(response, 'text', '') or '')[:4000].lower()
+                if any(m in body for m in ('challenge', 'cloudflare', 'attention required')):
+                    return True
+        except Exception:
+            return False
+        return False
+
     def check_login_status(self, require_cf_clearance: bool = False) -> bool:
         """Check if user is logged in.
 
         Primary: /session/current.json (if available) indicates login with user info.
         Fallbacks: if endpoint is missing (404) or blocked, rely on presence of
-        both '_t' and '_forum_session' cookies. Missing ``cf_clearance`` alone
-        must not invalidate an otherwise authenticated session.
+        both '_t' and '_forum_session' cookies. For write flows
+        (``require_cf_clearance=True``), ``cf_clearance`` is also required; missing
+        it short-circuits to False regardless of ``/session/current.json`` status.
         """
         has_core_auth = self.has_valid_auth_cookies(require_cf_clearance=False)
         if not has_core_auth:
@@ -366,7 +400,8 @@ class LinuxDoAPIClient:
             return False
 
         if require_cf_clearance and not (self.cookies or {}).get('cf_clearance'):
-            log.info("未检测到 cf_clearance，但仍继续通过 session/current.json 与现有恢复逻辑验证登录状态")
+            log.warning("Missing cf_clearance for write-flow login check; refusing write readiness")
+            return False
         try:
             session_url = urljoin(self.base_url.rstrip('/') + '/', 'session/current.json')
             headers = {
