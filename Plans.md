@@ -227,7 +227,7 @@ D1x-b (样本数量守卫 + 文档收口) `310295e`。
   - 现有 Windows 启动路径回归测试 green
   - `_print_cdp_troubleshooting("chrome_not_launched")` 输出平台特定建议
 - **Depends**: 无
-- **Status**: cc:TODO
+- **Status**: cc:完了 [848979d]
 - **Owner**: Coding Agent
 - **Effort**: low
 
