@@ -206,7 +206,7 @@ D1x-b (样本数量守卫 + 文档收口) `310295e`。
   - `AUTO_REFRESH_COOKIES=false` 时 `_refresh_cookies_via_cdp` 不被调用
   - 成功路径（CDP 可用返 cookies + retry）回归测试 green
 - **Depends**: CF-2
-- **Status**: cc:TODO
+- **Status**: cc:完了 [885c15c]
 - **Owner**: Coding Agent
 - **Effort**: medium
 
