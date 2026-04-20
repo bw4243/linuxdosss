@@ -85,32 +85,19 @@ D1x-b (样本数量守卫 + 文档收口) `310295e`。
 - **Owner**: Coding Agent
 - **Effort**: low
 
-### Phase E — CF 过盾稳定性（P0-P2，与主 sprint 独立）
+### Phase E — CF 过盾稳定性（P0/P1 已归档，P2 待办）
 
-在 2026-04-19 的项目整体 CF 评估中发现 `curl_cffi` API 轨道 + 浏览器轨道
-多项可靠性缺陷。按致命（P0）/ 高优先级（P1）/ 中优先级（P2）排序。
-**P0** 阻塞 AI reply live 模式；**P1** 影响无人值守长跑稳定性；
-**P2** 属重构级优化。每个任务独立可 commit，与 Phase A~D 的 sprint
-进度互不阻塞。
+在 2026-04-19~20 的项目整体 CF 评估后，Phase E 拆成 P0/P1/P2 三档推进。
+**P0**（live 阻塞）与 **P1**（daemon 稳定性）已全部完成，并已并入 `main`
+（主线收口提交：`92026cc`；docs/tooling follow-up：`93ad6a4`）。
+当前 Phase E 仅剩 **P2** 架构级优化候选，作为后续 minor 版本重构池，
+不阻塞个人自用的 Linux.do live 主链路。
 
-#### P0 — 致命修复（阻塞 live 模式、完）
+- P0 已归档：CF-1/2/3
+- P1 已归档：CF-4/5/6/7/8/9
+- 详细变更、DoD 与原始 commit 见 [`Plans.archive.md`](Plans.archive.md)
 
-CF-1 (UA → impersonate 派生) `31a843d`；
-CF-2 (补 `has_valid_auth_cookies` / `is_cloudflare_challenge`) `3cf2957`；
-CF-3 (reply_publisher shim 合流 + 统一 CF 检测) `88a76ca`。
-详情见 [`Plans.archive.md`](Plans.archive.md)。
-
-#### P1 — 稳定性加固（无人值守关键、完）
-
-CF-4 (CDP 失败显式抛 `CloudflareChallengeError` + `AUTO_REFRESH_COOKIES` kill switch) `885c15c`；
-CF-5 (Chrome 跨平台 launch + 并发冲突保护) `848979d`；
-CF-6 (`typing_duration` 三因子随机 + 编辑模拟) `ae176eb`；
-CF-7 (`cf_clearance` TTL + 主动续期 + Prometheus gauge) `c025ab0`；
-CF-8 (断路器 / 重试 / backoff 参数配置化) `78ad15c`；
-CF-9 (zuanke8 session `verify=True` + 版本化 impersonate) `1868500`。
-详情见 [`Plans.archive.md`](Plans.archive.md)。
-
-#### P2 — 架构级优化（重构项目）
+#### P2 — 架构级优化（重构候选）
 
 **CF-10 `CloudflareDetector` 抽取到公共模块**
 - **内容**: 当前 CF 检测规则分裂在 3 处:
@@ -221,7 +208,7 @@ CF-9 (zuanke8 session `verify=True` + 版本化 impersonate) `1868500`。
 - **M2 (W2–3, Phase B)** — GUI 不摸私有；use case + selector 有测试 / 回退: 行为偏离 >30% → use case 保留、`ai_reply_manager` 恢复旧实现 ✅
 - **M3 (W4, Phase C)** — `mode=dry_run` 默认；草稿 tab 可用 / 回退: 错误率 >20% → 停在 dry_run ✅
 - **M4 (W5–6, Phase D)** — 20 样本 ≥18 合格；v8.2 模板删除 / 回退: 不达标 → 调 prompt、D2/D3 延后
-- **M5 (Phase E, P0+P1 完, P2 待办)** — CF P0 全绿（CF-1/2/3）✅ → AI reply live 模式恢复可用；P1（CF-4~9）✅ 覆盖无人值守长跑稳定性；P2（CF-10~14）属下个 minor 版本重构候选。
+- **M5 (Phase E 收口)** — CF P0（CF-1/2/3）✅ → AI reply live 模式恢复可用；P1（CF-4~9）✅ 覆盖无人值守长跑稳定性；P2（CF-10~14）保留为下个 minor 版本重构候选，已不再阻塞当前主线。
 
 发版节奏: Phase A → `v8.5.0-alpha`、B → `-beta`、C → `-rc`、D → `v8.5.0`。
 

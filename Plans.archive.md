@@ -92,6 +92,11 @@ work remains `Plans.md`. Entries are newest first.
 全部 `cc:完了` 后 M5 里程碑解除，AI reply `live` 模式恢复可用。剩余
 P2（CF-10~14）是架构级重构，见 Plans.md 当前 sprint。
 
+**收口记录** — `cc:完了 [92026cc]` / follow-up `[93ad6a4]` (2026-04-20)
+- `feat/cf-phase-e-p0p1` 已以 squash 形式并入 `main`（`92026cc feat(cf): merge Phase E P0/P1 Cloudflare hardening (#1)`），
+  后续 docs/tooling 收尾为 `93ad6a4 docs(tooling): clarify dry-run commands and add draft checker`。
+- 功能分支已删除；Phase E 在 `Plans.md` 中仅保留 P2 候选任务，P0/P1 细节留档于本节。
+
 **CF-1 curl_cffi impersonate 从 User-Agent 派生** — `cc:完了 [31a843d]` (2026-04-19)
 - `_make_request` 原先硬编码 `impersonate=chrome120`，但默认 UA 是 Chrome/123.0.0.0
   —— TLS/JA3 指纹与 UA 漂移 3 个版本是 Cloudflare Bot Management 的典型打分特征。
