@@ -5,6 +5,10 @@
 > drafts via `scripts/sample_drafts_for_review.py` and metrics via
 > `scripts/ai_reply_metrics.py`, paste results here, label the 20-row
 > sample table, then PR. Source of truth for D1b DoD acceptance.
+> **Execution convention:** unless explicitly noted otherwise, run every
+> command below from the **repo root**. For `linuxdo.cli`, use
+> `PYTHONPATH=LinuxDo python -m linuxdo.cli ...` so CLI / scripts point at
+> the same working directory and DB-relative paths.
 
 ## 1. Period & environment
 

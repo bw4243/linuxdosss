@@ -5,6 +5,12 @@
 > [`docs/ai_reply_dry_run_report.md`](./ai_reply_dry_run_report.md)；本文件
 > は「环境配好」→「那份报告填完」之间每日做什么的运维指南。
 
+> **执行约定**：除非特别说明，下面所有命令都在 **repo 根目录**
+> 执行。`linuxdo.cli` 需要把 `LinuxDo/` 放进模块搜索路径，因此统一写成
+> `PYTHONPATH=LinuxDo python -m linuxdo.cli ...`；不要先 `cd LinuxDo`
+> 再跑后续 `scripts/...`，否则容易把 migration / metrics / sample 指到不同
+> 的工作目录与 DB 相对路径。
+
 ## Day 0 — 切到 dry_run（约 5 分钟）
 
 ### 1. `.env` 改成下面这段
@@ -30,9 +36,8 @@ AI_REPLY_SKIP_USER_ID_MAX=1000
 ### 2. 跑 migration
 
 ```bash
-cd LinuxDo
-python -m linuxdo.cli migrate        # 幂等，重跑只核对 schema
-python -m linuxdo.cli health         # 看 schema 版本
+PYTHONPATH=LinuxDo python -m linuxdo.cli migrate        # 幂等，重跑只核对 schema
+PYTHONPATH=LinuxDo python -m linuxdo.cli health         # 看 schema 版本
 ```
 
 迁移后 `posts` 表应当多出 `ai_reply_decision` / `ai_reply_decided_at` /
