@@ -16,6 +16,7 @@ from .config import cfg
 from .validators import sanitize_title, validate_url, ValidationError, validate_batch_size
 from .cookie_manager import CookieManager
 from .monitor_source_parser import MonitorSource, EndpointCandidate, build_candidate_urls
+from .ai_reply_errors import CloudflareChallengeError
 
 try:
     from .structured_logging import get_logger, log_scraping_result
@@ -207,21 +208,44 @@ class LinuxDoAPIClient:
                 # Save updated cookies
                 self.cookie_manager.save_cookies(self.cookies)
 
-            # Auto-refresh via CDP on 401/403 (Cloudflare/expired cookies)
+            # Auto-refresh via CDP on 401/403 (Cloudflare/expired cookies).
+            # CF-4: when AUTO_REFRESH_COOKIES=false or the CDP path is
+            # unavailable (Docker / CI / no local Chrome), raise
+            # CloudflareChallengeError with actionable guidance instead of
+            # returning an opaque 403 to the caller.
             if response.status_code in (401, 403):
                 self._record_failure(response.status_code)
-                
-                # Try CDP refresh if not in cooldown
-                if not self._check_circuit_breaker() and self._refresh_cookies_via_cdp():
+
+                refreshed = False
+                if cfg.auto_refresh_cookies and not self._check_circuit_breaker():
+                    refreshed = self._refresh_cookies_via_cdp()
+
+                if refreshed:
                     # Retry once with refreshed cookies
                     kwargs['cookies'] = self.cookies
                     response2 = self.session.request(method, url, **kwargs)
-                    
+
                     # Check if retry succeeded
                     if response2.status_code < 400:
                         self._record_success()
-                    
+
                     return response2
+
+                # No refresh happened: either disabled, in cooldown, or CDP
+                # failed. If the original response is a CF challenge, surface
+                # it so the caller (and the user) knows a manual step is
+                # required instead of seeing an "unknown" 403.
+                if self.is_cloudflare_challenge(response):
+                    base = self.base_url.rstrip('/')
+                    msg = (
+                        f"Cloudflare challenge detected at {url}. "
+                        f"Open {base}/challenge in a browser to clear it, "
+                        f"or set CHROME_REMOTE_DEBUGGING_PORT=9222 on a host "
+                        f"with Chrome so CDP refresh can run."
+                    )
+                    if not cfg.auto_refresh_cookies:
+                        msg += " (AUTO_REFRESH_COOKIES=false — CDP path skipped.)"
+                    raise CloudflareChallengeError(msg, status_code=response.status_code)
             elif response.status_code == 429:
                 # Rate limited
                 self._record_failure(429)

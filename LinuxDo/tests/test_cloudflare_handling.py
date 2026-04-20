@@ -2,6 +2,8 @@
 
 from unittest.mock import Mock, patch
 
+import pytest
+
 import check_cf_challenge
 import check_topic
 from linuxdo.api_scraper import LinuxDoAPIClient
@@ -148,6 +150,83 @@ class TestLinuxDoAPIClientCloudflare:
         # __init__ wired both fields from cfg; snapshot them against cfg now
         assert self.client._circuit_breaker_threshold == live_cfg.circuit_breaker_threshold
         assert self.client._circuit_breaker_timeout == live_cfg.circuit_breaker_timeout_seconds
+
+    def test_cf_challenge_403_raises_when_cdp_refresh_fails(self, monkeypatch):
+        """CF-4: when CDP refresh is unavailable AND the 403 is a CF challenge,
+        raise CloudflareChallengeError with actionable guidance — not a silent
+        403 that callers have to decode themselves."""
+        from linuxdo.ai_reply_errors import CloudflareChallengeError
+        self.client.session = Mock()
+        self.client.session.request.return_value = MockResponse(
+            403, headers={"cf-mitigated": "challenge"}, text="challenge page"
+        )
+        monkeypatch.setattr(self.client, "_refresh_cookies_via_cdp", lambda: False)
+
+        with pytest.raises(CloudflareChallengeError) as exc_info:
+            self.client._make_request("GET", "https://linux.do/t/123.json")
+        # Guidance must name the manual clearance URL or the CDP env var so
+        # the user has something to act on.
+        msg = str(exc_info.value).lower()
+        assert "challenge" in msg
+        assert "linux.do/challenge" in msg or "chrome_remote_debugging_port" in msg
+
+    def test_plain_403_does_not_raise_cf_challenge_error(self, monkeypatch):
+        """Non-CF 403 (permission denial, banned user, etc.) should still
+        return the response so the caller can inspect status_code; only true
+        Cloudflare challenges get the dedicated exception."""
+        self.client.session = Mock()
+        # 403 with no cf-mitigated header and no challenge markers in body
+        self.client.session.request.return_value = MockResponse(
+            403, headers={}, text="forbidden: trust level too low"
+        )
+        monkeypatch.setattr(self.client, "_refresh_cookies_via_cdp", lambda: False)
+
+        resp = self.client._make_request("GET", "https://linux.do/t/123.json")
+        assert resp.status_code == 403
+
+    def test_auto_refresh_cookies_false_skips_cdp_and_raises_on_challenge(self, monkeypatch):
+        """CF-4: AUTO_REFRESH_COOKIES=false is the daemon/CI escape hatch.
+        _refresh_cookies_via_cdp must not be called at all, and a CF challenge
+        bubbles up as CloudflareChallengeError immediately."""
+        from linuxdo.ai_reply_errors import CloudflareChallengeError
+        from linuxdo import api_scraper
+
+        self.client.session = Mock()
+        self.client.session.request.return_value = MockResponse(
+            403, headers={"cf-mitigated": "challenge"}
+        )
+        # Track whether CDP was (wrongly) called
+        cdp_called = []
+        monkeypatch.setattr(self.client, "_refresh_cookies_via_cdp",
+                            lambda: cdp_called.append(1) or True)
+        # cfg is a frozen dataclass — replace the module reference with a
+        # SimpleNamespace that mimics the fields we need for this test.
+        from types import SimpleNamespace
+        fake_cfg = SimpleNamespace(
+            auto_refresh_cookies=False,
+            nav_timeout_ms=api_scraper.cfg.nav_timeout_ms,
+            proxy_server=api_scraper.cfg.proxy_server,
+        )
+        monkeypatch.setattr(api_scraper, "cfg", fake_cfg)
+
+        with pytest.raises(CloudflareChallengeError) as exc_info:
+            self.client._make_request("GET", "https://linux.do/t/123.json")
+        assert cdp_called == []  # CDP path must be fully skipped
+        assert "auto_refresh_cookies=false" in str(exc_info.value).lower()
+
+    def test_successful_cdp_refresh_retries_and_returns_fresh_response(self, monkeypatch):
+        """Happy path stays intact: 403 → CDP returns cookies → retry wins."""
+        self.client.session = Mock()
+        # First call: 403; second call (after refresh): 200
+        self.client.session.request.side_effect = [
+            MockResponse(403, headers={"cf-mitigated": "challenge"}),
+            MockResponse(200, json_data={"ok": True}),
+        ]
+        monkeypatch.setattr(self.client, "_refresh_cookies_via_cdp", lambda: True)
+
+        resp = self.client._make_request("GET", "https://linux.do/t/123.json")
+        assert resp.status_code == 200
+        assert self.client.session.request.call_count == 2
 
 
 class TestCloudflareScripts:

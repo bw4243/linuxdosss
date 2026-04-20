@@ -24,8 +24,8 @@ from dataclasses import dataclass
 from .api_scraper import LinuxDoAPIClient
 from .config import cfg
 from .ai_reply_errors import (
-    ReplyPublishError, ValidationError, handle_ai_reply_error,
-    log_skip_reason
+    ReplyPublishError, ValidationError, CloudflareChallengeError,
+    handle_ai_reply_error, log_skip_reason
 )
 
 try:
@@ -45,9 +45,8 @@ class RateLimitError(ReplyPublishError):
     pass
 
 
-class CloudflareChallengeError(ReplyPublishError):
-    """Raised when Cloudflare challenge is required."""
-    pass
+# CloudflareChallengeError is defined in ai_reply_errors (imported above) so
+# api_scraper can raise it without importing this higher-level module.
 
 
 @dataclass

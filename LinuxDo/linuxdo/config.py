@@ -323,6 +323,7 @@ class Config:
     reply_retry_max_attempts: int
     reply_retry_base_backoff_seconds: float
     reply_retry_max_backoff_seconds: float
+    auto_refresh_cookies: bool
     
     # Proxy and browser options
     proxy_server: Optional[str]
@@ -663,6 +664,18 @@ class Config:
                     f"({reply_retry_base_backoff_seconds})"
                 )
 
+            # CF-4: AUTO_REFRESH_COOKIES=false skips the CDP refresh attempt
+            # on 401/403 and raises CloudflareChallengeError directly. Intended
+            # for daemons / CI where no local Chrome exists, so we don't burn
+            # seconds waiting for a DevTools endpoint that will never answer.
+            auto_refresh_cookies_val = _env("AUTO_REFRESH_COOKIES", "true").lower()
+            if auto_refresh_cookies_val not in {"1", "true", "yes", "0", "false", "no"}:
+                errors.append(
+                    f"AUTO_REFRESH_COOKIES must be true/false/yes/no/1/0, "
+                    f"got: {auto_refresh_cookies_val}"
+                )
+            auto_refresh_cookies = auto_refresh_cookies_val in {"1", "true", "yes"}
+
             # Proxy settings (optional)
             proxy_server = _env("PROXY_SERVER")
             proxy_username = _env("PROXY_USERNAME")
@@ -1002,6 +1015,7 @@ class Config:
                 reply_retry_max_attempts=reply_retry_max_attempts,
                 reply_retry_base_backoff_seconds=reply_retry_base_backoff_seconds,
                 reply_retry_max_backoff_seconds=reply_retry_max_backoff_seconds,
+                auto_refresh_cookies=auto_refresh_cookies,
                 proxy_server=proxy_server,
                 proxy_username=proxy_username,
                 proxy_password=proxy_password,
