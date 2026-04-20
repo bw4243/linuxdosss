@@ -228,6 +228,103 @@ class TestLinuxDoAPIClientCloudflare:
         assert resp.status_code == 200
         assert self.client.session.request.call_count == 2
 
+    def test_proactive_refresh_triggers_when_age_exceeds_ttl(self, monkeypatch):
+        """CF-7: daemons should refresh before cf_clearance actually expires,
+        not discover the expiry via a 403 mid-operation."""
+        from linuxdo import api_scraper
+        from types import SimpleNamespace
+
+        fake_cfg = SimpleNamespace(
+            auto_refresh_cookies=True,
+            cf_clearance_ttl_seconds=3600,
+            nav_timeout_ms=api_scraper.cfg.nav_timeout_ms,
+            proxy_server=api_scraper.cfg.proxy_server,
+        )
+        monkeypatch.setattr(api_scraper, "cfg", fake_cfg)
+        # Cookie is 2h old — older than 1h TTL
+        monkeypatch.setattr(self.client.cookie_manager,
+                            "get_cf_clearance_age_seconds", lambda: 7200)
+        refreshed = []
+        monkeypatch.setattr(self.client, "_refresh_cookies_via_cdp",
+                            lambda: refreshed.append(1) or True)
+        self.client.session = Mock()
+        self.client.session.request.return_value = MockResponse(200, json_data={})
+
+        self.client._make_request("GET", "https://linux.do/t/123.json")
+        assert refreshed == [1]  # fired exactly once
+
+    def test_proactive_refresh_skipped_when_age_below_ttl(self, monkeypatch):
+        """Don't burn CDP cycles on every request when the cookie is young."""
+        from linuxdo import api_scraper
+        from types import SimpleNamespace
+
+        fake_cfg = SimpleNamespace(
+            auto_refresh_cookies=True,
+            cf_clearance_ttl_seconds=3600,
+            nav_timeout_ms=api_scraper.cfg.nav_timeout_ms,
+            proxy_server=api_scraper.cfg.proxy_server,
+        )
+        monkeypatch.setattr(api_scraper, "cfg", fake_cfg)
+        monkeypatch.setattr(self.client.cookie_manager,
+                            "get_cf_clearance_age_seconds", lambda: 1200)  # 20min
+        refreshed = []
+        monkeypatch.setattr(self.client, "_refresh_cookies_via_cdp",
+                            lambda: refreshed.append(1) or True)
+        self.client.session = Mock()
+        self.client.session.request.return_value = MockResponse(200, json_data={})
+
+        self.client._make_request("GET", "https://linux.do/t/123.json")
+        assert refreshed == []
+
+    def test_proactive_refresh_disabled_when_ttl_is_zero(self, monkeypatch):
+        """CF_CLEARANCE_TTL_SECONDS=0 is the kill switch — falls back to
+        reactive 403-driven refresh only."""
+        from linuxdo import api_scraper
+        from types import SimpleNamespace
+
+        fake_cfg = SimpleNamespace(
+            auto_refresh_cookies=True,
+            cf_clearance_ttl_seconds=0,
+            nav_timeout_ms=api_scraper.cfg.nav_timeout_ms,
+            proxy_server=api_scraper.cfg.proxy_server,
+        )
+        monkeypatch.setattr(api_scraper, "cfg", fake_cfg)
+        # Even a 24h-old cookie must NOT trigger refresh with TTL=0
+        monkeypatch.setattr(self.client.cookie_manager,
+                            "get_cf_clearance_age_seconds", lambda: 86400)
+        refreshed = []
+        monkeypatch.setattr(self.client, "_refresh_cookies_via_cdp",
+                            lambda: refreshed.append(1) or True)
+        self.client.session = Mock()
+        self.client.session.request.return_value = MockResponse(200, json_data={})
+
+        self.client._make_request("GET", "https://linux.do/t/123.json")
+        assert refreshed == []
+
+    def test_proactive_refresh_skipped_when_age_unknown(self, monkeypatch):
+        """Fresh install (no meta file yet): don't force a refresh on the
+        very first request — we legitimately don't know if we need one."""
+        from linuxdo import api_scraper
+        from types import SimpleNamespace
+
+        fake_cfg = SimpleNamespace(
+            auto_refresh_cookies=True,
+            cf_clearance_ttl_seconds=3600,
+            nav_timeout_ms=api_scraper.cfg.nav_timeout_ms,
+            proxy_server=api_scraper.cfg.proxy_server,
+        )
+        monkeypatch.setattr(api_scraper, "cfg", fake_cfg)
+        monkeypatch.setattr(self.client.cookie_manager,
+                            "get_cf_clearance_age_seconds", lambda: None)
+        refreshed = []
+        monkeypatch.setattr(self.client, "_refresh_cookies_via_cdp",
+                            lambda: refreshed.append(1) or True)
+        self.client.session = Mock()
+        self.client.session.request.return_value = MockResponse(200, json_data={})
+
+        self.client._make_request("GET", "https://linux.do/t/123.json")
+        assert refreshed == []
+
 
 class TestCloudflareScripts:
     """Ensure diagnostics use the same request path as production code."""

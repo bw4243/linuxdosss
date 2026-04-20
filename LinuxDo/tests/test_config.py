@@ -200,6 +200,51 @@ class TestConfigFromEnv:
                 Config.from_env()
             assert "REPLY_RETRY_MAX_BACKOFF_SECONDS" in str(exc_info.value)
 
+    def test_cf7_clearance_ttl_defaults_to_one_hour(self):
+        """CF-7: absent env → 3600s default matches the Plans.md contract."""
+        env_vars = {
+            "SCRAPE_INTERVAL_MINUTES": "10",
+            "LINUXDO_BASE_URL": "https://linux.do/",
+            "USER_DATA_DIR_PATH": "./test_user_data",
+            "DB_PATH": "./test_data/posts.db",
+            "LOCK_FILE_PATH": "./test_data/lock.file",
+            "MAX_NEW_ITEMS_PER_RUN": "20",
+            "HEADLESS": "true",
+            "RELEVANCE_THRESHOLD": "0.7",
+            "INTEREST_PROMPT": "test prompt",
+            "NAV_TIMEOUT_MS": "30000",
+            "MAX_RETRIES": "3",
+            "BASE_BACKOFF_SECONDS": "1.5",
+        }
+        with patch.dict(os.environ, env_vars, clear=True):
+            config = Config.from_env()
+            assert config.cf_clearance_ttl_seconds == 3600
+            assert config.auto_refresh_cookies is True
+
+    def test_cf7_clearance_ttl_zero_is_valid_kill_switch(self):
+        """CF_CLEARANCE_TTL_SECONDS=0 must pass validation so operators can
+        disable proactive refresh without editing code."""
+        env_vars = {
+            "SCRAPE_INTERVAL_MINUTES": "10",
+            "LINUXDO_BASE_URL": "https://linux.do/",
+            "USER_DATA_DIR_PATH": "./test_user_data",
+            "DB_PATH": "./test_data/posts.db",
+            "LOCK_FILE_PATH": "./test_data/lock.file",
+            "MAX_NEW_ITEMS_PER_RUN": "20",
+            "HEADLESS": "true",
+            "RELEVANCE_THRESHOLD": "0.7",
+            "INTEREST_PROMPT": "test prompt",
+            "NAV_TIMEOUT_MS": "30000",
+            "MAX_RETRIES": "3",
+            "BASE_BACKOFF_SECONDS": "1.5",
+            "CF_CLEARANCE_TTL_SECONDS": "0",
+            "AUTO_REFRESH_COOKIES": "false",
+        }
+        with patch.dict(os.environ, env_vars, clear=True):
+            config = Config.from_env()
+            assert config.cf_clearance_ttl_seconds == 0
+            assert config.auto_refresh_cookies is False
+
 
 class TestConfigValidator:
     """Test comprehensive configuration validator."""

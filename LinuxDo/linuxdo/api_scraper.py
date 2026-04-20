@@ -133,6 +133,32 @@ class LinuxDoAPIClient:
             self._circuit_breaker_failures = 0
             self._circuit_breaker_opened_at = None
 
+    def _maybe_proactive_refresh(self) -> None:
+        """CF-7: refresh cf_clearance when it's close to Cloudflare's expiry.
+
+        No-op unless all gates agree: TTL > 0, auto-refresh enabled, clearance
+        age is known and exceeds TTL. Silent on CDP failure — the regular
+        request path will surface a CloudflareChallengeError if the stale
+        clearance actually returns a 403 (CF-4 codepath).
+        """
+        ttl = getattr(cfg, 'cf_clearance_ttl_seconds', 0)
+        if not ttl or not getattr(cfg, 'auto_refresh_cookies', True):
+            return
+        age = self.cookie_manager.get_cf_clearance_age_seconds()
+        if age is None or age < ttl:
+            return
+        log.info(
+            "Proactively refreshing cf_clearance before TTL expiry",
+            age_seconds=age,
+            ttl_seconds=ttl,
+        )
+        try:
+            self._refresh_cookies_via_cdp()
+        except Exception as e:
+            # Non-fatal: if CDP fails here, the reactive path on 403 still
+            # runs. We just logged that we tried.
+            log.debug(f"Proactive CDP refresh raised: {e}")
+
     @staticmethod
     def _derive_impersonate_from_ua(user_agent: str) -> str:
         """Pick a curl_cffi impersonate token that matches the User-Agent.
@@ -161,7 +187,13 @@ class LinuxDoAPIClient:
                 def raise_for_status(self):
                     pass
             return CircuitBreakerResponse()
-        
+
+        # CF-7: proactively refresh cf_clearance before it expires so daemons
+        # don't discover the expiry via a 403 mid-operation. Guarded by
+        # CF_CLEARANCE_TTL_SECONDS (0 disables), AUTO_REFRESH_COOKIES (master
+        # switch from CF-4), and the circuit breaker.
+        self._maybe_proactive_refresh()
+
         if not self.session:
             self.session = self._create_session()
             

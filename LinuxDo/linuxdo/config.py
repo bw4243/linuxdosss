@@ -324,6 +324,7 @@ class Config:
     reply_retry_base_backoff_seconds: float
     reply_retry_max_backoff_seconds: float
     auto_refresh_cookies: bool
+    cf_clearance_ttl_seconds: int
     
     # Proxy and browser options
     proxy_server: Optional[str]
@@ -676,6 +677,14 @@ class Config:
                 )
             auto_refresh_cookies = auto_refresh_cookies_val in {"1", "true", "yes"}
 
+            # CF-7: TTL after which api_scraper will proactively trigger a CDP
+            # refresh of cf_clearance instead of waiting for a 403. 0 disables
+            # the proactive path (fall back to reactive refresh on 403 only).
+            cf_clearance_ttl_seconds = _validate_positive_int(
+                _env("CF_CLEARANCE_TTL_SECONDS", "3600"),
+                "CF_CLEARANCE_TTL_SECONDS", min_val=0
+            )
+
             # Proxy settings (optional)
             proxy_server = _env("PROXY_SERVER")
             proxy_username = _env("PROXY_USERNAME")
@@ -1016,6 +1025,7 @@ class Config:
                 reply_retry_base_backoff_seconds=reply_retry_base_backoff_seconds,
                 reply_retry_max_backoff_seconds=reply_retry_max_backoff_seconds,
                 auto_refresh_cookies=auto_refresh_cookies,
+                cf_clearance_ttl_seconds=cf_clearance_ttl_seconds,
                 proxy_server=proxy_server,
                 proxy_username=proxy_username,
                 proxy_password=proxy_password,

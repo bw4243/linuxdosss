@@ -1,5 +1,6 @@
 import json
 import os
+import time
 from pathlib import Path
 from typing import Dict, Any, Optional
 import logging
@@ -15,20 +16,76 @@ except ImportError:
 
 class CookieManager:
     """Manage cookies for maintaining login sessions."""
-    
+
     def __init__(self):
         self.cookie_file = Path(cfg.user_data_dir) / "cookies.json"
         self.cookie_file.parent.mkdir(parents=True, exist_ok=True)
-    
-    def save_cookies(self, cookies: Dict[str, Any]) -> None:
-        """Save cookies to file."""
+        # CF-7: sidecar file records when cf_clearance was first observed so
+        # we can surface age metrics and drive proactive refresh before
+        # Cloudflare expires it.
+        self.meta_file = Path(str(self.cookie_file) + ".meta.json")
+
+    def _load_meta(self) -> Dict[str, Any]:
         try:
+            if self.meta_file.exists():
+                with open(self.meta_file, 'r', encoding='utf-8') as f:
+                    return json.load(f) or {}
+        except Exception as e:
+            log.debug(f"Failed to read cookie meta {self.meta_file}: {e}")
+        return {}
+
+    def _write_meta(self, meta: Dict[str, Any]) -> None:
+        try:
+            with open(self.meta_file, 'w', encoding='utf-8') as f:
+                json.dump(meta, f, indent=2, ensure_ascii=False)
+        except Exception as e:
+            log.warning(f"Failed to write cookie meta {self.meta_file}: {e}")
+
+    def save_cookies(self, cookies: Dict[str, Any]) -> None:
+        """Save cookies to file, tracking cf_clearance issuance time."""
+        try:
+            # Update meta BEFORE write so a half-written cookies file can still
+            # be correlated with the last known issued_at on next load.
+            self._refresh_meta_for_save(cookies)
             with open(self.cookie_file, 'w', encoding='utf-8') as f:
                 json.dump(cookies, f, indent=2, ensure_ascii=False)
             log.info(f"Cookies saved to {self.cookie_file}")
         except Exception as e:
             log.error(f"Failed to save cookies: {e}")
-    
+
+    def _refresh_meta_for_save(self, cookies: Dict[str, Any]) -> None:
+        """Record cf_clearance issuance time only when the value actually changes.
+
+        Rewriting issued_at on every save (even when cf_clearance didn't
+        change) would make the TTL clock reset on unrelated cookie updates
+        and defeat the whole point of age tracking.
+        """
+        new_clearance = (cookies or {}).get('cf_clearance')
+        meta = self._load_meta()
+        prev_clearance = meta.get('cf_clearance_value')
+        if new_clearance and new_clearance != prev_clearance:
+            meta['cf_clearance_value'] = new_clearance
+            meta['cf_clearance_issued_at'] = int(time.time())
+            self._write_meta(meta)
+
+    def get_cf_clearance_age_seconds(self) -> Optional[int]:
+        """Return age in seconds of the currently tracked cf_clearance.
+
+        Returns None when either:
+          - no meta file exists (fresh install / legacy cookies.json)
+          - the stored cf_clearance value no longer matches what's on disk
+            (the source of truth shifted, age is unknown until next save)
+        """
+        meta = self._load_meta()
+        tracked_value = meta.get('cf_clearance_value')
+        issued_at = meta.get('cf_clearance_issued_at')
+        if not tracked_value or not issued_at:
+            return None
+        current = (self.load_cookies() or {}).get('cf_clearance')
+        if not current or current != tracked_value:
+            return None
+        return max(0, int(time.time()) - int(issued_at))
+
     def load_cookies(self) -> Dict[str, Any]:
         """Load cookies from file."""
         try:
@@ -48,6 +105,10 @@ class CookieManager:
             if self.cookie_file.exists():
                 self.cookie_file.unlink()
                 log.info("Cookies cleared")
+            # CF-7: keep meta in sync so a stale cf_clearance_issued_at can't
+            # linger and fool the next TTL check.
+            if self.meta_file.exists():
+                self.meta_file.unlink()
         except Exception as e:
             log.error(f"Failed to clear cookies: {e}")
     
