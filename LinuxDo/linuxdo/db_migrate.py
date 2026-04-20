@@ -6,6 +6,8 @@ import sqlite3
 from pathlib import Path
 from typing import List, Tuple
 
+import click
+
 from .config import cfg
 
 try:
@@ -290,4 +292,4 @@ def current_schema_version(db_path: str = None) -> dict:
 if __name__ == "__main__":
     # Run migrations
     result = run_migrations()
-    print(f"Migration result: {result}")
+    click.echo(f"Migration result: {result}")

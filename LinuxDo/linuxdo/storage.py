@@ -484,6 +484,58 @@ def fetch_drafted_posts(limit: int = 50) -> List[Tuple[int, Optional[int], str, 
             return []
 
 
+def get_ai_reply_metrics_since(since_epoch: int) -> Dict[str, Dict[str, int]]:
+    """Aggregate AI reply activity counts since ``since_epoch``.
+
+    D1a scaffolding entry point — used by ``scripts/ai_reply_metrics.py``
+    via the ``ai_reply_storage`` facade. Returns::
+
+        {
+          "decisions": {"drafted": N, "published": N, "skipped": N, ...},
+          "statuses":  {"replied": N, "failed": N, "skipped": N, ...},
+        }
+
+    ``decisions`` filters by ``ai_reply_decided_at`` (INTEGER epoch, set by
+    A2 decision writes). ``statuses`` filters by ``ai_reply_at`` (DATETIME
+    string set via ``CURRENT_TIMESTAMP``). The two columns move on different
+    events (draft generation vs. publish terminal), so both are needed for
+    D1 observation.
+
+    Missing keys are omitted (callers should ``.get(k, 0)``). SQL errors
+    log + return the partial or empty dict — never raise.
+    """
+    if not isinstance(since_epoch, int) or since_epoch < 0:
+        since_epoch = 0
+
+    result: Dict[str, Dict[str, int]] = {"decisions": {}, "statuses": {}}
+    with _get_connection() as conn:
+        try:
+            cur = conn.execute(
+                "SELECT ai_reply_decision AS k, COUNT(*) AS c FROM posts "
+                "WHERE ai_reply_decision IS NOT NULL "
+                "AND ai_reply_decided_at IS NOT NULL "
+                "AND ai_reply_decided_at >= ? "
+                "GROUP BY ai_reply_decision",
+                (int(since_epoch),),
+            )
+            for r in cur.fetchall():
+                result["decisions"][str(r["k"])] = int(r["c"])
+
+            cur = conn.execute(
+                "SELECT ai_reply_status AS k, COUNT(*) AS c FROM posts "
+                "WHERE ai_reply_status IS NOT NULL "
+                "AND ai_reply_at IS NOT NULL "
+                "AND ai_reply_at >= datetime(?, 'unixepoch') "
+                "GROUP BY ai_reply_status",
+                (int(since_epoch),),
+            )
+            for r in cur.fetchall():
+                result["statuses"][str(r["k"])] = int(r["c"])
+        except sqlite3.DatabaseError as e:
+            log.exception(f"Failed to aggregate AI reply metrics: {e}")
+    return result
+
+
 def fetch_posts_for_ai_reply(limit: Optional[int] = None) -> List[Tuple[int, str, str, int, Optional[int]]]:
     """Fetch posts that are candidates for AI reply (status='notified' and ai_reply_status is NULL)."""
     sql = """

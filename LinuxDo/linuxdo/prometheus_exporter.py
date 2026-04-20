@@ -174,6 +174,16 @@ class PrometheusMetrics:
             registry=self.registry
         )
 
+        # CF-7: surfaces age of the currently tracked cf_clearance cookie so
+        # operators can tell when a Cloudflare-triggered outage is imminent
+        # (age approaching TTL) vs. already-expired (age > TTL).
+        self.cf_clearance_age_seconds = Gauge(
+            'linuxdo_cf_clearance_age_seconds',
+            'Age of the currently tracked cf_clearance cookie (seconds). '
+            '-1 when unknown (no meta file / cookie rotated out of band).',
+            registry=self.registry
+        )
+
     def record_scrape_result(self, site: str, posts_count: int, duration: float, success: bool = True):
         """Record scraping operation result."""
         if not self.enabled:
@@ -259,6 +269,18 @@ class PrometheusMetrics:
         self.health_status.set(1 if healthy else 0)
         for component, status in component_statuses.items():
             self.component_health.labels(component=component).set(1 if status else 0)
+
+    def update_cf_clearance_age(self, age_seconds: Optional[int]) -> None:
+        """CF-7: push the current cf_clearance age so alerting can fire on
+        ``linuxdo_cf_clearance_age_seconds > threshold``.
+
+        Pass ``None`` when the cookie_manager can't determine age (no meta
+        file yet, cookie value drifted); the gauge is set to -1 to make the
+        "unknown" case visually distinct from "age = 0 seconds".
+        """
+        if not self.enabled:
+            return
+        self.cf_clearance_age_seconds.set(-1 if age_seconds is None else int(age_seconds))
 
 
 class MetricsHandler(BaseHTTPRequestHandler):

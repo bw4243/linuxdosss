@@ -10,6 +10,8 @@ import logging
 from typing import List, Tuple, Dict, Any
 from pathlib import Path
 
+import click
+
 try:
     from .config import cfg, Config
     from .structured_logging import get_logger
@@ -336,27 +338,27 @@ def run_preflight_checks(verbose: bool = True) -> Tuple[bool, List[PreflightChec
     all_passed = len(critical_failures) == 0
 
     if verbose:
-        print("\n" + "=" * 60)
-        print("PREFLIGHT CHECKS")
-        print("=" * 60)
+        click.echo("\n" + "=" * 60)
+        click.echo("PREFLIGHT CHECKS")
+        click.echo("=" * 60)
 
         for check in checks:
-            print(check)
+            click.echo(str(check))
 
-        print("=" * 60)
+        click.echo("=" * 60)
 
         if all_passed:
-            print("✅ All critical checks passed! Ready to run.")
+            click.echo("✅ All critical checks passed! Ready to run.")
         else:
-            print(f"❌ {len(critical_failures)} critical check(s) failed!")
-            print("\nPlease fix the errors above before running the application.")
+            click.echo(f"❌ {len(critical_failures)} critical check(s) failed!")
+            click.echo("\nPlease fix the errors above before running the application.")
 
         # Show warnings separately
         warnings = [c for c in checks if c.passed and c.severity == "warning"]
         if warnings:
-            print(f"\n⚠️  {len(warnings)} warning(s) detected (non-critical)")
+            click.echo(f"\n⚠️  {len(warnings)} warning(s) detected (non-critical)")
 
-        print("=" * 60 + "\n")
+        click.echo("=" * 60 + "\n")
 
     return all_passed, checks
 
@@ -367,7 +369,7 @@ def main():
         passed, checks = run_preflight_checks(verbose=True)
         sys.exit(0 if passed else 1)
     except Exception as e:
-        print(f"❌ Preflight checks crashed: {e}")
+        click.echo(f"❌ Preflight checks crashed: {e}")
         log.exception("Preflight checks failed with exception")
         sys.exit(2)
 

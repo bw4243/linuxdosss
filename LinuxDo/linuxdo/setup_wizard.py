@@ -5,6 +5,8 @@ import sys
 from pathlib import Path
 from typing import Optional
 
+import click
+
 from .config_validator import validate_config
 
 
@@ -18,7 +20,7 @@ def print_banner():
 ║  for first-time use.                                         ║
 ╚══════════════════════════════════════════════════════════════╝
 """
-    print(banner)
+    click.echo(banner)
 
 
 def get_input(prompt: str, default: Optional[str] = None, required: bool = True, non_interactive: bool = False) -> str:
@@ -33,7 +35,7 @@ def get_input(prompt: str, default: Optional[str] = None, required: bool = True,
     # In non-interactive mode, use default or fail if required and no default
     if non_interactive:
         if default:
-            print(f"{prompt}: {default} (auto-selected)")
+            click.echo(f"{prompt}: {default} (auto-selected)")
             return default
         elif not required:
             return ""
@@ -51,7 +53,7 @@ def get_input(prompt: str, default: Optional[str] = None, required: bool = True,
         except EOFError:
             # Handle EOF in non-interactive environments
             if default:
-                print(f"\n(Using default: {default})")
+                click.echo(f"\n(Using default: {default})")
                 return default
             elif not required:
                 return ""
@@ -62,7 +64,7 @@ def get_input(prompt: str, default: Optional[str] = None, required: bool = True,
             return default
         
         if not value and required:
-            print("❌ This field is required. Please enter a value.")
+            click.echo("❌ This field is required. Please enter a value.")
             continue
         
         return value
@@ -78,7 +80,7 @@ def get_yes_no(prompt: str, default: bool = True, non_interactive: bool = False)
     """
     if non_interactive:
         result = "yes" if default else "no"
-        print(f"{prompt}: {result} (auto-selected)")
+        click.echo(f"{prompt}: {result} (auto-selected)")
         return default
     
     default_str = "Y/n" if default else "y/N"
@@ -86,7 +88,7 @@ def get_yes_no(prompt: str, default: bool = True, non_interactive: bool = False)
         try:
             response = input(f"{prompt} [{default_str}]: ").strip().lower()
         except EOFError:
-            print(f"\n(Using default: {'yes' if default else 'no'})")
+            click.echo(f"\n(Using default: {'yes' if default else 'no'})")
             return default
         
         if not response:
@@ -97,17 +99,17 @@ def get_yes_no(prompt: str, default: bool = True, non_interactive: bool = False)
         elif response in ('n', 'no', '0', 'false'):
             return False
         else:
-            print("❌ Please enter 'y' for yes or 'n' for no.")
+            click.echo("❌ Please enter 'y' for yes or 'n' for no.")
 
 
 def validate_api_key(api_key: str) -> bool:
     """Validate API key format."""
     if len(api_key) < 20:
-        print("❌ API key seems too short. Please check and try again.")
+        click.echo("❌ API key seems too short. Please check and try again.")
         return False
     
     if api_key.lower().startswith(('your_', 'test_', 'fake_', 'placeholder')):
-        print("❌ This appears to be a placeholder key. Please enter your actual API key.")
+        click.echo("❌ This appears to be a placeholder key. Please enter your actual API key.")
         return False
     
     return True
@@ -116,11 +118,11 @@ def validate_api_key(api_key: str) -> bool:
 def validate_webhook_url(url: str) -> bool:
     """Validate webhook URL format."""
     if not url.startswith('https://'):
-        print("❌ Webhook URL must start with 'https://'")
+        click.echo("❌ Webhook URL must start with 'https://'")
         return False
     
     if 'qyapi.weixin.qq.com' not in url:
-        print("⚠️  This doesn't look like a WeChat webhook URL. Are you sure it's correct?")
+        click.echo("⚠️  This doesn't look like a WeChat webhook URL. Are you sure it's correct?")
         return get_yes_no("Continue anyway?", default=False)
     
     return True
@@ -128,22 +130,22 @@ def validate_webhook_url(url: str) -> bool:
 
 def setup_environment_file():
     """Create .env file with user configuration."""
-    print("\n📝 Setting up configuration...")
+    click.echo("\n📝 Setting up configuration...")
     
     # Check if .env already exists
     env_path = Path(".env")
     if env_path.exists():
-        print(f"⚠️  Configuration file {env_path} already exists.")
+        click.echo(f"⚠️  Configuration file {env_path} already exists.")
         if not get_yes_no("Do you want to overwrite it?", default=False):
-            print("Setup cancelled.")
+            click.echo("Setup cancelled.")
             return False
     
     # Collect configuration
     config = {}
     
-    print("\n🔑 API Configuration:")
-    print("You'll need a Google AI Studio API key for content analysis.")
-    print("Get one at: https://makersuite.google.com/app/apikey")
+    click.echo("\n🔑 API Configuration:")
+    click.echo("You'll need a Google AI Studio API key for content analysis.")
+    click.echo("Get one at: https://makersuite.google.com/app/apikey")
     
     while True:
         api_key = get_input("Google AI Studio API Key", required=True)
@@ -151,9 +153,9 @@ def setup_environment_file():
             config['GOOGLE_API_KEY'] = api_key
             break
     
-    print("\n📢 Notification Configuration:")
-    print("You'll need a WeChat Work webhook URL for notifications.")
-    print("Create one in your WeChat Work group settings.")
+    click.echo("\n📢 Notification Configuration:")
+    click.echo("You'll need a WeChat Work webhook URL for notifications.")
+    click.echo("Create one in your WeChat Work group settings.")
     
     while True:
         webhook = get_input("WeChat Webhook URL", required=True)
@@ -161,7 +163,7 @@ def setup_environment_file():
             config['WECHAT_WEBHOOK'] = webhook
             break
     
-    print("\n🎯 Content Filtering:")
+    click.echo("\n🎯 Content Filtering:")
     interest_prompt = get_input(
         "What topics are you interested in?",
         default="关于AI、云服务器、高性价比技术工具的话题"
@@ -174,7 +176,7 @@ def setup_environment_file():
     )
     config['RELEVANCE_THRESHOLD'] = threshold
     
-    print("\n⚙️  System Configuration:")
+    click.echo("\n⚙️  System Configuration:")
     headless = get_yes_no("Run browser in headless mode? (recommended for servers)", default=True)
     config['HEADLESS'] = 'true' if headless else 'false'
     
@@ -219,53 +221,53 @@ def setup_environment_file():
             f.write("MAX_RETRIES=3\n")
             f.write("BASE_BACKOFF_SECONDS=1.5\n")
         
-        print(f"✅ Configuration saved to {env_path}")
+        click.echo(f"✅ Configuration saved to {env_path}")
         return True
         
     except Exception as e:
-        print(f"❌ Failed to save configuration: {e}")
+        click.echo(f"❌ Failed to save configuration: {e}")
         return False
 
 
 def validate_setup():
     """Validate the setup configuration."""
-    print("\n🔍 Validating configuration...")
+    click.echo("\n🔍 Validating configuration...")
     
     try:
         result = validate_config()
         
         if result['valid']:
-            print("✅ Configuration is valid!")
+            click.echo("✅ Configuration is valid!")
             return True
         else:
-            print("❌ Configuration validation failed:")
+            click.echo("❌ Configuration validation failed:")
             for error in result['errors']:
-                print(f"   • {error}")
+                click.echo(f"   • {error}")
             
             if result['warnings']:
-                print("\n⚠️  Warnings:")
+                click.echo("\n⚠️  Warnings:")
                 for warning in result['warnings']:
-                    print(f"   • {warning}")
+                    click.echo(f"   • {warning}")
             
             return False
             
     except Exception as e:
-        print(f"❌ Validation failed: {e}")
+        click.echo(f"❌ Validation failed: {e}")
         return False
 
 
 def setup_directories():
     """Create necessary directories."""
-    print("\n📁 Creating directories...")
+    click.echo("\n📁 Creating directories...")
     
     directories = ['./data', './user_data', './logs']
     
     for directory in directories:
         try:
             Path(directory).mkdir(parents=True, exist_ok=True)
-            print(f"✅ Created {directory}")
+            click.echo(f"✅ Created {directory}")
         except Exception as e:
-            print(f"❌ Failed to create {directory}: {e}")
+            click.echo(f"❌ Failed to create {directory}: {e}")
             return False
     
     return True
@@ -292,7 +294,7 @@ Next steps:
 
 For more information, see the README.md file.
 """
-    print(next_steps)
+    click.echo(next_steps)
 
 
 def run_setup_wizard():
@@ -302,31 +304,31 @@ def run_setup_wizard():
         
         # Check if already configured
         if Path(".env").exists():
-            print("🔍 Existing configuration detected.")
+            click.echo("🔍 Existing configuration detected.")
             if not get_yes_no("Do you want to run the setup wizard anyway?", default=False):
-                print("Setup cancelled.")
+                click.echo("Setup cancelled.")
                 return
         
         # Setup steps
         if not setup_directories():
-            print("❌ Failed to create directories. Setup aborted.")
+            click.echo("❌ Failed to create directories. Setup aborted.")
             return
         
         if not setup_environment_file():
-            print("❌ Failed to create configuration. Setup aborted.")
+            click.echo("❌ Failed to create configuration. Setup aborted.")
             return
         
         if not validate_setup():
-            print("❌ Configuration validation failed. Please check your settings.")
+            click.echo("❌ Configuration validation failed. Please check your settings.")
             return
         
         print_next_steps()
         
     except KeyboardInterrupt:
-        print("\n\n❌ Setup cancelled by user.")
+        click.echo("\n\n❌ Setup cancelled by user.")
         sys.exit(1)
     except Exception as e:
-        print(f"\n❌ Setup failed with error: {e}")
+        click.echo(f"\n❌ Setup failed with error: {e}")
         sys.exit(1)
 
 

@@ -6,6 +6,8 @@ import time
 from typing import Dict, List, Any, Optional
 from dataclasses import asdict
 
+import click
+
 from .sites import BaseSite, LinuxDoSite, Zuanke8Site, XianbaoSite, Post
 from . import storage
 from .analyzer import analyze_titles
@@ -110,12 +112,12 @@ class MultiSiteManager:
                         else:
                             # 新站点配置
                             default_configs[site_name] = config
-                print(f"Loaded site configs from {config_file}")
+                click.echo(f"Loaded site configs from {config_file}")
             except Exception as e:
-                print(f"Error loading site configs from {config_file}: {e}")
-                print("Using default configurations")
+                click.echo(f"Error loading site configs from {config_file}: {e}")
+                click.echo("Using default configurations")
         else:
-            print(f"Config file {config_file} not found, using default configurations")
+            click.echo(f"Config file {config_file} not found, using default configurations")
 
         # 初始化站点实例
         for site_name, config in default_configs.items():
@@ -128,9 +130,9 @@ class MultiSiteManager:
                     elif site_name == 'xianbao':
                         self.sites[site_name] = XianbaoSite(config)
                     else:
-                        print(f"Unknown site: {site_name}")
+                        click.echo(f"Unknown site: {site_name}")
                 except Exception as e:
-                    print(f"Error initializing site {site_name}: {e}")
+                    click.echo(f"Error initializing site {site_name}: {e}")
     
     def run_all_sites(self) -> Dict[str, Any]:
         """运行所有启用站点的监控."""
@@ -138,7 +140,7 @@ class MultiSiteManager:
         total_start_time = time.time()
         
         for site_name, site in self.sites.items():
-            print(f"Processing site: {site_name}")
+            click.echo(f"Processing site: {site_name}")
             try:
                 result = self._process_site(site)
                 results[site_name] = result
@@ -148,7 +150,7 @@ class MultiSiteManager:
                     self._print_zuanke8_summary(result)
                     
             except Exception as e:
-                print(f"Error processing site {site_name}: {e}")
+                click.echo(f"Error processing site {site_name}: {e}")
                 results[site_name] = {'error': str(e)}
         
         # 添加总体统计
@@ -165,40 +167,40 @@ class MultiSiteManager:
     def _print_zuanke8_summary(self, result: Dict[str, Any]):
         """打印赚客吧处理摘要."""
         try:
-            print(f"\n=== 赚客吧监控摘要 ===")
-            print(f"登录状态: {'✓' if result.get('login_status') else '✗'}")
-            print(f"处理时间: {result.get('processing_time', 0):.2f}秒")
-            print(f"新帖子: {result.get('new_posts', 0)}")
-            print(f"分析帖子: {result.get('analyzed_posts', 0)}")
-            print(f"推送帖子: {result.get('notified_posts', 0)}")
+            click.echo(f"\n=== 赚客吧监控摘要 ===")
+            click.echo(f"登录状态: {'✓' if result.get('login_status') else '✗'}")
+            click.echo(f"处理时间: {result.get('processing_time', 0):.2f}秒")
+            click.echo(f"新帖子: {result.get('new_posts', 0)}")
+            click.echo(f"分析帖子: {result.get('analyzed_posts', 0)}")
+            click.echo(f"推送帖子: {result.get('notified_posts', 0)}")
             
             if 'categories' in result:
-                print(f"分类统计:")
+                click.echo(f"分类统计:")
                 for category, count in result['categories'].items():
                     if count > 0:
-                        print(f"  {category}: {count}")
+                        click.echo(f"  {category}: {count}")
             
             if 'urgency_levels' in result:
-                print(f"紧急程度:")
+                click.echo(f"紧急程度:")
                 for level, count in result['urgency_levels'].items():
                     if count > 0:
-                        print(f"  {level}: {count}")
+                        click.echo(f"  {level}: {count}")
             
             if result.get('average_score', 0) > 0:
-                print(f"平均评分: {result['average_score']}")
+                click.echo(f"平均评分: {result['average_score']}")
             
             if result.get('forums_processed'):
-                print(f"处理板块: {', '.join(result['forums_processed'])}")
+                click.echo(f"处理板块: {', '.join(result['forums_processed'])}")
             
             if result.get('errors'):
-                print(f"错误: {len(result['errors'])}")
+                click.echo(f"错误: {len(result['errors'])}")
                 for error in result['errors'][:3]:  # 只显示前3个错误
-                    print(f"  - {error}")
+                    click.echo(f"  - {error}")
             
-            print("=" * 25)
+            click.echo("=" * 25)
             
         except Exception as e:
-            print(f"Error printing Zuanke8 summary: {e}")
+            click.echo(f"Error printing Zuanke8 summary: {e}")
     
     def _process_site(self, site: BaseSite) -> Dict[str, Any]:
         """处理单个站点."""
@@ -244,7 +246,7 @@ class MultiSiteManager:
             # 1. 获取最新帖子
             max_posts = site.config.get('max_posts_per_run', 50)
             posts = site.get_latest_posts(max_posts)
-            print(f"Fetched {len(posts)} posts from {site.site_name}")
+            click.echo(f"Fetched {len(posts)} posts from {site.site_name}")
             
             # 记录赚客吧处理的板块信息
             if site.site_name == 'zuanke8':
@@ -285,7 +287,7 @@ class MultiSiteManager:
             result['new_posts'] = len(new_posts)
             
             if not new_posts:
-                print(f"No new posts found for {site.site_name}")
+                click.echo(f"No new posts found for {site.site_name}")
                 result['processing_time'] = time.time() - start_time
                 return result
             
@@ -308,7 +310,7 @@ class MultiSiteManager:
             
         except Exception as e:
             error_msg = f"Error processing {site.site_name}: {e}"
-            print(error_msg)
+            click.echo(error_msg)
             result['errors'].append(error_msg)
         finally:
             result['processing_time'] = time.time() - start_time
@@ -351,7 +353,7 @@ class MultiSiteManager:
             
         except Exception as e:
             # 当 AI 分析不可用（例如缺少 GOOGLE_API_KEY 或网络错误）时，回退到关键词匹配，避免整条链路无结果
-            print(f"Error analyzing posts, fallback to keyword filter: {e}")
+            click.echo(f"Error analyzing posts, fallback to keyword filter: {e}")
             try:
                 keywords = site.get_ai_keywords() if hasattr(site, 'get_ai_keywords') else []
                 if not keywords:
@@ -393,7 +395,7 @@ class MultiSiteManager:
                 storage.update_status_by_url(post.url, 'notified', site=site.site_name)
                 notified_count += 1
             except Exception as e:
-                print(f"Error updating post status {post.url}: {e}")
+                click.echo(f"Error updating post status {post.url}: {e}")
         
         # 发送一条汇总通知（如果启用）
         if cfg.enable_summary_notification and notified_count > 0:
@@ -405,7 +407,7 @@ class MultiSiteManager:
                     site_names=[site.site_name]
                 )
             except Exception as e:
-                print(f"Error sending summary notification: {e}")
+                click.echo(f"Error sending summary notification: {e}")
         
         return notified_count
     
@@ -444,7 +446,7 @@ class MultiSiteManager:
                 return process_method(lottery_posts, site)
 
         except Exception as e:
-            print(f"Error handling AI replies: {e}")
+            click.echo(f"Error handling AI replies: {e}")
             import traceback
             traceback.print_exc()
             return 0
@@ -526,12 +528,12 @@ class MultiSiteManager:
             if analysis_results:
                 result['average_score'] = round(total_score / len(analysis_results), 2)
             
-            print(f"Zuanke8 statistics: {relevant_count} relevant posts, "
+            click.echo(f"Zuanke8 statistics: {relevant_count} relevant posts, "
                   f"avg score: {result['average_score']}, "
                   f"categories: {dict(result['categories'])}")
                   
         except Exception as e:
-            print(f"Error collecting Zuanke8 statistics: {e}")
+            click.echo(f"Error collecting Zuanke8 statistics: {e}")
     
     def get_zuanke8_report(self) -> Dict[str, Any]:
         """获取赚客吧专门的运行报告."""
@@ -620,15 +622,15 @@ class MultiSiteManager:
                     elif site_name == 'xianbao':
                         self.sites[site_name] = XianbaoSite(config)
                     else:
-                        print(f"Warning: Unknown site type for {site_name}, site class not initialized")
+                        click.echo(f"Warning: Unknown site type for {site_name}, site class not initialized")
                 except Exception as e:
-                    print(f"Warning: Failed to initialize site {site_name}: {e}")
+                    click.echo(f"Warning: Failed to initialize site {site_name}: {e}")
             
-            print(f"Successfully added site: {site_name}")
+            click.echo(f"Successfully added site: {site_name}")
             return True
             
         except Exception as e:
-            print(f"Error adding site {site_name}: {e}")
+            click.echo(f"Error adding site {site_name}: {e}")
             return False
     
     def run_single_site(self, site_name: str) -> Dict[str, Any]:
@@ -637,7 +639,7 @@ class MultiSiteManager:
             return {'error': f'Site {site_name} not found or not enabled'}
         
         site = self.sites[site_name]
-        print(f"Processing single site: {site_name}")
+        click.echo(f"Processing single site: {site_name}")
         
         try:
             result = self._process_site(site)
@@ -650,7 +652,7 @@ class MultiSiteManager:
             
         except Exception as e:
             error_msg = f"Error processing site {site_name}: {e}"
-            print(error_msg)
+            click.echo(error_msg)
             return {site_name: {'error': error_msg}}
     
     def remove_site(self, site_name: str, delete_from_config: bool = True) -> bool:
@@ -667,7 +669,7 @@ class MultiSiteManager:
             # 从内存中移除
             if site_name in self.sites:
                 del self.sites[site_name]
-                print(f"Removed site {site_name} from memory")
+                click.echo(f"Removed site {site_name} from memory")
             
             # 从配置文件中删除
             if delete_from_config:
@@ -684,12 +686,12 @@ class MultiSiteManager:
                         with open(config_file, 'w', encoding='utf-8') as f:
                             json.dump(file_configs, f, indent=2, ensure_ascii=False)
                         
-                        print(f"Removed site {site_name} from configuration file")
+                        click.echo(f"Removed site {site_name} from configuration file")
             
             return True
             
         except Exception as e:
-            print(f"Error removing site {site_name}: {e}")
+            click.echo(f"Error removing site {site_name}: {e}")
             return False
 
     # ===== 配置管理API（用于Web界面） =====
@@ -712,7 +714,7 @@ class MultiSiteManager:
                         else:
                             all_configs[site_name] = config
             except Exception as e:
-                print(f"Error reading config file: {e}")
+                click.echo(f"Error reading config file: {e}")
 
         return all_configs
 
@@ -744,11 +746,11 @@ class MultiSiteManager:
             with open(config_file, 'w', encoding='utf-8') as f:
                 json.dump(file_configs, f, indent=2, ensure_ascii=False)
 
-            print(f"Updated config for site: {site_name}")
+            click.echo(f"Updated config for site: {site_name}")
             return True
 
         except Exception as e:
-            print(f"Error updating site config: {e}")
+            click.echo(f"Error updating site config: {e}")
             return False
 
     def save_all_site_configs(self, configs: Dict[str, Any]) -> bool:
@@ -760,11 +762,11 @@ class MultiSiteManager:
             with open(config_file, 'w', encoding='utf-8') as f:
                 json.dump(configs, f, indent=2, ensure_ascii=False)
 
-            print(f"Saved all site configs to {config_file}")
+            click.echo(f"Saved all site configs to {config_file}")
             return True
 
         except Exception as e:
-            print(f"Error saving site configs: {e}")
+            click.echo(f"Error saving site configs: {e}")
             return False
 
     def reload_configs(self) -> bool:
@@ -776,9 +778,9 @@ class MultiSiteManager:
             # 重新加载配置
             self._load_site_configs()
 
-            print("Reloaded site configurations")
+            click.echo("Reloaded site configurations")
             return True
 
         except Exception as e:
-            print(f"Error reloading configs: {e}")
+            click.echo(f"Error reloading configs: {e}")
             return False

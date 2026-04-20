@@ -48,45 +48,47 @@ class TestReplyDataPreparation:
         """Test typing duration calculation for short content (50 chars)."""
         content = "x" * 50
         data = reply_publisher._prepare_reply_data(123, content)
-        
-        # Formula: 50 * 20 + 1000 = 2000ms
+
+        # Randomized formula: 50 * uniform(15,28) + uniform(800,1500), then
+        # * uniform(1.0,1.3), floor 1000, cap 60000. Expected range ≈ 1500-3800ms.
         assert 'typing_duration_msecs' in data
-        assert 1900 <= data['typing_duration_msecs'] <= 2100
-        
+        assert 1000 <= data['typing_duration_msecs'] <= 4000
+
     def test_typing_duration_medium_content(self, reply_publisher):
         """Test typing duration calculation for medium content (200 chars)."""
         content = "x" * 200
         data = reply_publisher._prepare_reply_data(123, content)
-        
-        # Formula: 200 * 20 + 1000 = 5000ms
-        assert 4900 <= data['typing_duration_msecs'] <= 5100
-        
+
+        # Expected range ≈ 3800-9300ms with randomized formula.
+        assert 3500 <= data['typing_duration_msecs'] <= 9500
+
     def test_typing_duration_long_content(self, reply_publisher):
         """Test typing duration calculation for long content (1000 chars)."""
         content = "x" * 1000
         data = reply_publisher._prepare_reply_data(123, content)
-        
-        # Formula: 1000 * 20 + 1000 = 21000ms
-        assert 20900 <= data['typing_duration_msecs'] <= 21100
-        
+
+        # Expected range ≈ 15800-38400ms with randomized formula.
+        assert 15000 <= data['typing_duration_msecs'] <= 40000
+
     def test_typing_duration_max_cap(self, reply_publisher):
         """Test typing duration is capped at 60 seconds."""
-        content = "x" * 5000  # Would be 101 seconds without cap
+        content = "x" * 5000  # Would easily exceed 60s without cap
         data = reply_publisher._prepare_reply_data(123, content)
-        
+
         # Should be capped at 60000ms
         assert data['typing_duration_msecs'] <= 60000
-        
+
     def test_composer_duration_longer_than_typing(self, reply_publisher):
         """Test composer duration is always longer than typing duration."""
         content = "Test content for duration calculation"
         data = reply_publisher._prepare_reply_data(123, content)
-        
+
         typing = data['typing_duration_msecs']
         composer = data['composer_open_duration_msecs']
-        
+
         assert composer > typing
-        assert composer - typing >= 2000  # At least 2 seconds longer
+        # composer = typing + randint(1500, 3500)
+        assert 1500 <= (composer - typing) <= 3500
         
     def test_required_fields_present(self, reply_publisher):
         """Test all required fields from serializedFieldsForCreate are present."""
@@ -441,18 +443,20 @@ class TestTypingDurationRealism:
     
     def test_typing_speed_is_realistic(self, reply_publisher):
         """Test that calculated typing speed falls within human range."""
-        # Human typing speed: 40-60 words/min = 200-300 chars/min
-        # That's 3.3-5 chars/sec or 200-300ms per character
-        # Our formula uses 20ms/char which is 50 chars/sec = 3000 chars/min (fast but realistic)
-        
+        # Randomized cadence: 15-28 ms/char + 800-1500 ms base + 1.0-1.3x
+        # edit factor. For 100 chars that maps to effective speeds roughly
+        # 18-44 chars/sec once the composer-warmup + edit tail bake in —
+        # slower than raw typing but consistent with humans who pause and
+        # revise. The 30-70 cap in the old assertion was for the fixed
+        # formula (20 ms/char, no edit tail) and doesn't apply anymore.
+
         content_100_chars = "x" * 100
         data = reply_publisher._prepare_reply_data(123, content_100_chars)
-        
+
         typing_duration = data['typing_duration_msecs']
         chars_per_second = (100 / (typing_duration / 1000))
-        
-        # Should be between 30-70 chars/sec (realistic human range for typing speed)
-        assert 30 <= chars_per_second <= 70
+
+        assert 15 <= chars_per_second <= 70
         
     def test_short_messages_have_minimum_duration(self, reply_publisher):
         """Test that even short messages have realistic minimum duration."""
@@ -466,9 +470,49 @@ class TestTypingDurationRealism:
         """Test that very long messages are capped at reasonable maximum."""
         long_content = "x" * 10000  # Extremely long
         data = reply_publisher._prepare_reply_data(123, long_content)
-        
+
         # Should be capped at 60 seconds
         assert data['typing_duration_msecs'] <= 60000
+
+    def test_typing_duration_is_randomized_across_calls(self, reply_publisher):
+        """Same content across many calls must produce a wide distribution.
+
+        A deterministic formula hands Discourse a bot signal for free: every
+        reply of the same length reports the same typingTime. After the CF-6
+        change we pull per_char_ms, base_ms, and edit_factor from independent
+        uniform distributions on each call, so 100 runs at a fixed length
+        should land on many distinct values.
+        """
+        content = "x" * 100
+        durations = [
+            reply_publisher._prepare_reply_data(123, content)['typing_duration_msecs']
+            for _ in range(100)
+        ]
+        # Well over half should be distinct — random.uniform draws floats
+        # that int() rounds to integer ms, so collisions are possible but rare.
+        assert len(set(durations)) > 50
+        # All values respect the [1000, 60000] contract
+        assert all(1000 <= d <= 60000 for d in durations)
+
+    def test_composer_duration_is_randomized_across_calls(self, reply_publisher):
+        """Composer tail (thinking/reviewing window) must also jitter."""
+        content = "y" * 50
+        gaps = [
+            (lambda d: d['composer_open_duration_msecs'] - d['typing_duration_msecs'])(
+                reply_publisher._prepare_reply_data(123, content)
+            )
+            for _ in range(50)
+        ]
+        assert len(set(gaps)) > 20
+        assert all(1500 <= g <= 3500 for g in gaps)
+
+    def test_retry_tunables_sourced_from_config(self, reply_publisher):
+        """CF-8: max_retries / base_backoff / max_backoff come from cfg so
+        the hardcoded 30s cap is gone and operators can tune via env."""
+        from linuxdo.config import cfg as live_cfg
+        assert reply_publisher.max_retries == live_cfg.reply_retry_max_attempts
+        assert reply_publisher.base_backoff == live_cfg.reply_retry_base_backoff_seconds
+        assert reply_publisher.max_backoff == live_cfg.reply_retry_max_backoff_seconds
 
 
 class TestBackwardCompatibility:

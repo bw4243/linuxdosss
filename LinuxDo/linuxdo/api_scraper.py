@@ -16,6 +16,7 @@ from .config import cfg
 from .validators import sanitize_title, validate_url, ValidationError, validate_batch_size
 from .cookie_manager import CookieManager
 from .monitor_source_parser import MonitorSource, EndpointCandidate, build_candidate_urls
+from .ai_reply_errors import CloudflareChallengeError
 
 try:
     from .structured_logging import get_logger, log_scraping_result
@@ -66,11 +67,11 @@ class LinuxDoAPIClient:
         self.cookies = self.cookie_manager.load_cookies()
         self.csrf_token = None
         
-        # Circuit breaker state for rate limiting
+        # Circuit breaker state for rate limiting (CF-8: thresholds from cfg).
         self._circuit_breaker_failures = 0
         self._circuit_breaker_opened_at = None
-        self._circuit_breaker_threshold = 3  # Open after 3 consecutive failures
-        self._circuit_breaker_timeout = 300  # 5 minutes cooldown
+        self._circuit_breaker_threshold = cfg.circuit_breaker_threshold
+        self._circuit_breaker_timeout = cfg.circuit_breaker_timeout_seconds
         
     def _create_session(self) -> requests.Session:
         """Create a new curl_cffi session with proper configuration."""
@@ -131,6 +132,48 @@ class LinuxDoAPIClient:
                     previous_failures=self._circuit_breaker_failures)
             self._circuit_breaker_failures = 0
             self._circuit_breaker_opened_at = None
+
+    def _maybe_proactive_refresh(self) -> None:
+        """CF-7: refresh cf_clearance when it's close to Cloudflare's expiry.
+
+        No-op unless all gates agree: TTL > 0, auto-refresh enabled, clearance
+        age is known and exceeds TTL. Silent on CDP failure — the regular
+        request path will surface a CloudflareChallengeError if the stale
+        clearance actually returns a 403 (CF-4 codepath).
+        """
+        ttl = getattr(cfg, 'cf_clearance_ttl_seconds', 0)
+        if not ttl or not getattr(cfg, 'auto_refresh_cookies', True):
+            return
+        age = self.cookie_manager.get_cf_clearance_age_seconds()
+        if age is None or age < ttl:
+            return
+        log.info(
+            "Proactively refreshing cf_clearance before TTL expiry",
+            age_seconds=age,
+            ttl_seconds=ttl,
+        )
+        try:
+            self._refresh_cookies_via_cdp()
+        except Exception as e:
+            # Non-fatal: if CDP fails here, the reactive path on 403 still
+            # runs. We just logged that we tried.
+            log.debug(f"Proactive CDP refresh raised: {e}")
+
+    @staticmethod
+    def _derive_impersonate_from_ua(user_agent: str) -> str:
+        """Pick a curl_cffi impersonate token that matches the User-Agent.
+
+        Parses ``Chrome/<N>`` out of the UA and returns ``f"chrome{N}"``. Falls
+        back to ``chrome120`` when the UA lacks a Chrome version (e.g. Firefox,
+        blank string). Unsupported versions are handled downstream by the
+        existing exception-handler fallback loop.
+        """
+        if not user_agent:
+            return 'chrome120'
+        match = re.search(r'Chrome/(\d+)', user_agent)
+        if match:
+            return f"chrome{match.group(1)}"
+        return 'chrome120'
     
     def _make_request(self, method: str, url: str, **kwargs) -> requests.Response:
         """Make HTTP request with curl_cffi and proper error handling."""
@@ -144,7 +187,13 @@ class LinuxDoAPIClient:
                 def raise_for_status(self):
                     pass
             return CircuitBreakerResponse()
-        
+
+        # CF-7: proactively refresh cf_clearance before it expires so daemons
+        # don't discover the expiry via a 403 mid-operation. Guarded by
+        # CF_CLEARANCE_TTL_SECONDS (0 disables), AUTO_REFRESH_COOKIES (master
+        # switch from CF-4), and the circuit breaker.
+        self._maybe_proactive_refresh()
+
         if not self.session:
             self.session = self._create_session()
             
@@ -160,13 +209,16 @@ class LinuxDoAPIClient:
         kwargs['headers'] = headers
         kwargs['cookies'] = self.cookies
         kwargs['timeout'] = cfg.nav_timeout_ms / 1000
-        # Allow overriding impersonation to match how cf_clearance was minted
-        try:
-            imp = os.getenv('CURL_IMPERSONATE', 'chrome120')
-        except Exception:
-            imp = 'chrome120'
+        # Impersonate selection: env override > UA-derived > stable fallback.
+        # Keeping TLS/JA3 fingerprint aligned with the UA string is what
+        # Cloudflare Bot Management scores against — drift gives it a free signal.
+        env_imp = os.getenv('CURL_IMPERSONATE')
+        if env_imp:
+            imp = env_imp
+        else:
+            imp = self._derive_impersonate_from_ua(headers.get('User-Agent', ''))
         if imp:
-            kwargs['impersonate'] = imp  # Important for Cloudflare bypass
+            kwargs['impersonate'] = imp
         
         try:
             response = self.session.request(method, url, **kwargs)
@@ -188,21 +240,62 @@ class LinuxDoAPIClient:
                 # Save updated cookies
                 self.cookie_manager.save_cookies(self.cookies)
 
-            # Auto-refresh via CDP on 401/403 (Cloudflare/expired cookies)
+            # Auto-refresh via CDP on 401/403 (Cloudflare/expired cookies).
+            # CF-4: when AUTO_REFRESH_COOKIES=false or the CDP path is
+            # unavailable (Docker / CI / no local Chrome), raise
+            # CloudflareChallengeError with actionable guidance instead of
+            # returning an opaque 403 to the caller.
             if response.status_code in (401, 403):
                 self._record_failure(response.status_code)
-                
-                # Try CDP refresh if not in cooldown
-                if not self._check_circuit_breaker() and self._refresh_cookies_via_cdp():
+
+                refreshed = False
+                if cfg.auto_refresh_cookies and not self._check_circuit_breaker():
+                    refreshed = self._refresh_cookies_via_cdp()
+
+                if refreshed:
                     # Retry once with refreshed cookies
                     kwargs['cookies'] = self.cookies
                     response2 = self.session.request(method, url, **kwargs)
-                    
+
                     # Check if retry succeeded
                     if response2.status_code < 400:
                         self._record_success()
-                    
+                        return response2
+
+                    # CDP may have refreshed cookies but the target can still
+                    # answer with a fresh challenge page (e.g. stale browser
+                    # profile, challenge not solved yet, or write-path requires
+                    # a stronger clearance than the read-path). Surface that as
+                    # the same actionable exception instead of leaking a second
+                    # opaque 403 to callers.
+                    if self.is_cloudflare_challenge(response2):
+                        base = self.base_url.rstrip('/')
+                        raise CloudflareChallengeError(
+                            (
+                                f"Cloudflare challenge persisted after CDP refresh at {url}. "
+                                f"Open {base}/challenge in a browser to clear it, "
+                                f"then retry the operation."
+                            ),
+                            status_code=response2.status_code,
+                        )
+
                     return response2
+
+                # No refresh happened: either disabled, in cooldown, or CDP
+                # failed. If the original response is a CF challenge, surface
+                # it so the caller (and the user) knows a manual step is
+                # required instead of seeing an "unknown" 403.
+                if self.is_cloudflare_challenge(response):
+                    base = self.base_url.rstrip('/')
+                    msg = (
+                        f"Cloudflare challenge detected at {url}. "
+                        f"Open {base}/challenge in a browser to clear it, "
+                        f"or set CHROME_REMOTE_DEBUGGING_PORT=9222 on a host "
+                        f"with Chrome so CDP refresh can run."
+                    )
+                    if not cfg.auto_refresh_cookies:
+                        msg += " (AUTO_REFRESH_COOKIES=false — CDP path skipped.)"
+                    raise CloudflareChallengeError(msg, status_code=response.status_code)
             elif response.status_code == 429:
                 # Rate limited
                 self._record_failure(429)
@@ -352,13 +445,47 @@ class LinuxDoAPIClient:
 
         return None
     
+    def has_valid_auth_cookies(self, require_cf_clearance: bool = False) -> bool:
+        """Return True when current cookies satisfy the authentication gate.
+
+        Always verifies both ``_t`` and ``_forum_session``. When
+        ``require_cf_clearance`` is True, additionally requires
+        ``cf_clearance`` for write-flow safety.
+        """
+        cookies = self.cookies or {}
+        if not (cookies.get('_t') and cookies.get('_forum_session')):
+            return False
+        if require_cf_clearance and not cookies.get('cf_clearance'):
+            return False
+        return True
+
+    def is_cloudflare_challenge(self, response) -> bool:
+        """Return True when the response indicates a Cloudflare challenge.
+
+        Primary signal: ``cf-mitigated: challenge`` response header.
+        Fallback: HTTP 403 with challenge/cloudflare markers in the body
+        (CF occasionally omits the header on HTML challenge pages).
+        """
+        try:
+            headers = getattr(response, 'headers', {}) or {}
+            if str(headers.get('cf-mitigated', '')).lower() == 'challenge':
+                return True
+            if getattr(response, 'status_code', None) == 403:
+                body = (getattr(response, 'text', '') or '')[:4000].lower()
+                if any(m in body for m in ('challenge', 'cloudflare', 'attention required')):
+                    return True
+        except Exception:
+            return False
+        return False
+
     def check_login_status(self, require_cf_clearance: bool = False) -> bool:
         """Check if user is logged in.
 
         Primary: /session/current.json (if available) indicates login with user info.
         Fallbacks: if endpoint is missing (404) or blocked, rely on presence of
-        both '_t' and '_forum_session' cookies. Missing ``cf_clearance`` alone
-        must not invalidate an otherwise authenticated session.
+        both '_t' and '_forum_session' cookies. For write flows
+        (``require_cf_clearance=True``), ``cf_clearance`` is also required; missing
+        it short-circuits to False regardless of ``/session/current.json`` status.
         """
         has_core_auth = self.has_valid_auth_cookies(require_cf_clearance=False)
         if not has_core_auth:
@@ -366,7 +493,8 @@ class LinuxDoAPIClient:
             return False
 
         if require_cf_clearance and not (self.cookies or {}).get('cf_clearance'):
-            log.info("未检测到 cf_clearance，但仍继续通过 session/current.json 与现有恢复逻辑验证登录状态")
+            log.warning("Missing cf_clearance for write-flow login check; refusing write readiness")
+            return False
         try:
             session_url = urljoin(self.base_url.rstrip('/') + '/', 'session/current.json')
             headers = {
@@ -386,7 +514,10 @@ class LinuxDoAPIClient:
                 except Exception:
                     pass
                 # 200 但无用户字段，视为未登录
-                return has_core_auth
+                log.warning(
+                    "session/current.json returned 200 without user fields; treating as anonymous"
+                )
+                return False
 
             # 若 404 或其他非 200，很多站未开放该端点；退回按 cookie 判断
             if response.status_code in (401, 403):

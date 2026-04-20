@@ -101,6 +101,17 @@ def _print_config_summary(config: 'Config', environment: str) -> None:
             summary_lines.append(f"Google API Key: {masked_key}")
         else:
             summary_lines.append("Google API Key: NOT SET")
+
+        # CF Phase E tunables — surface so operators can tell what's in effect
+        summary_lines.append(
+            f"Circuit Breaker: threshold={config.circuit_breaker_threshold}, "
+            f"timeout={config.circuit_breaker_timeout_seconds}s"
+        )
+        summary_lines.append(
+            f"Reply Retry: attempts={config.reply_retry_max_attempts}, "
+            f"base={config.reply_retry_base_backoff_seconds}s, "
+            f"max={config.reply_retry_max_backoff_seconds}s"
+        )
         
         # Check for overridden values by comparing with base .env
         overrides = []
@@ -131,12 +142,19 @@ def _env(name: str, default: Optional[str] = None) -> Optional[str]:
 
 
 def _validate_url(url: str, name: str) -> str:
-    """Validate URL format."""
+    """Validate URL format.
+
+    Only http/https URLs are accepted. Other schemes (ftp:, javascript:,
+    etc.) should be rejected early because they are never valid runtime
+    targets for this project and can mask operator misconfiguration.
+    """
     if not url:
         raise ValueError(f"{name} cannot be empty")
 
     parsed = urlparse(url)
     if not parsed.scheme or not parsed.netloc:
+        raise ValueError(f"Invalid URL format for {name}: {url}")
+    if parsed.scheme.lower() not in {"http", "https"}:
         raise ValueError(f"Invalid URL format for {name}: {url}")
 
     return url
@@ -305,6 +323,15 @@ class Config:
     nav_timeout_ms: int
     max_retries: int
     base_backoff_seconds: float
+
+    # CF Phase E tunables (api_scraper circuit breaker, reply_publisher retry)
+    circuit_breaker_threshold: int
+    circuit_breaker_timeout_seconds: int
+    reply_retry_max_attempts: int
+    reply_retry_base_backoff_seconds: float
+    reply_retry_max_backoff_seconds: float
+    auto_refresh_cookies: bool
+    cf_clearance_ttl_seconds: int
     
     # Proxy and browser options
     proxy_server: Optional[str]
@@ -611,6 +638,58 @@ class Config:
 
             base_backoff = _validate_float_range(
                 _env("BASE_BACKOFF_SECONDS", "1.5"), "BASE_BACKOFF_SECONDS", 0.1, 60.0
+            )
+
+            # Phase E (CF-8): surface previously hardcoded circuit-breaker /
+            # retry constants as env vars. REPLY_RETRY_* defaults inherit from
+            # the older MAX_RETRIES / BASE_BACKOFF_SECONDS so existing .env
+            # files don't behave differently after this change.
+            circuit_breaker_threshold = _validate_positive_int(
+                _env("CIRCUIT_BREAKER_THRESHOLD", "3"),
+                "CIRCUIT_BREAKER_THRESHOLD", min_val=1
+            )
+            circuit_breaker_timeout_seconds = _validate_positive_int(
+                _env("CIRCUIT_BREAKER_TIMEOUT_SECONDS", "300"),
+                "CIRCUIT_BREAKER_TIMEOUT_SECONDS", min_val=10
+            )
+            reply_retry_max_attempts = _validate_positive_int(
+                _env("REPLY_RETRY_MAX_ATTEMPTS", str(max_retries)),
+                "REPLY_RETRY_MAX_ATTEMPTS", min_val=1
+            )
+            reply_retry_base_backoff_seconds = _validate_float_range(
+                _env("REPLY_RETRY_BASE_BACKOFF_SECONDS", str(base_backoff)),
+                "REPLY_RETRY_BASE_BACKOFF_SECONDS", 0.1, 60.0
+            )
+            reply_retry_max_backoff_seconds = _validate_float_range(
+                _env("REPLY_RETRY_MAX_BACKOFF_SECONDS", "30.0"),
+                "REPLY_RETRY_MAX_BACKOFF_SECONDS", 1.0, 300.0
+            )
+            if reply_retry_max_backoff_seconds < reply_retry_base_backoff_seconds:
+                errors.append(
+                    f"REPLY_RETRY_MAX_BACKOFF_SECONDS "
+                    f"({reply_retry_max_backoff_seconds}) must be ≥ "
+                    f"REPLY_RETRY_BASE_BACKOFF_SECONDS "
+                    f"({reply_retry_base_backoff_seconds})"
+                )
+
+            # CF-4: AUTO_REFRESH_COOKIES=false skips the CDP refresh attempt
+            # on 401/403 and raises CloudflareChallengeError directly. Intended
+            # for daemons / CI where no local Chrome exists, so we don't burn
+            # seconds waiting for a DevTools endpoint that will never answer.
+            auto_refresh_cookies_val = _env("AUTO_REFRESH_COOKIES", "true").lower()
+            if auto_refresh_cookies_val not in {"1", "true", "yes", "0", "false", "no"}:
+                errors.append(
+                    f"AUTO_REFRESH_COOKIES must be true/false/yes/no/1/0, "
+                    f"got: {auto_refresh_cookies_val}"
+                )
+            auto_refresh_cookies = auto_refresh_cookies_val in {"1", "true", "yes"}
+
+            # CF-7: TTL after which api_scraper will proactively trigger a CDP
+            # refresh of cf_clearance instead of waiting for a 403. 0 disables
+            # the proactive path (fall back to reactive refresh on 403 only).
+            cf_clearance_ttl_seconds = _validate_positive_int(
+                _env("CF_CLEARANCE_TTL_SECONDS", "3600"),
+                "CF_CLEARANCE_TTL_SECONDS", min_val=0
             )
 
             # Proxy settings (optional)
@@ -947,6 +1026,13 @@ class Config:
                 nav_timeout_ms=nav_timeout,
                 max_retries=max_retries,
                 base_backoff_seconds=base_backoff,
+                circuit_breaker_threshold=circuit_breaker_threshold,
+                circuit_breaker_timeout_seconds=circuit_breaker_timeout_seconds,
+                reply_retry_max_attempts=reply_retry_max_attempts,
+                reply_retry_base_backoff_seconds=reply_retry_base_backoff_seconds,
+                reply_retry_max_backoff_seconds=reply_retry_max_backoff_seconds,
+                auto_refresh_cookies=auto_refresh_cookies,
+                cf_clearance_ttl_seconds=cf_clearance_ttl_seconds,
                 proxy_server=proxy_server,
                 proxy_username=proxy_username,
                 proxy_password=proxy_password,

@@ -7,6 +7,179 @@ work remains `Plans.md`. Entries are newest first.
 
 ## v8.5 Refactor — completed tasks
 
+### Phase D — 观察期 (2026-04-19 hotfix + scaffolding 完)
+
+**D0a GUI 发布决策统一到 `settings.ai_reply.mode`** — `cc:完了 [ef31ac3]` (2026-04-18)
+- `linux_do_gui.py:48/1349` が読んでいた module-level `AI_REPLY_PREVIEW_ONLY`
+  を廃棄し `settings.ai_reply.mode` に一本化。`mode=="live"` のみ `do_reply()`、
+  `off` で生成スキップ、`dry_run` で log のみ。`tests/test_gui_reply_mode.py`
+  （Tk 不起動）で 3 mode の分岐を固定。
+- 见 `ef31ac3 fix(gui): unify reply publish decision on settings.ai_reply.mode (D0a)`。
+
+**D0b `publish_draft` 补齐 `ai_reply_status` 同步** — `cc:完了 [1ef48bb]` (2026-04-19)
+- `ai_reply_manager.py:820-822` が `update_ai_reply_decision` のみ呼んでいた結果、
+  `ai_reply_status` / `ai_reply_content` / `ai_reply_at` が `decision` 軸と脱節して
+  いた。`update_ai_reply_status(post_id, "replied", draft)` を追記し、
+  `get_ai_reply_stats()` 集計の不一致を除去。`test_publish_draft_syncs_status` 追加。
+- 见 `1ef48bb fix(ai-reply): sync ai_reply_status in publish_draft (D0b)`。
+
+**D0c GUI 预览语义澄清** — `cc:完了 [51a82c2]` (2026-04-19)
+- `linux_do_gui.py:1347-1350` の「記帳已完成」コメントが落库と誤読される件を修正。
+  GUI 浏览路径には `post_id` がなく草稿 tab へ流れない事実をコメント + log 文案に明示。
+- 见 `51a82c2 docs(gui): clarify GUI preview doesn't feed draft tab (D0c)`。
+
+**D0d `_preview_manager` 退出时释放** — `cc:完了 [8d65aba]` (2026-04-19)
+- `linux_do_gui.py:_close()` (1934-1943) が `_preview_manager.close()` を呼ばず、
+  `api_client` / `topic_content_fetcher` / `reply_publisher` が GUI 起動のたびに漏れて
+  いたのを修正。`test_preview_manager_release` 追加。
+- 见 `8d65aba fix(gui): release _preview_manager on window close (D0d)`。
+
+**D0e 草稿读取走存储抽象** — `cc:完了 [6a325fd]` (2026-04-19)
+- `LinuxDo/linuxdo/ai_reply_storage.py` facade を新設し、`list_drafts(limit)` /
+  `set_drafted(post_id, draft)` / `mark_draft_published(post_id, draft)` /
+  `discard_draft(post_id)` を公開。GUI + `ai_reply_manager` を facade 経由に切替、
+  `from .storage import fetch_drafted_posts` 直接参照 = 0 を CI で固定。
+  `test_ai_reply_storage.py` で facade 行為を担保。
+- 见 `6a325fd refactor(storage): route draft ops through ai_reply_storage facade (D0e)`。
+
+**D1a 真实样本评估 — scaffolding** — `cc:完了 [6bb90d6]` (2026-04-19)
+- D1b 人工評価に必要な道具を先行整備:
+  (1) `scripts/sample_drafts_for_review.py` — `--limit` / `--since` / `--seed` 付き
+  Markdown 出力（空 DB でも header + placeholder 行を返す）、
+  (2) `scripts/ai_reply_metrics.py` — `--since` 付き JSON 出力（空 DB で
+  `{"runs":0,...}`）、
+  (3) `docs/ai_reply_dry_run_report.md` テンプレ — 4 メトリクス欄（Gemini failure /
+  timeout / author-filter FP / generation latency）+ 20 行サンプル表（`try-run.md`
+  の 1-5 + 低中高 スケール）、
+  (4) `storage.get_ai_reply_metrics_since` + facade `get_metrics_since` — scripts を
+  facade-only に限定し D0e 境界を踏襲、
+  (5) 38 smoke tests（pure formatter / duration parser / mocked facade / empty DB）。
+- 见 `6bb90d6 feat(tooling): D1 dry-run evaluation scaffolding (D1a)` +
+  `a52f64e docs(plans): mark D1a done [6bb90d6]`。
+
+**D1x-a 评估脚本 fail-fast / schema 预检** — `cc:完了 [2370113]` (2026-04-19)
+- 修补 D1a 脚本 "DB/表缺失时伪装成 0 数据" 的问题。为
+  `scripts/ai_reply_metrics.py` 与 `scripts/sample_drafts_for_review.py`
+  增加统一预检：(1) DB 文件可访问；(2) `posts` 表存在；(3) A2/D1 所需列
+  存在（至少 `ai_reply_decision` / `ai_reply_decided_at` / `ai_reply_draft`，
+  metrics 路径还需 `ai_reply_status` / `ai_reply_at`）。预检失败时脚本必须
+  stderr 输出明确错误并返回非 0；不再以 "空结果" 伪装成功。保持 D0e facade 边界。
+- DoD: 缺 DB / 缺表 / 缺列时两脚本均非 0 退出；错误信息含缺失对象名；
+  空 DB 且 schema 正常时 runs=0 / placeholder 行语义保留；fail-fast 路径
+  smoke tests 补齐。
+- 见 `2370113 feat(scripts): fail-fast schema preflight for D1 tooling (D1x-a)` +
+  `818d3ca docs(plans): mark D1x-a done [2370113]`。
+
+**D1x-b 样本数量守卫 + 文档收口** — `cc:完了 [310295e]` (2026-04-19)
+- 把 D1b 的 "20 条样本" 要求从人工约定提升为工具/文档强约束，并收口旧流程文档:
+  (1) `scripts/sample_drafts_for_review.py` 默认在 `rows < --limit` 时
+  返回非 0，避免 6/11/17 条样本被误当成 D1b 完成；
+  (2) `docs/try-run.md` Day 7 流程改为正式使用
+  `sample_drafts_for_review.py` + `ai_reply_metrics.py`；
+  (3) 旧 SQL / `scripts/sample_drafts.py` 路径标为 legacy / 备用；
+  (4) `scripts/sample_drafts.py` 若保留，文档中明确其不满足 D0e facade 边界。
+- DoD: 少于 `--limit` 时不再静默成功；`try-run.md` 与 `ai_reply_dry_run_report.md`
+  的命令、样本规则、输出目标一致；`--allow-partial` 类开关（若引入）默认仍阻止
+  D1b 误判；测试覆盖 partial 分支。
+- 见 `310295e feat(scripts): guard sample count + consolidate D1b docs (D1x-b)` +
+  `f5c5fac docs(plans): mark D1x-b done [310295e]`。
+
+---
+
+### Phase E — CF 过盾稳定性 (P0 + P1 完, 2026-04-19~20)
+
+9 条 CF 任务覆盖 `curl_cffi` API 轨道的致命 bug + 无人值守稳定性加固。
+全部 `cc:完了` 后 M5 里程碑解除，AI reply `live` 模式恢复可用。剩余
+P2（CF-10~14）是架构级重构，见 Plans.md 当前 sprint。
+
+**CF-1 curl_cffi impersonate 从 User-Agent 派生** — `cc:完了 [31a843d]` (2026-04-19)
+- `_make_request` 原先硬编码 `impersonate=chrome120`，但默认 UA 是 Chrome/123.0.0.0
+  —— TLS/JA3 指纹与 UA 漂移 3 个版本是 Cloudflare Bot Management 的典型打分特征。
+  新 `_derive_impersonate_from_ua` 用 `re.search(r'Chrome/(\d+)', ua)` 抽主版本号；
+  优先级 env `CURL_IMPERSONATE` > UA 派生 > `chrome120` fallback。
+- DoD: 原有契约测试 2 条转绿 + 新增 Firefox UA fallback + env override 覆盖测试。
+- 见 `31a843d feat(api-scraper): derive curl_cffi impersonate from User-Agent (CF-1)` +
+  `4cdf7ea docs(plans): mark CF-1 done [31a843d]`。
+
+**CF-2 补齐 `has_valid_auth_cookies` / `is_cloudflare_challenge`** — `cc:完了 [3cf2957]` (2026-04-19)
+- AST 扫描显示两个方法全仓库未定义但被 4+ 处调用，`check_login_status` 每次
+  AttributeError，AI reply 写入前检查 100% 异常。实现 `has_valid_auth_cookies(require_cf_clearance)`
+  校验 `_t` + `_forum_session`（+ 可选 `cf_clearance`），`is_cloudflare_challenge(response)`
+  综合 `cf-mitigated` header + 403 body 文本 sniff。同时硬化 `check_login_status`：
+  write-flow 缺 cf_clearance 时 early return False。
+- DoD: 10 条新单测覆盖 3 种 cookie 组合 + 5 种 CF 检测分支；测试套件从红转绿。
+- 见 `3cf2957 feat(api-scraper): add has_valid_auth_cookies + is_cloudflare_challenge (CF-2)`。
+
+**CF-3 统一两个 reply_publisher 的 CF challenge 检测** — `cc:完了 [88a76ca]` (2026-04-19)
+- base `reply_publisher.py` 只字符串匹配 "403/forbidden/csrf" 不读 `cf-mitigated`；
+  optimized 版本有完整检测。两份并存导致行为不一致。把 base 改为 shim（`ReplyPublisher = ReplyPublisherOptimized`），
+  删除独立实现。生产代码已全部用 Optimized，测试文件的 2 处 `linuxdo.reply_publisher.*` patch
+  target 跟随类迁移。删除 `-593 +65`。
+- DoD: 第二份实现消除；两个测试文件（86/86）都 green；`category: None` 这种老版本 quirk
+  从断言移除。
+- 见 `88a76ca refactor(reply-publisher): collapse base ReplyPublisher into shim (CF-3)`。
+
+**CF-9 `zuanke8_site` session 配置修复** — `cc:完了 [1868500]` (2026-04-20)
+- `Session(impersonate="chrome", verify=False)` 两处问题：`verify=False` 失效
+  curl_cffi 指纹防御且开 MITM 风险；无版本号 `"chrome"` 行为漂移。改为 `impersonate=chrome120`
+  （`ZUANKE8_CURL_IMPERSONATE` 可覆盖）+ `verify=ZUANKE8_CA_BUNDLE_PATH or True`。
+  两处（site + cookie_manager）都修。
+- DoD: `grep 'verify=False' sites/*.py` = 0；`grep 'impersonate="chrome"[^0-9]'` = 0。
+- 见 `1868500 fix(zuanke8): stop disabling TLS verify + pin curl_cffi impersonate (CF-9)`。
+
+**CF-6 `typing_duration` 随机抖动 + 编辑模拟** — `cc:完了 [ae176eb]` (2026-04-20)
+- 原 `len * 20 + 1000` 让每个 N 字节 reply 发相同的 `typingTime` —— Discourse 后端
+  对过于规则的值打 bot 评分。三因子随机：`per_char_ms ∈ U(15,28)` + `base_ms ∈ U(800,1500)`
+  + `edit_factor ∈ U(1.0,1.3)`；composer 尾 `typing + randint(1500, 3500)`；
+  floor 1000ms / cap 60000ms。
+- DoD: 100 次 fixed-length 采样 >50 distinct，复合 [1000, 60000]；旧精确断言改 range。
+- 见 `ae176eb feat(reply-publisher): randomize typing/composer durations (CF-6)`。
+
+**CF-5 Chrome 跨平台 launch + 并发冲突保护** — `cc:完了 [848979d]` (2026-04-20)
+- `_launch_chrome_with_cdp` 仅查 Windows 路径；Linux/macOS 静默返空。
+  `_is_chrome_running` 只匹配 `chrome.exe`，Linux Chrome 运行时 Popen 新实例会
+  在 SingletonLock 冲突中两边都挂。拆出 `_chrome_executable_candidates()` 按平台
+  （Windows/Linux/macOS），新增 `CHROME_EXECUTABLE` env override；`_is_chrome_running`
+  匹配 chrome/chromium/google-chrome/Google Chrome；Popen 前检查 `_is_chrome_running`
+  拒绝 spawn。诊断 log 含平台信息 + 尝试过的路径。
+- DoD: 12 条新单测（跨平台路径探测、并发 guard、not-found 诊断、成功 launch）。
+- 见 `848979d feat(chrome-sync): cross-platform launch + concurrency guard (CF-5)`。
+
+**CF-8 断路器/重试/backoff 参数配置化** — `cc:完了 [78ad15c]` (2026-04-20)
+- api_scraper 的 `threshold=3 / cooldown=300` 与 reply_publisher 的 backoff `30s` 上限
+  全硬编码，daemon 遇到 429 流失无法加宽。新 5 个 env var：`CIRCUIT_BREAKER_THRESHOLD`
+  / `CIRCUIT_BREAKER_TIMEOUT_SECONDS` / `REPLY_RETRY_MAX_ATTEMPTS` /
+  `REPLY_RETRY_BASE_BACKOFF_SECONDS` / `REPLY_RETRY_MAX_BACKOFF_SECONDS`。
+  REPLY_RETRY_* 默认继承 legacy MAX_RETRIES / BASE_BACKOFF_SECONDS 保 back-compat。
+  校验 MAX_BACKOFF < BASE_BACKOFF 报错避免 min() cap 立即触发浪费。
+- DoD: 5 条新测试（defaults / overrides / MAX<BASE guard / api_scraper 读 cfg /
+  reply_publisher 读 cfg）；`_print_config_summary` 输出 5 个新值。
+- 见 `78ad15c feat(config): surface circuit-breaker + retry tunables as env vars (CF-8)`。
+
+**CF-4 CDP 刷新失败时显式抛 CloudflareChallengeError** — `cc:完了 [885c15c]` (2026-04-20)
+- 原 `_make_request` 在 401/403 时 CDP 失败静默返原 response，调用方无法区分"cookies
+  已刷新重试成功"vs"CDP 不可用需要手动"。改为：CF challenge 判定为真 + CDP 未能刷新 →
+  抛 `CloudflareChallengeError` 含 `/challenge` URL + `CHROME_REMOTE_DEBUGGING_PORT` 提示。
+  非 CF 403（权限不足/封号）仍正常返回。新 `AUTO_REFRESH_COOKIES=false` kill switch
+  给 daemon/CI 用（跳过 CDP 探测超时）。`CloudflareChallengeError` 从
+  `reply_publisher_optimized` 上浮到 `ai_reply_errors` 破 api_scraper→reply 循环依赖。
+- DoD: 4 条新测试覆盖 challenge raise / 非 CF 403 透传 / kill switch 跳过 CDP /
+  成功 refresh 重试 200。
+- 见 `885c15c feat(api-scraper): surface CF challenge on CDP-refresh failure (CF-4)`。
+
+**CF-7 cf_clearance TTL 追踪 + 主动续期** — `cc:完了 [c025ab0]` (2026-04-20)
+- 原只能靠 403 才知道 cf_clearance 过期（CF 典型 30-60 分钟 TTL），daemon 对用户
+  表现为"每小时随机挂一次"。`cookie_manager` 写 sidecar `cookies.json.meta.json`
+  追踪 `cf_clearance_value` + `issued_at`，仅当值变化时刷新 issued_at（同值不同触发
+  的保存不重置 TTL 时钟）。`get_cf_clearance_age_seconds()` 公共 API。
+  `api_scraper._maybe_proactive_refresh()` 在 `_make_request` 前检查 age > TTL 主动拉
+  CDP。`CF_CLEARANCE_TTL_SECONDS`（默认 3600，`=0` kill switch）。
+  Prometheus 新 `linuxdo_cf_clearance_age_seconds` gauge（None → -1 区分于 age=0）。
+- DoD: 16 条新测试（7 cookie_manager + 4 api_scraper gate + 3 prometheus + 2 config）。
+- 见 `c025ab0 feat(cookies): cf_clearance TTL tracking + proactive refresh (CF-7)`。
+
+---
+
 ### Phase C — dry-run 链路 + 草稿预览 (2026-04-18 完)
 
 **C1 三态 `mode` 开关** — `cc:完了 [7a2a394]` (2026-04-18)
@@ -103,6 +276,45 @@ work remains `Plans.md`. Entries are newest first.
   `topic_id` + `reason`；generate/publish 含 `duration_ms`；GUI 的 print 保留。
 - 见 `5377b04 feat(logging): emit structured key events in AI reply pipeline (A3)` +
   `d1c8148 docs(plans): mark A3 done`。
+
+---
+
+### A3 tail — user-facing print → click.echo (2026-04 完)
+
+A3 完成时 (`5377b04`) 被 deferred 的 user-facing print → `click.echo` 迁移。
+实测 457 prints / 8 文件，作为单发任务过大，拆成 4 子任务按依赖顺序落地。
+`click.secho` 上色、stderr 分流、argparse → click 化均不在本 tail 范围。
+
+**A3b-1 pilot (preflight / db_migrate / chrome_cookie_sync)** — `cc:完了 [1893114]`
+- 在 `LinuxDo/pyproject.toml` 追加 `click>=8.1.7`，将 3 个低风险文件（`preflight.py`
+  11 prints / `db_migrate.py` 1 print / `chrome_cookie_sync.py` 1 print）的
+  user-facing `print()` 机械替换为 `click.echo()`。最小 diff，pilot 定模式。
+- DoD: 3 个文件 `grep '^\s*print\('` = 0，`py_compile` 全部成功，
+  `test_migrations.py` + `test_migration_reply_decision.py` green。
+- 见 `1893114 feat(scripts): migrate preflight/db_migrate/chrome_cookie_sync to click.echo (A3b-1)`。
+
+**A3b-2 setup_wizard + multi_site_manager** — `cc:完了 [b5b2ceb]`
+- 按 A3b-1 模式迁移 `setup_wizard.py` (42 prints) + `multi_site_manager.py` (49 prints)。
+  中等规模文件验证 pilot 模式可 scale。既有函数名 `print_banner` / `print_next_steps` /
+  `_print_zuanke8_summary` 不 rename（本任务仅改 call 侧）。
+- DoD: 2 个文件 `grep '^\s*print\('` = 0，`py_compile` 成功，`import click` 已加。
+- 见 `b5b2ceb feat(scripts): migrate setup_wizard + multi_site_manager to click.echo (A3b-2)`。
+
+**A3b-3 cli.py (large CLI surface)** — `cc:完了 [9fb7beb]`
+- `LinuxDo/linuxdo/cli.py` (1326 行 / 232 prints) 一次性机械替换。argparse → click 化
+  另起任务不做；`click.secho` 上色与 stderr 分流同样不在本任务。
+- DoD: `grep '^\s*print\('` = 0，`grep '^\s*click\.echo\('` = 232，
+  `py_compile` green，`argparse` 相关代码（`ArgumentParser` / `add_subparsers` 等）不动。
+- 见 `9fb7beb feat(cli): migrate print to click.echo (A3b-3)`。
+
+**A3b-4 example files** — `cc:完了 [9603713]`
+- `monitor_source_parser_example.py` (55 prints) + `monitor_state_example.py` (66 prints)
+  机械替换。`end=` / `sep=` / `file=` / `flush=` 特殊用法不存在，沿用 A3b-1/2/3 模式。
+  Business logic / state handling 完全不变。
+- DoD: 2 个文件 `grep '^\s*print\('` = 0，`py_compile` 成功，`import click` 已加；
+  `traceback.print_exc()` / stderr 分流 / argparse 重构均属范围外不动。
+- 见 `9603713 feat(cli): migrate monitor examples print→click.echo (A3b-4)` +
+  `546a042 docs(plans): mark A3b-4 done [9603713]`。
 
 ---
 

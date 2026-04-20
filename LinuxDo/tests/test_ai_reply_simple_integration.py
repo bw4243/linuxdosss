@@ -23,7 +23,7 @@ class TestSimpleAIReplyIntegration:
         """Mock配置"""
         with patch('linuxdo.ai_reply_manager.cfg') as mock_cfg, \
              patch('linuxdo.ai_reply_generator.cfg', mock_cfg), \
-             patch('linuxdo.reply_publisher.cfg', mock_cfg):
+             patch('linuxdo.reply_publisher_optimized.cfg', mock_cfg):
             
             mock_cfg.ai_reply_enabled = True
             mock_cfg.ai_reply_keywords = "抽奖,送,免费,赠送"

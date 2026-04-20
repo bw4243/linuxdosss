@@ -48,7 +48,7 @@ class TestReplyPublisher:
     
     def test_init_without_client(self):
         """Test initialization without API client creates new one."""
-        with patch('linuxdo.reply_publisher.LinuxDoAPIClient') as mock_client_class:
+        with patch('linuxdo.reply_publisher_optimized.LinuxDoAPIClient') as mock_client_class:
             mock_client = Mock()
             mock_client_class.return_value = mock_client
             
@@ -85,7 +85,7 @@ class TestReplyPublisher:
     
     def test_validate_reply_data_too_long(self, reply_publisher):
         """Test validation with content that's too long."""
-        with patch('linuxdo.reply_publisher.cfg') as mock_cfg:
+        with patch('linuxdo.reply_publisher_optimized.cfg') as mock_cfg:
             mock_cfg.ai_reply_max_reply_length = 10
             
             with pytest.raises(ValidationError, match="Reply content too long"):
@@ -161,13 +161,16 @@ class TestReplyPublisher:
         """Test reply data preparation."""
         topic_id = 123
         content = "  This is a test reply  "
-        
+
         data = reply_publisher._prepare_reply_data(topic_id, content)
-        
+
         assert data['raw'] == "This is a test reply"
         assert data['topic_id'] == 123
         assert data['reply_to_post_number'] is None
-        assert data['category'] is None
+        # Optimized publisher mirrors Discourse's serializedFieldsForCreate and
+        # omits the legacy `category` field that the old publisher added with
+        # a default of None (CF-3 consolidation).
+        assert 'category' not in data
         assert data['archetype'] == 'regular'
         assert isinstance(data['typing_duration_msecs'], int)
         assert isinstance(data['composer_open_duration_msecs'], int)

@@ -271,6 +271,16 @@ class ReplyPublishError(AIReplyError):
         )
 
 
+class CloudflareChallengeError(ReplyPublishError):
+    """Raised when Cloudflare presents a challenge that needs manual clearance.
+
+    Lives here (not in reply_publisher_optimized) so api_scraper can raise it
+    directly without pulling in the higher-level reply module and creating a
+    circular import. reply_publisher_optimized re-exports it for back-compat.
+    """
+    pass
+
+
 class ValidationError(AIReplyError):
     """Error occurred during data validation."""
     

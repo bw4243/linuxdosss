@@ -3,12 +3,15 @@ import os
 import sys
 import sqlite3
 import subprocess
+import threading
 import json
 import base64
 from pathlib import Path
 from typing import Dict, Optional, List, Tuple
 import time as _time
 import json as _json
+
+import click
 
 try:
     from .structured_logging import get_logger
@@ -23,24 +26,81 @@ except ImportError:
     _metrics_available = False
 
 
+_cdp_launch_lock = threading.Lock()
+
+
 def _is_chrome_running() -> bool:
-    """Check if Chrome is currently running on Windows."""
+    """Check whether any Chrome/Chromium process is currently running.
+
+    Covers Chrome and Chromium variants across Windows / Linux / macOS.
+    """
+    chrome_process_names = (
+        'chrome.exe',           # Windows
+        'chrome',               # Linux (generic)
+        'google-chrome',        # Linux (Debian/Ubuntu)
+        'google-chrome-stable',
+        'chromium',             # Linux (upstream)
+        'chromium-browser',     # Linux (Debian/Ubuntu variant)
+        'Google Chrome',        # macOS
+    )
     try:
         import psutil
         for proc in psutil.process_iter(['name']):
-            name = proc.info.get('name', '').lower()
-            if 'chrome.exe' in name:
+            name = (proc.info.get('name') or '').lower()
+            if any(marker.lower() in name for marker in chrome_process_names):
                 return True
     except Exception:
-        # Fallback: tasklist on Windows
+        # Fallback path — platform-specific shell probes
         try:
-            result = subprocess.run(
-                ['tasklist'], capture_output=True, text=True, timeout=5
-            )
-            return 'chrome.exe' in result.stdout.lower()
+            if sys.platform.startswith('win'):
+                result = subprocess.run(
+                    ['tasklist'], capture_output=True, text=True, timeout=5
+                )
+                haystack = result.stdout.lower()
+                return any(marker.lower() in haystack for marker in chrome_process_names)
+            # POSIX: pgrep returns 0 when at least one match exists
+            for marker in ('chrome', 'chromium'):
+                if subprocess.run(
+                    ['pgrep', '-f', marker],
+                    capture_output=True, timeout=5
+                ).returncode == 0:
+                    return True
         except Exception:
             pass
     return False
+
+
+def _chrome_executable_candidates() -> List[Path]:
+    """Return platform-aware Chrome/Chromium executable paths to probe.
+
+    Ordered from most preferred to least. The caller picks the first one that
+    exists on disk. Override via ``CHROME_EXECUTABLE`` (absolute path).
+    """
+    explicit = os.getenv('CHROME_EXECUTABLE')
+    if explicit:
+        return [Path(explicit)]
+
+    if sys.platform.startswith('win'):
+        return [
+            Path(os.getenv('PROGRAMFILES', '')) / 'Google' / 'Chrome' / 'Application' / 'chrome.exe',
+            Path(os.getenv('PROGRAMFILES(X86)', '')) / 'Google' / 'Chrome' / 'Application' / 'chrome.exe',
+            Path(os.getenv('LOCALAPPDATA', '')) / 'Google' / 'Chrome' / 'Application' / 'chrome.exe',
+        ]
+    if sys.platform == 'darwin':
+        return [
+            Path('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'),
+            Path('/Applications/Chromium.app/Contents/MacOS/Chromium'),
+            Path.home() / 'Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+        ]
+    # Linux and other POSIX
+    return [
+        Path('/usr/bin/google-chrome'),
+        Path('/usr/bin/google-chrome-stable'),
+        Path('/usr/bin/chromium-browser'),
+        Path('/usr/bin/chromium'),
+        Path('/snap/bin/chromium'),
+        Path('/opt/google/chrome/chrome'),
+    ]
 
 
 def _find_chrome_paths() -> Optional[tuple[Path, Path]]:
@@ -462,19 +522,41 @@ def _find_running_cdp(ws_host: str = "127.0.0.1", ws_port: int = 9222) -> Option
 
 
 def _launch_chrome_with_cdp(user_data_dir: Optional[Path], profile_dir: Optional[str] = None) -> bool:
-    """Try to launch Chrome with remote debugging enabled for the existing profile.
+    """Launch Chrome/Chromium with remote debugging enabled.
 
-    Returns True if a new Chrome was started. Requires that Chrome is not already running.
+    Platform-aware: probes Windows / Linux / macOS install paths (override via
+    ``CHROME_EXECUTABLE``). Refuses to spawn a second instance against the
+    default live profile, but allows it when ``user_data_dir`` points at a
+    dedicated profile tree (the documented CHROME_USER_DATA_DIR workaround).
+    Returns True on successful spawn, False otherwise with diagnostics logged.
     """
-    # Best-effort exe locations on Windows
-    candidates = [
-        Path(os.getenv('PROGRAMFILES', '')) / 'Google' / 'Chrome' / 'Application' / 'chrome.exe',
-        Path(os.getenv('PROGRAMFILES(X86)', '')) / 'Google' / 'Chrome' / 'Application' / 'chrome.exe',
-        Path(os.getenv('LOCALAPPDATA', '')) / 'Google' / 'Chrome' / 'Application' / 'chrome.exe',
-    ]
+    # SingletonLock only matters when we try to reuse the live profile. A
+    # dedicated CHROME_USER_DATA_DIR is explicitly the safe workaround for
+    # running a second DevTools-enabled instance alongside the user's normal
+    # browser session.
+    dedicated_profile = user_data_dir is not None
+    if _is_chrome_running() and not dedicated_profile:
+        log.warning(
+            "Chrome is already running; refusing to launch a second instance. "
+            "Close it (or set CHROME_USER_DATA_DIR to a dedicated profile) and retry.",
+            platform=sys.platform,
+        )
+        return False
+    if _is_chrome_running() and dedicated_profile:
+        log.info(
+            "Chrome is already running, but launching a dedicated CDP instance via CHROME_USER_DATA_DIR",
+            platform=sys.platform,
+            user_data_dir=str(user_data_dir),
+        )
+
+    candidates = _chrome_executable_candidates()
     exe = next((str(p) for p in candidates if p.exists()), None)
     if not exe:
-        log.debug("Chrome executable not found for CDP launch")
+        log.warning(
+            "Chrome executable not found for CDP launch",
+            platform=sys.platform,
+            tried=[str(p) for p in candidates],
+        )
         return False
 
     # Use a different default port when a dedicated user-data-dir is configured to avoid collisions
@@ -493,9 +575,11 @@ def _launch_chrome_with_cdp(user_data_dir: Optional[Path], profile_dir: Optional
     try:
         subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         _time.sleep(2.0)
+        log.info("Launched Chrome for CDP", executable=exe, port=debug_port, platform=sys.platform)
         return True
     except Exception as e:
-        log.debug("Failed to launch Chrome for CDP", error=str(e))
+        log.warning("Failed to launch Chrome for CDP",
+                    executable=exe, platform=sys.platform, error=str(e))
         return False
 
 
@@ -508,35 +592,40 @@ def _load_from_cdp(domain: str) -> Dict[str, str]:
     default_port = '9223' if os.getenv('CHROME_USER_DATA_DIR') else '9222'
     ws_port = int(os.getenv('CHROME_REMOTE_DEBUGGING_PORT', default_port))
 
-    # Try to connect first; if unavailable, start a dedicated instance (can run alongside Default)
-    ws_url = _find_running_cdp(ws_host, ws_port)
-    if not ws_url:
-        log.info("CDP endpoint not found, attempting to launch Chrome", host=ws_host, port=ws_port)
-        udir_env = os.getenv('CHROME_USER_DATA_DIR')
-        prof_env = os.getenv('CHROME_PROFILE_DIR') or os.getenv('CHROME_PROFILE_NAME')
-        user_data_dir = Path(udir_env).expanduser().resolve() if udir_env else None
-        if user_data_dir and not user_data_dir.exists():
-            try:
-                user_data_dir.mkdir(parents=True, exist_ok=True)
-            except Exception:
-                pass
-        launched = _launch_chrome_with_cdp(user_data_dir, profile_dir=prof_env)
-        if not launched:
-            log.error("Failed to launch Chrome with CDP. Please check Chrome installation.")
-            _print_cdp_troubleshooting("chrome_not_launched")
-            return {}
-        
-        # Wait for DevTools endpoint to come up
-        for _ in range(40):  # ~20s
-            ws_url = _find_running_cdp(ws_host, ws_port)
-            if ws_url:
-                break
-            _time.sleep(0.5)
+    # Serialize the endpoint discovery + launch path so concurrent daemon
+    # workers don't all decide "CDP is missing" and race into duplicate
+    # Chrome launches. Only one caller performs the launch/wait sequence; the
+    # next waiter re-checks the endpoint after the lock is released.
+    with _cdp_launch_lock:
+        # Try to connect first; if unavailable, start a dedicated instance (can run alongside Default)
+        ws_url = _find_running_cdp(ws_host, ws_port)
+        if not ws_url:
+            log.info("CDP endpoint not found, attempting to launch Chrome", host=ws_host, port=ws_port)
+            udir_env = os.getenv('CHROME_USER_DATA_DIR')
+            prof_env = os.getenv('CHROME_PROFILE_DIR') or os.getenv('CHROME_PROFILE_NAME')
+            user_data_dir = Path(udir_env).expanduser().resolve() if udir_env else None
+            if user_data_dir and not user_data_dir.exists():
+                try:
+                    user_data_dir.mkdir(parents=True, exist_ok=True)
+                except Exception:
+                    pass
+            launched = _launch_chrome_with_cdp(user_data_dir, profile_dir=prof_env)
+            if not launched:
+                log.error("Failed to launch Chrome with CDP. Please check Chrome installation.")
+                _print_cdp_troubleshooting("chrome_not_launched")
+                return {}
 
-    if not ws_url:
-        log.error("CDP endpoint unavailable after launch attempt", host=ws_host, port=ws_port)
-        _print_cdp_troubleshooting("endpoint_unavailable", ws_host, ws_port)
-        return {}
+            # Wait for DevTools endpoint to come up
+            for _ in range(40):  # ~20s
+                ws_url = _find_running_cdp(ws_host, ws_port)
+                if ws_url:
+                    break
+                _time.sleep(0.5)
+
+        if not ws_url:
+            log.error("CDP endpoint unavailable after launch attempt", host=ws_host, port=ws_port)
+            _print_cdp_troubleshooting("endpoint_unavailable", ws_host, ws_port)
+            return {}
 
     try:
         ws = _cdp_connect(ws_url)
@@ -641,22 +730,48 @@ def _load_from_cdp(domain: str) -> Dict[str, str]:
             pass
 
 
+def _chrome_not_launched_troubleshooting() -> List[str]:
+    """Platform-specific guidance for the chrome_not_launched failure path."""
+    header = [
+        "❌ Failed to launch Chrome with DevTools support.",
+        "",
+        "Possible causes:",
+        "  1. Chrome/Chromium not installed or not in standard paths",
+        "  2. Chrome is already running (can't spawn a second instance on same profile)",
+        "  3. Insufficient permissions to launch Chrome",
+        "",
+    ]
+    if sys.platform.startswith('win'):
+        steps = [
+            "Next steps (Windows):",
+            "  • Verify install: C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+            "  • Close all Chrome windows, then retry",
+            "  • Or set CHROME_EXECUTABLE=<path to chrome.exe>",
+            "  • Try manually: chrome.exe --remote-debugging-port=9222",
+        ]
+    elif sys.platform == 'darwin':
+        steps = [
+            "Next steps (macOS):",
+            "  • Verify install: /Applications/Google Chrome.app",
+            "  • Quit Chrome (⌘Q), then retry",
+            "  • Or set CHROME_EXECUTABLE=/Applications/Google\\ Chrome.app/Contents/MacOS/Google\\ Chrome",
+        ]
+    else:
+        steps = [
+            "Next steps (Linux):",
+            "  • Install: `sudo apt install google-chrome-stable` (or chromium-browser)",
+            "  • Close existing Chrome, then retry",
+            "  • Or set CHROME_EXECUTABLE=/usr/bin/google-chrome",
+            "  • Alternative: run on a host with Chrome and sync cookies from there",
+        ]
+    steps.append("  • Alternative: manual cookie import via cookie_import.py")
+    return header + steps
+
+
 def _print_cdp_troubleshooting(reason: str, host: str = "127.0.0.1", port: int = 9222) -> None:
     """Print detailed troubleshooting steps based on CDP failure reason."""
     messages = {
-        "chrome_not_launched": [
-            "❌ Failed to launch Chrome with DevTools support.",
-            "",
-            "Possible causes:",
-            "  1. Chrome is not installed or not found in standard paths",
-            "  2. Chrome executable path is incorrect",
-            "  3. Insufficient permissions to launch Chrome",
-            "",
-            "Next steps:",
-            "  • Verify Chrome is installed: Check C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
-            "  • Try manually: chrome.exe --remote-debugging-port=9222",
-            "  • Alternative: Use manual cookie import with cookie_import.py",
-        ],
+        "chrome_not_launched": _chrome_not_launched_troubleshooting(),
         "endpoint_unavailable": [
             f"❌ CDP endpoint unavailable at {host}:{port}",
             "",
@@ -704,9 +819,9 @@ def _print_cdp_troubleshooting(reason: str, host: str = "127.0.0.1", port: int =
     
     lines = messages.get(reason, [f"CDP operation failed: {reason}"])
     log.warning("\n".join(lines))
-    
+
     # Also print to console for CLI visibility
-    print("\n" + "\n".join(lines) + "\n")
+    click.echo("\n" + "\n".join(lines) + "\n")
 
 
 def _close_chrome() -> bool:
