@@ -142,12 +142,19 @@ def _env(name: str, default: Optional[str] = None) -> Optional[str]:
 
 
 def _validate_url(url: str, name: str) -> str:
-    """Validate URL format."""
+    """Validate URL format.
+
+    Only http/https URLs are accepted. Other schemes (ftp:, javascript:,
+    etc.) should be rejected early because they are never valid runtime
+    targets for this project and can mask operator misconfiguration.
+    """
     if not url:
         raise ValueError(f"{name} cannot be empty")
 
     parsed = urlparse(url)
     if not parsed.scheme or not parsed.netloc:
+        raise ValueError(f"Invalid URL format for {name}: {url}")
+    if parsed.scheme.lower() not in {"http", "https"}:
         raise ValueError(f"Invalid URL format for {name}: {url}")
 
     return url

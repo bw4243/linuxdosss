@@ -260,6 +260,24 @@ class LinuxDoAPIClient:
                     # Check if retry succeeded
                     if response2.status_code < 400:
                         self._record_success()
+                        return response2
+
+                    # CDP may have refreshed cookies but the target can still
+                    # answer with a fresh challenge page (e.g. stale browser
+                    # profile, challenge not solved yet, or write-path requires
+                    # a stronger clearance than the read-path). Surface that as
+                    # the same actionable exception instead of leaking a second
+                    # opaque 403 to callers.
+                    if self.is_cloudflare_challenge(response2):
+                        base = self.base_url.rstrip('/')
+                        raise CloudflareChallengeError(
+                            (
+                                f"Cloudflare challenge persisted after CDP refresh at {url}. "
+                                f"Open {base}/challenge in a browser to clear it, "
+                                f"then retry the operation."
+                            ),
+                            status_code=response2.status_code,
+                        )
 
                     return response2
 
@@ -496,7 +514,10 @@ class LinuxDoAPIClient:
                 except Exception:
                     pass
                 # 200 但无用户字段，视为未登录
-                return has_core_auth
+                log.warning(
+                    "session/current.json returned 200 without user fields; treating as anonymous"
+                )
+                return False
 
             # 若 404 或其他非 200，很多站未开放该端点；退回按 cookie 判断
             if response.status_code in (401, 403):

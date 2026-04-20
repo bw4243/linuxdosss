@@ -1,5 +1,6 @@
 """Unit tests for chrome_cookie_sync launch / platform probing (CF-5)."""
-
+import threading
+import time
 from pathlib import Path
 from unittest.mock import patch
 
@@ -42,7 +43,7 @@ class TestChromeExecutableCandidates:
 
 
 class TestLaunchChromeWithCdp:
-    """Concurrency guard + missing-executable failure path."""
+    """Concurrency guard + dedicated-profile launch behavior."""
 
     def test_refuses_when_chrome_already_running(self, monkeypatch):
         """Popen must not fire when _is_chrome_running reports True —
@@ -51,6 +52,23 @@ class TestLaunchChromeWithCdp:
         with patch.object(ccs.subprocess, 'Popen') as popen:
             assert ccs._launch_chrome_with_cdp(user_data_dir=None) is False
             popen.assert_not_called()
+
+    def test_allows_dedicated_profile_when_chrome_already_running(self, monkeypatch, tmp_path):
+        """CHROME_USER_DATA_DIR is the explicit workaround for running a
+        separate DevTools-enabled instance beside the user's normal Chrome."""
+        monkeypatch.setattr(ccs, '_is_chrome_running', lambda: True)
+        fake_chrome = tmp_path / 'google-chrome'
+        fake_chrome.write_text('#!/bin/sh\nexit 0\n')
+        dedicated_dir = tmp_path / 'cdp-profile'
+        dedicated_dir.mkdir()
+        monkeypatch.setattr(ccs, '_chrome_executable_candidates', lambda: [fake_chrome])
+        monkeypatch.setattr(ccs._time, 'sleep', lambda *_: None)
+
+        with patch.object(ccs.subprocess, 'Popen') as popen:
+            assert ccs._launch_chrome_with_cdp(user_data_dir=dedicated_dir) is True
+            popen.assert_called_once()
+            args_list = popen.call_args.args[0]
+            assert f'--user-data-dir={dedicated_dir}' in args_list
 
     def test_returns_false_when_no_executable_found(self, monkeypatch):
         """Missing Chrome on Linux: don't Popen, log tried paths."""
@@ -78,6 +96,65 @@ class TestLaunchChromeWithCdp:
             args_list = popen.call_args.args[0]
             assert args_list[0] == str(fake_chrome)
             assert any('--remote-debugging-port=' in a for a in args_list)
+
+
+class TestLoadFromCdpConcurrency:
+    """Only one caller should perform the launch path when the endpoint is down."""
+
+    def test_concurrent_loaders_only_launch_once(self, monkeypatch):
+        ready = threading.Event()
+        launch_calls = []
+        start_barrier = threading.Barrier(2)
+
+        class FakeWs:
+            def close(self):
+                return None
+
+        def fake_find_running_cdp(host, port):
+            if ready.is_set():
+                return "ws://127.0.0.1:9223/devtools/browser/test"
+            return None
+
+        def fake_launch(user_data_dir, profile_dir=None):
+            launch_calls.append((user_data_dir, profile_dir))
+            time.sleep(0.05)  # keep the first thread inside the critical section
+            ready.set()
+            return True
+
+        def fake_cdp_request(ws, method, params=None, session_id=None, msg_id=1):
+            if method == 'Target.createTarget':
+                return msg_id, {'result': {'targetId': 'target-1'}}
+            if method == 'Target.attachToTarget':
+                return msg_id, {'result': {'sessionId': 'session-1'}}
+            if method == 'Storage.getCookies':
+                return msg_id, {'result': {'cookies': [
+                    {'domain': '.linux.do', 'name': '_t', 'value': 'token'},
+                    {'domain': '.linux.do', 'name': 'cf_clearance', 'value': 'clearance'},
+                ]}}
+            return msg_id, {'result': {}}
+
+        monkeypatch.setattr(ccs, '_find_running_cdp', fake_find_running_cdp)
+        monkeypatch.setattr(ccs, '_launch_chrome_with_cdp', fake_launch)
+        monkeypatch.setattr(ccs, '_cdp_connect', lambda ws_url: FakeWs())
+        monkeypatch.setattr(ccs, '_cdp_request', fake_cdp_request)
+        monkeypatch.setattr(ccs, '_print_cdp_troubleshooting', lambda *args, **kwargs: None)
+        monkeypatch.setattr(ccs._time, 'sleep', lambda *_: None)
+
+        results = []
+
+        def worker():
+            start_barrier.wait(timeout=1)
+            results.append(ccs._load_from_cdp('linux.do'))
+
+        threads = [threading.Thread(target=worker) for _ in range(2)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=2)
+
+        assert len(results) == 2
+        assert all(r.get('_t') == 'token' for r in results)
+        assert len(launch_calls) == 1
 
 
 class TestChromeNotLaunchedTroubleshooting:

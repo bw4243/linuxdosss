@@ -3,6 +3,7 @@ import os
 import sys
 import sqlite3
 import subprocess
+import threading
 import json
 import base64
 from pathlib import Path
@@ -23,6 +24,9 @@ try:
     _metrics_available = True
 except ImportError:
     _metrics_available = False
+
+
+_cdp_launch_lock = threading.Lock()
 
 
 def _is_chrome_running() -> bool:
@@ -521,21 +525,29 @@ def _launch_chrome_with_cdp(user_data_dir: Optional[Path], profile_dir: Optional
     """Launch Chrome/Chromium with remote debugging enabled.
 
     Platform-aware: probes Windows / Linux / macOS install paths (override via
-    ``CHROME_EXECUTABLE``). Refuses to spawn a new instance when Chrome is
-    already running — launching a second process against the same profile
-    causes a SingletonLock fight and neither instance comes up with DevTools.
+    ``CHROME_EXECUTABLE``). Refuses to spawn a second instance against the
+    default live profile, but allows it when ``user_data_dir`` points at a
+    dedicated profile tree (the documented CHROME_USER_DATA_DIR workaround).
     Returns True on successful spawn, False otherwise with diagnostics logged.
     """
-    # Concurrency guard: a running Chrome on the same profile would make our
-    # Popen bounce off SingletonLock. The user needs to close it or point
-    # CHROME_USER_DATA_DIR at a dedicated profile dir.
-    if _is_chrome_running():
+    # SingletonLock only matters when we try to reuse the live profile. A
+    # dedicated CHROME_USER_DATA_DIR is explicitly the safe workaround for
+    # running a second DevTools-enabled instance alongside the user's normal
+    # browser session.
+    dedicated_profile = user_data_dir is not None
+    if _is_chrome_running() and not dedicated_profile:
         log.warning(
             "Chrome is already running; refusing to launch a second instance. "
             "Close it (or set CHROME_USER_DATA_DIR to a dedicated profile) and retry.",
             platform=sys.platform,
         )
         return False
+    if _is_chrome_running() and dedicated_profile:
+        log.info(
+            "Chrome is already running, but launching a dedicated CDP instance via CHROME_USER_DATA_DIR",
+            platform=sys.platform,
+            user_data_dir=str(user_data_dir),
+        )
 
     candidates = _chrome_executable_candidates()
     exe = next((str(p) for p in candidates if p.exists()), None)
@@ -580,35 +592,40 @@ def _load_from_cdp(domain: str) -> Dict[str, str]:
     default_port = '9223' if os.getenv('CHROME_USER_DATA_DIR') else '9222'
     ws_port = int(os.getenv('CHROME_REMOTE_DEBUGGING_PORT', default_port))
 
-    # Try to connect first; if unavailable, start a dedicated instance (can run alongside Default)
-    ws_url = _find_running_cdp(ws_host, ws_port)
-    if not ws_url:
-        log.info("CDP endpoint not found, attempting to launch Chrome", host=ws_host, port=ws_port)
-        udir_env = os.getenv('CHROME_USER_DATA_DIR')
-        prof_env = os.getenv('CHROME_PROFILE_DIR') or os.getenv('CHROME_PROFILE_NAME')
-        user_data_dir = Path(udir_env).expanduser().resolve() if udir_env else None
-        if user_data_dir and not user_data_dir.exists():
-            try:
-                user_data_dir.mkdir(parents=True, exist_ok=True)
-            except Exception:
-                pass
-        launched = _launch_chrome_with_cdp(user_data_dir, profile_dir=prof_env)
-        if not launched:
-            log.error("Failed to launch Chrome with CDP. Please check Chrome installation.")
-            _print_cdp_troubleshooting("chrome_not_launched")
-            return {}
-        
-        # Wait for DevTools endpoint to come up
-        for _ in range(40):  # ~20s
-            ws_url = _find_running_cdp(ws_host, ws_port)
-            if ws_url:
-                break
-            _time.sleep(0.5)
+    # Serialize the endpoint discovery + launch path so concurrent daemon
+    # workers don't all decide "CDP is missing" and race into duplicate
+    # Chrome launches. Only one caller performs the launch/wait sequence; the
+    # next waiter re-checks the endpoint after the lock is released.
+    with _cdp_launch_lock:
+        # Try to connect first; if unavailable, start a dedicated instance (can run alongside Default)
+        ws_url = _find_running_cdp(ws_host, ws_port)
+        if not ws_url:
+            log.info("CDP endpoint not found, attempting to launch Chrome", host=ws_host, port=ws_port)
+            udir_env = os.getenv('CHROME_USER_DATA_DIR')
+            prof_env = os.getenv('CHROME_PROFILE_DIR') or os.getenv('CHROME_PROFILE_NAME')
+            user_data_dir = Path(udir_env).expanduser().resolve() if udir_env else None
+            if user_data_dir and not user_data_dir.exists():
+                try:
+                    user_data_dir.mkdir(parents=True, exist_ok=True)
+                except Exception:
+                    pass
+            launched = _launch_chrome_with_cdp(user_data_dir, profile_dir=prof_env)
+            if not launched:
+                log.error("Failed to launch Chrome with CDP. Please check Chrome installation.")
+                _print_cdp_troubleshooting("chrome_not_launched")
+                return {}
 
-    if not ws_url:
-        log.error("CDP endpoint unavailable after launch attempt", host=ws_host, port=ws_port)
-        _print_cdp_troubleshooting("endpoint_unavailable", ws_host, ws_port)
-        return {}
+            # Wait for DevTools endpoint to come up
+            for _ in range(40):  # ~20s
+                ws_url = _find_running_cdp(ws_host, ws_port)
+                if ws_url:
+                    break
+                _time.sleep(0.5)
+
+        if not ws_url:
+            log.error("CDP endpoint unavailable after launch attempt", host=ws_host, port=ws_port)
+            _print_cdp_troubleshooting("endpoint_unavailable", ws_host, ws_port)
+            return {}
 
     try:
         ws = _cdp_connect(ws_url)

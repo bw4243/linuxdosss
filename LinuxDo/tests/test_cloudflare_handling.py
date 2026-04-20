@@ -49,6 +49,15 @@ class TestLinuxDoAPIClientCloudflare:
         with patch.object(self.client, "_make_request", return_value=response):
             assert self.client.check_login_status(require_cf_clearance=True) is True
 
+    def test_check_login_status_rejects_anonymous_200_even_with_auth_cookies(self):
+        """session/current.json can return 200 with anonymous payloads; don't
+        trust leftover cookies over the live endpoint in that case."""
+        self.client.cookies["cf_clearance"] = "clearance"
+        response = MockResponse(200, json_data={"message": "ok"})
+
+        with patch.object(self.client, "_make_request", return_value=response):
+            assert self.client.check_login_status(require_cf_clearance=True) is False
+
     def test_has_valid_auth_cookies_rejects_missing_core(self):
         self.client.cookies = {"_t": "token"}  # _forum_session absent
         assert self.client.has_valid_auth_cookies() is False
@@ -226,6 +235,25 @@ class TestLinuxDoAPIClientCloudflare:
 
         resp = self.client._make_request("GET", "https://linux.do/t/123.json")
         assert resp.status_code == 200
+        assert self.client.session.request.call_count == 2
+
+    def test_cf_challenge_after_successful_cdp_refresh_still_raises(self, monkeypatch):
+        """Refresh success alone is not enough: if retry still lands on a CF
+        challenge, callers must see CloudflareChallengeError rather than the
+        second opaque 403."""
+        from linuxdo.ai_reply_errors import CloudflareChallengeError
+
+        self.client.session = Mock()
+        self.client.session.request.side_effect = [
+            MockResponse(403, headers={"cf-mitigated": "challenge"}),
+            MockResponse(403, headers={"cf-mitigated": "challenge"}, text="challenge again"),
+        ]
+        monkeypatch.setattr(self.client, "_refresh_cookies_via_cdp", lambda: True)
+
+        with pytest.raises(CloudflareChallengeError) as exc_info:
+            self.client._make_request("GET", "https://linux.do/t/123.json")
+
+        assert "persisted after cdp refresh" in str(exc_info.value).lower()
         assert self.client.session.request.call_count == 2
 
     def test_proactive_refresh_triggers_when_age_exceeds_ttl(self, monkeypatch):
