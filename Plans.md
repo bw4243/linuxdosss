@@ -277,7 +277,7 @@ D1x-b (样本数量守卫 + 文档收口) `310295e`。
   - Prometheus metric 出现在 exporter 输出
   - 缺失 meta 文件时退化为"未知年龄"不主动刷新（避免首次启动过度行为）
 - **Depends**: CF-4
-- **Status**: cc:TODO
+- **Status**: cc:完了 [c025ab0]
 - **Owner**: Coding Agent
 - **Effort**: medium
 
