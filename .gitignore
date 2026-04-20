@@ -50,6 +50,8 @@ nul
 
 # Browser data (for test scripts)
 browser_data/
+dev_data/
+user_data/
 
 # Other scripts (keep only main files)
 linux_do_analyzer*.py
