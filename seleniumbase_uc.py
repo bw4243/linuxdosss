@@ -286,6 +286,16 @@ def load_cookies(driver: Any, cookies_path: Path = None, domain: str = "linux.do
         with open(cookies_path, "r", encoding="utf-8") as f:
             cookies = json.load(f)
 
+        blocked_names = {
+            "email",
+            "destination_url",
+            "sso_destination_url",
+        }
+        cookies = [
+            cookie for cookie in cookies
+            if (cookie or {}).get("name") not in blocked_names
+        ]
+
         # 先访问域名建立上下文
         driver.get(f"https://{domain}")
         time.sleep(2)
