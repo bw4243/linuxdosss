@@ -9,8 +9,16 @@ from dataclasses import dataclass
 from typing import List, Tuple, Dict, Any, Optional
 from urllib.parse import urljoin, urlparse
 
-from curl_cffi import requests
-from bs4 import BeautifulSoup
+try:
+    from curl_cffi import requests
+    HAS_CURL_CFFI = True
+except ImportError:  # GUI / SeleniumBase UC 路径不应被 curl_cffi 缺失卡死
+    import requests
+    HAS_CURL_CFFI = False
+try:
+    from bs4 import BeautifulSoup
+except ImportError:
+    BeautifulSoup = None
 
 from .config import cfg
 from .validators import sanitize_title, validate_url, ValidationError, validate_batch_size
@@ -46,7 +54,12 @@ class TopicContent:
 
 
 class LinuxDoAPIClient:
-    """Linux.do API client using curl_cffi for Cloudflare bypass."""
+    """Linux.do API client.
+
+    Prefers ``curl_cffi`` for its impersonation support. When that optional
+    dependency is absent, falls back to standard ``requests`` so SeleniumBase
+    UC / browser-session call paths can still import and run.
+    """
     
     def __init__(self):
         self.session = None
@@ -72,9 +85,23 @@ class LinuxDoAPIClient:
         self._circuit_breaker_opened_at = None
         self._circuit_breaker_threshold = cfg.circuit_breaker_threshold
         self._circuit_breaker_timeout = cfg.circuit_breaker_timeout_seconds
+
+    @staticmethod
+    def _parse_html(html: str):
+        """Parse HTML only when BeautifulSoup is available.
+
+        GUI + SeleniumBase UC 的浏览器会话路径不依赖这里的 HTML 解析；因此
+        缺少 ``bs4`` 时允许模块导入成功，把错误延后到真正调用 HTML 抓取路径。
+        """
+        if BeautifulSoup is None:
+            raise RuntimeError("BeautifulSoup (bs4) is required for HTML parsing paths")
+        try:
+            return BeautifulSoup(html, 'lxml')
+        except Exception:
+            return BeautifulSoup(html, 'html.parser')
         
     def _create_session(self) -> requests.Session:
-        """Create a new curl_cffi session with proper configuration."""
+        """Create an HTTP session with proper configuration."""
         session = requests.Session()
         
         # Configure proxy if provided
@@ -209,16 +236,16 @@ class LinuxDoAPIClient:
         kwargs['headers'] = headers
         kwargs['cookies'] = self.cookies
         kwargs['timeout'] = cfg.nav_timeout_ms / 1000
-        # Impersonate selection: env override > UA-derived > stable fallback.
-        # Keeping TLS/JA3 fingerprint aligned with the UA string is what
-        # Cloudflare Bot Management scores against — drift gives it a free signal.
-        env_imp = os.getenv('CURL_IMPERSONATE')
-        if env_imp:
-            imp = env_imp
-        else:
-            imp = self._derive_impersonate_from_ua(headers.get('User-Agent', ''))
-        if imp:
-            kwargs['impersonate'] = imp
+        # ``impersonate`` 仅由 curl_cffi 支持；requests fallback 不注入该参数，
+        # 避免 GUI/浏览器会话仅做导入或本地构造时被 TypeError 卡死。
+        if HAS_CURL_CFFI:
+            env_imp = os.getenv('CURL_IMPERSONATE')
+            if env_imp:
+                imp = env_imp
+            else:
+                imp = self._derive_impersonate_from_ua(headers.get('User-Agent', ''))
+            if imp:
+                kwargs['impersonate'] = imp
         
         try:
             response = self.session.request(method, url, **kwargs)
@@ -309,7 +336,7 @@ class LinuxDoAPIClient:
         except Exception as e:
             msg = str(e)
             # Fallbacks for curl_cffi option errors (e.g., unsupported impersonate)
-            if ('CurlOpt.URL' in msg) or ('Failed to set error buffer' in msg) or ('impersonate' in msg):
+            if HAS_CURL_CFFI and (('CurlOpt.URL' in msg) or ('Failed to set error buffer' in msg) or ('impersonate' in msg)):
                 for fallback in ('chrome120', None):
                     try:
                         alt_kwargs = dict(kwargs)
@@ -411,7 +438,7 @@ class LinuxDoAPIClient:
             try:
                 response = self._make_request('GET', target_url, headers={'Referer': base, 'Origin': base})
                 response.raise_for_status()
-                soup = BeautifulSoup(response.text, 'lxml')
+                soup = self._parse_html(response.text)
                 csrf_meta = soup.find('meta', {'name': 'csrf-token'})
                 if csrf_meta:
                     self.csrf_token = csrf_meta.get('content')
@@ -429,7 +456,7 @@ class LinuxDoAPIClient:
         try:
             response = self._make_request('GET', base, headers={'Referer': base, 'Origin': base})
             response.raise_for_status()
-            soup = BeautifulSoup(response.text, 'lxml')
+            soup = self._parse_html(response.text)
             csrf_meta = soup.find('meta', {'name': 'csrf-token'})
             if csrf_meta:
                 self.csrf_token = csrf_meta.get('content')
@@ -565,7 +592,7 @@ class LinuxDoAPIClient:
             response = self._make_request('GET', target_url)
             response.raise_for_status()
             
-            soup = BeautifulSoup(response.text, 'lxml')
+            soup = self._parse_html(response.text)
             topics = []
             
             # Look for topic links in various selectors
@@ -673,7 +700,7 @@ class LinuxDoAPIClient:
             
             # Convert HTML to plain text for content
             if content:
-                soup = BeautifulSoup(content, 'lxml')
+                soup = self._parse_html(content)
                 content = soup.get_text(strip=True)
             
             # Get all replies (excluding the first post which is the main content)
@@ -750,7 +777,7 @@ class LinuxDoAPIClient:
             # Convert HTML content to plain text
             content = ''
             if cooked_content:
-                soup = BeautifulSoup(cooked_content, 'lxml')
+                soup = self._parse_html(cooked_content)
                 content = soup.get_text(strip=True)
             
             return Reply(
@@ -1495,7 +1522,7 @@ async def login_interactive(clear: bool = False, open_browser: bool = False) -> 
                     log.warning(f"Failed to open browser automatically: {e}")
             
             # Try to extract any useful information
-            soup = BeautifulSoup(response.text, 'lxml')
+            soup = client._parse_html(response.text)
             csrf_meta = soup.find('meta', {'name': 'csrf-token'})
             if csrf_meta:
                 log.info(f"CSRF token found: {csrf_meta.get('content')[:20]}...")
