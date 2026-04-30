@@ -41,6 +41,8 @@ def _make_manager(
     mgr.max_replies_per_run = max_replies
     mgr.reply_interval_minutes = 5
     mgr.last_reply_time = None if can_reply else datetime.now()
+    mgr.last_generate_failure_reason = ""
+    mgr.last_generate_failure_detail = ""
 
     # Use MagicMock for sync private calls so we don't have to recreate real deps.
     mgr._should_reply_to_post = MagicMock(return_value=should_reply)  # type: ignore[method-assign]
@@ -92,6 +94,15 @@ class TestGenerateReplyForContent:
         assert (skipped, reason) == (True, "rate_limited")
         mgr._generate_reply.assert_not_called()
 
+    def test_zero_interval_disables_rate_limit(self):
+        mgr = _make_manager(can_reply=False)
+        mgr.reply_interval_minutes = 0
+        skipped, reason, text = _run(mgr.generate_reply_for_content(_topic()))
+        assert skipped is False
+        assert reason == ""
+        assert text == "hello"
+        assert mgr.reply_count_this_run == 1
+
     def test_author_filtered(self):
         mgr = _make_manager(skip_author=True)
         skipped, reason, _ = _run(
@@ -110,6 +121,14 @@ class TestGenerateReplyForContent:
         mgr = _make_manager(generated_reply=None)
         skipped, reason, text = _run(mgr.generate_reply_for_content(_topic()))
         assert (skipped, reason, text) == (True, "generate_failed", None)
+        assert mgr.reply_count_this_run == 0
+        assert mgr.last_reply_time is None
+
+    def test_generate_failed_surfaces_detailed_reason_when_available(self):
+        mgr = _make_manager(generated_reply=None)
+        mgr.last_generate_failure_reason = "reply_too_short"
+        skipped, reason, text = _run(mgr.generate_reply_for_content(_topic()))
+        assert (skipped, reason, text) == (True, "reply_too_short", None)
         assert mgr.reply_count_this_run == 0
         assert mgr.last_reply_time is None
 
