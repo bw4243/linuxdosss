@@ -96,3 +96,8 @@ LinuxDo/DEPLOYMENT_SUCCESS.md
 LinuxDo/USER_AUTH_IMPLEMENTATION_SUMMARY.md
 LinuxDo/USER_PERMISSION_OPTIMIZATION_SUMMARY.md
 LinuxDo/XIANBAO_IMPLEMENTATION_SUMMARY.md
+
+# Local data directory (SQLite, runtime artifacts)
+/data/
+*.db
+*.db-journal
