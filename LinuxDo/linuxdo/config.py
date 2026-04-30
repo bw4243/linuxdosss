@@ -17,7 +17,19 @@ def load_environment_config():
     ``.env`` (see ``.env.example`` for the template).
     """
     environment = os.getenv('ENVIRONMENT', 'development').lower()
-    load_dotenv()
+    package_root = Path(__file__).resolve().parents[1]
+    project_root = Path(__file__).resolve().parents[2]
+    env_candidates = (
+        project_root / ".env",
+        package_root / ".env",
+    )
+    loaded_any = False
+    for env_path in env_candidates:
+        if env_path.exists():
+            load_dotenv(env_path, override=False)
+            loaded_any = True
+    if not loaded_any:
+        load_dotenv()
     logger = logging.getLogger(__name__)
     logger.debug("Loaded environment configuration", extra={"environment": environment})
     return environment
@@ -27,6 +39,50 @@ def load_environment_config():
 current_environment = load_environment_config()
 
 _DEPRECATION_WARNED = False
+
+DEFAULT_AI_REPLY_MIN_REPLY_LENGTH = 20
+AI_REPLY_TEMPLATE_REQUIRED_PLACEHOLDERS = (
+    "title",
+    "content",
+    "style_analysis",
+    "max_length",
+)
+AI_REPLY_TEMPLATE_SUPPORTED_PLACEHOLDERS = (
+    *AI_REPLY_TEMPLATE_REQUIRED_PLACEHOLDERS,
+    "replies_examples",
+    "requirements_text",
+    "requirements_block",
+    "target_length_min",
+    "target_length_max",
+    "min_length",
+    "avg_length",
+    "median_length",
+    "tone",
+    "common_patterns",
+    "emoji_usage",
+    "mentions_usage",
+    "language_style",
+)
+DEFAULT_AI_REPLY_PROMPT_TEMPLATE = (
+    "你是 linux.do 论坛里的普通用户，正在参与一个抽奖/送福利帖子。\n\n"
+    "【帖子信息】\n"
+    "标题：{title}\n"
+    "正文：{content}\n"
+    "{requirements_block}\n\n"
+    "【最近回复示例】\n"
+    "{replies_examples}\n\n"
+    "【风格参考】\n"
+    "{style_analysis}\n\n"
+    "【生成要求】\n"
+    "1. 像真人顺手回帖，不要像客服、公告或 AI。\n"
+    "2. 优先一句话，必要时两句；简短但别太水。\n"
+    "3. 长度控制在 {target_length_min}-{target_length_max} 个字符之间，且不少于 {min_length} 个字符，不要超过 {max_length} 个字符。\n"
+    "4. 回复必须和帖子内容相关，可以表达感谢、参与意愿、真实需求或使用场景。\n"
+    "5. 尽量换个说法，不要复读示例回复，不要只写空泛的“感谢分享/支持一下”。\n"
+    "6. 少用夸张语气、连续感叹号和表情；只有示例里常用时再少量模仿。\n"
+    "7. 禁止出现“AI”“生成”“作为用户”“我认为”“首先/其次”等生硬表达。\n"
+    "8. 直接输出最终回复正文，不要解释，不要加引号，不要带序号。"
+)
 
 def _is_true(v: Optional[str]) -> bool:
     return str(v).strip().lower() in {"1", "true", "yes", "on"}
@@ -88,6 +144,7 @@ def _print_config_summary(config: 'Config', environment: str) -> None:
         # Build summary of key configuration
         summary_lines = [
             f"=== Configuration Summary (Environment: {environment}) ===",
+            f"AI Backend: {config.ai_backend}",
             f"AI Model: {config.ai_model_name}",
             f"Base URL: {config.base_url}",
             f"Database: {config.db_path}",
@@ -96,11 +153,11 @@ def _print_config_summary(config: 'Config', environment: str) -> None:
         ]
         
         # Show API key status (masked)
-        if config.google_api_key:
-            masked_key = config.google_api_key[:8] + "..." + config.google_api_key[-4:] if len(config.google_api_key) > 12 else "***"
-            summary_lines.append(f"Google API Key: {masked_key}")
+        if config.ai_api_key:
+            masked_key = config.ai_api_key[:8] + "..." + config.ai_api_key[-4:] if len(config.ai_api_key) > 12 else "***"
+            summary_lines.append(f"AI API Key: {masked_key}")
         else:
-            summary_lines.append("Google API Key: NOT SET")
+            summary_lines.append("AI API Key: NOT SET")
 
         # CF Phase E tunables — surface so operators can tell what's in effect
         summary_lines.append(
@@ -117,6 +174,9 @@ def _print_config_summary(config: 'Config', environment: str) -> None:
         overrides = []
 
         # Check for commonly overridden values
+        if os.getenv('AI_BACKEND'):
+            overrides.append("AI_BACKEND overridden in .env")
+
         if os.getenv('AI_MODEL_NAME'):
             overrides.append("AI_MODEL_NAME overridden in .env")
         
@@ -139,6 +199,13 @@ def _env(name: str, default: Optional[str] = None) -> Optional[str]:
     """Get environment variable with optional default."""
     v = os.getenv(name, default)
     return v
+
+
+def _split_csv(value: Optional[str]) -> tuple[str, ...]:
+    """Split comma-separated env values into a normalized tuple."""
+    if not value:
+        return ()
+    return tuple(part.strip() for part in value.split(",") if part.strip())
 
 
 def _validate_url(url: str, name: str) -> str:
@@ -234,6 +301,11 @@ class Config:
     headless: bool
 
     # AI
+    ai_backend: str
+    ai_api_key: Optional[str]
+    ai_base_url: Optional[str]
+    ai_timeout_seconds: float
+    ai_model_fallbacks: tuple[str, ...]
     google_api_key: Optional[str]
     google_ai_endpoint: Optional[str]
     relevance_threshold: float
@@ -249,6 +321,7 @@ class Config:
     ai_reply_max_per_run: int
     ai_reply_prompt_template: str
     ai_reply_min_existing_replies: int
+    ai_reply_min_reply_length: int
     ai_reply_max_reply_length: int
     ai_reply_sample_size: int
     ai_reply_context_replies: int
@@ -445,6 +518,13 @@ class Config:
             headless = headless_val in {"1", "true", "yes"}
 
             # AI settings
+            explicit_ai_backend = (_env("AI_BACKEND", "") or "").strip().lower()
+            valid_ai_backends = {"gemini_native", "openai_compatible"}
+            if explicit_ai_backend and explicit_ai_backend not in valid_ai_backends:
+                errors.append(
+                    f"AI_BACKEND must be one of {sorted(valid_ai_backends)}, got: {explicit_ai_backend}"
+                )
+
             google_api_key = _env("GOOGLE_API_KEY")
             if google_api_key and len(google_api_key.strip()) < 10:
                 errors.append("GOOGLE_API_KEY appears to be too short")
@@ -452,6 +532,20 @@ class Config:
             google_ai_endpoint = _env("GOOGLE_AI_ENDPOINT")
             if google_ai_endpoint:
                 google_ai_endpoint = _validate_url(google_ai_endpoint, "GOOGLE_AI_ENDPOINT")
+
+            ai_api_key = _env("AI_API_KEY") or google_api_key
+            if ai_api_key and len(ai_api_key.strip()) < 10:
+                errors.append("AI_API_KEY appears to be too short")
+
+            ai_base_url = _env("AI_BASE_URL") or google_ai_endpoint
+            if ai_base_url:
+                ai_base_url = _validate_url(ai_base_url, "AI_BASE_URL")
+
+            ai_backend = explicit_ai_backend or (
+                "openai_compatible"
+                if _env("AI_BASE_URL") or _env("AI_API_KEY")
+                else "gemini_native"
+            )
 
             relevance_threshold = _validate_float_range(
                 _env("RELEVANCE_THRESHOLD", "0.7"), "RELEVANCE_THRESHOLD", 0.0, 1.0
@@ -464,10 +558,19 @@ class Config:
                 errors.append("INTEREST_PROMPT must be at least 5 characters long")
 
             # AI model settings
-            ai_model_name = _env("AI_MODEL_NAME", "gemini-1.5-flash") or "gemini-1.5-flash"
+            default_model_name = (
+                "Qwen/Qwen3-235B-A22B-Instruct-2507"
+                if ai_backend == "openai_compatible"
+                else "gemini-1.5-flash"
+            )
+            ai_model_name = _env("AI_MODEL_NAME", default_model_name) or default_model_name
             ai_temperature = _validate_float_range(
                 _env("AI_TEMPERATURE", "0.1"), "AI_TEMPERATURE", 0.0, 2.0
             )
+            ai_timeout_seconds = _validate_float_range(
+                _env("AI_TIMEOUT_SECONDS", "30"), "AI_TIMEOUT_SECONDS", 1.0, 300.0
+            )
+            ai_model_fallbacks = _split_csv(_env("AI_MODEL_FALLBACKS", ""))
             ai_response_mime = _env("AI_RESPONSE_MIME", "application/json")
 
             # AI Reply settings
@@ -490,15 +593,19 @@ class Config:
 
             ai_reply_prompt_template = _env(
                 "AI_REPLY_PROMPT_TEMPLATE", 
-                "你是一个linux.do论坛的活跃用户。请根据以下帖子内容和现有回复的风格，生成一个自然、友好的回复。"
-                "帖子标题：{title}\n帖子内容：{content}\n现有回复风格：{style_analysis}\n"
-                "请生成一个简短、自然的回复，不要超过{max_length}个字符："
+                DEFAULT_AI_REPLY_PROMPT_TEMPLATE,
             )
             if not ai_reply_prompt_template or len(ai_reply_prompt_template.strip()) < 20:
                 errors.append("AI_REPLY_PROMPT_TEMPLATE must be at least 20 characters long")
 
             ai_reply_min_existing_replies = _validate_positive_int(
                 _env("AI_REPLY_MIN_EXISTING_REPLIES", "5"), "AI_REPLY_MIN_EXISTING_REPLIES", min_val=0
+            )
+
+            ai_reply_min_reply_length = _validate_positive_int(
+                _env("AI_REPLY_MIN_REPLY_LENGTH", str(DEFAULT_AI_REPLY_MIN_REPLY_LENGTH)),
+                "AI_REPLY_MIN_REPLY_LENGTH",
+                min_val=DEFAULT_AI_REPLY_MIN_REPLY_LENGTH,
             )
 
             ai_reply_max_reply_length = _validate_positive_int(
@@ -955,6 +1062,11 @@ class Config:
                 lock_file_path=lock_file_path,
                 max_new_items_per_run=max_new_items,
                 headless=headless,
+                ai_backend=ai_backend,
+                ai_api_key=ai_api_key,
+                ai_base_url=ai_base_url,
+                ai_timeout_seconds=ai_timeout_seconds,
+                ai_model_fallbacks=ai_model_fallbacks,
                 google_api_key=google_api_key,
                 google_ai_endpoint=google_ai_endpoint,
                 relevance_threshold=relevance_threshold,
@@ -968,6 +1080,7 @@ class Config:
                 ai_reply_max_per_run=ai_reply_max_per_run,
                 ai_reply_prompt_template=ai_reply_prompt_template,
                 ai_reply_min_existing_replies=ai_reply_min_existing_replies,
+                ai_reply_min_reply_length=ai_reply_min_reply_length,
                 ai_reply_max_reply_length=ai_reply_max_reply_length,
                 ai_reply_sample_size=ai_reply_sample_size,
                 ai_reply_context_replies=ai_reply_context_replies,
@@ -1087,9 +1200,9 @@ def validate_ai_reply_config(config: Config) -> list[str]:
     errors = []
     
     if config.ai_reply_enabled:
-        # Check if Google API key is available for AI reply
-        if not config.google_api_key:
-            errors.append("AI_REPLY_ENABLED requires GOOGLE_API_KEY to be set")
+        # Check if AI API key is available for AI reply
+        if not config.ai_api_key:
+            errors.append("AI_REPLY_ENABLED requires AI_API_KEY (or legacy GOOGLE_API_KEY) to be set")
         
         # Validate interval is reasonable
         if config.ai_reply_interval_minutes < 5:
@@ -1100,10 +1213,23 @@ def validate_ai_reply_config(config: Config) -> list[str]:
             errors.append("AI_REPLY_KEYWORDS cannot be empty when AI reply is enabled")
             
         # Validate prompt template has required placeholders
-        required_placeholders = ['{title}', '{content}', '{style_analysis}', '{max_length}']
+        required_placeholders = [
+            '{' + placeholder + '}'
+            for placeholder in AI_REPLY_TEMPLATE_REQUIRED_PLACEHOLDERS
+        ]
         for placeholder in required_placeholders:
             if placeholder not in config.ai_reply_prompt_template:
                 errors.append(f"AI_REPLY_PROMPT_TEMPLATE must contain {placeholder} placeholder")
+
+        if config.ai_reply_min_reply_length < DEFAULT_AI_REPLY_MIN_REPLY_LENGTH:
+            errors.append(
+                f"AI_REPLY_MIN_REPLY_LENGTH must be at least {DEFAULT_AI_REPLY_MIN_REPLY_LENGTH} characters"
+            )
+
+        if config.ai_reply_min_reply_length > config.ai_reply_max_reply_length:
+            errors.append(
+                "AI_REPLY_MIN_REPLY_LENGTH must not exceed AI_REPLY_MAX_REPLY_LENGTH"
+            )
         
         # Validate max reply length is reasonable
         if config.ai_reply_max_reply_length < 10:
@@ -1123,9 +1249,9 @@ def validate_zuanke8_config(config: Config) -> list[str]:
     errors = []
     
     if config.zuanke8_enabled:
-        # Check if Google API key is available for AI analysis
-        if not config.google_api_key:
-            errors.append("ZUANKE8_ENABLED requires GOOGLE_API_KEY to be set for AI analysis")
+        # Check if AI API key is available for AI analysis
+        if not config.ai_api_key:
+            errors.append("ZUANKE8_ENABLED requires AI_API_KEY (or legacy GOOGLE_API_KEY) to be set for AI analysis")
         
         # Validate base URL format
         try:

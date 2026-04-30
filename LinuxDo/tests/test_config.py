@@ -320,6 +320,7 @@ class TestAIReplyConfig:
             assert config.ai_reply_keywords == "抽奖,抽取,送,免费,赠送,活动"
             assert config.ai_reply_interval_minutes == 30
             assert config.ai_reply_max_per_run == 5
+            assert config.ai_reply_min_reply_length == 20
     
     def test_ai_reply_enabled_config(self):
         """Test AI reply enabled configuration."""
@@ -340,6 +341,7 @@ class TestAIReplyConfig:
             "AI_REPLY_KEYWORDS": "test,keywords",
             "AI_REPLY_INTERVAL_MINUTES": "60",
             "AI_REPLY_MAX_PER_RUN": "3",
+            "AI_REPLY_MIN_REPLY_LENGTH": "20",
             "AI_REPLY_MAX_REPLY_LENGTH": "150"
         }
         
@@ -349,6 +351,7 @@ class TestAIReplyConfig:
             assert config.ai_reply_keywords == "test,keywords"
             assert config.ai_reply_interval_minutes == 60
             assert config.ai_reply_max_per_run == 3
+            assert config.ai_reply_min_reply_length == 20
             assert config.ai_reply_max_reply_length == 150
     
     def test_ai_reply_validation_without_api_key(self):

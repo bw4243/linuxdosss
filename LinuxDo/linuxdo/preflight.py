@@ -58,7 +58,7 @@ def check_python_version() -> PreflightCheck:
 def check_required_env_vars() -> PreflightCheck:
     """Check if required environment variables are set."""
     required_vars = {
-        'GOOGLE_API_KEY': 'Required for AI analysis',
+        'AI_API_KEY': 'Required for AI analysis (legacy GOOGLE_API_KEY also supported)',
         'WECHAT_WEBHOOK': 'Required for notifications (unless using WECOM_APP)',
     }
 
@@ -74,6 +74,11 @@ def check_required_env_vars() -> PreflightCheck:
                 if not all([os.getenv('WECOM_CORP_ID'), os.getenv('WECOM_CORP_SECRET'), os.getenv('WECOM_AGENT_ID')]):
                     missing_vars.append(f"{var} or (WECOM_CORP_ID, WECOM_CORP_SECRET, WECOM_AGENT_ID)")
                 continue
+
+        if var == 'AI_API_KEY':
+            if not value and not os.getenv('GOOGLE_API_KEY'):
+                missing_vars.append(f"{var} ({description})")
+            continue
 
         if not value:
             missing_vars.append(f"{var} ({description})")
@@ -178,10 +183,10 @@ def check_network_connectivity() -> PreflightCheck:
         (cfg.base_url, "LinuxDo Forum"),
     ]
 
-    # Add Google AI endpoint
-    if cfg.google_ai_endpoint:
-        services.append((cfg.google_ai_endpoint, "Google AI API"))
-    else:
+    # Add configured AI endpoint
+    if cfg.ai_base_url:
+        services.append((cfg.ai_base_url, "Configured AI API"))
+    elif cfg.ai_backend == "gemini_native":
         services.append(("https://generativelanguage.googleapis.com", "Google AI API"))
 
     # Add Zuanke8 if enabled
@@ -247,7 +252,6 @@ def check_database() -> PreflightCheck:
 def check_dependencies() -> PreflightCheck:
     """Check if all required Python packages are installed."""
     required_packages = [
-        'google.generativeai',
         'requests',
         'filelock',
         'structlog',
@@ -257,6 +261,11 @@ def check_dependencies() -> PreflightCheck:
         'lxml',
         'cryptography',
     ]
+
+    if cfg.ai_backend == "openai_compatible":
+        required_packages.append('openai')
+    else:
+        required_packages.append('google.generativeai')
 
     missing = []
     for package in required_packages:
@@ -285,12 +294,12 @@ def check_api_keys() -> PreflightCheck:
     """Validate API key format."""
     issues = []
 
-    # Check Google API key
-    if cfg.google_api_key:
-        if len(cfg.google_api_key) < 20:
-            issues.append("GOOGLE_API_KEY appears too short")
-        elif cfg.google_api_key.startswith('your_') or cfg.google_api_key == 'placeholder':
-            issues.append("GOOGLE_API_KEY appears to be a placeholder")
+    # Check AI API key
+    if cfg.ai_api_key:
+        if len(cfg.ai_api_key) < 20:
+            issues.append("AI_API_KEY appears too short")
+        elif cfg.ai_api_key.startswith('your_') or cfg.ai_api_key == 'placeholder':
+            issues.append("AI_API_KEY appears to be a placeholder")
 
     # Check webhook URL
     if cfg.wechat_webhook:

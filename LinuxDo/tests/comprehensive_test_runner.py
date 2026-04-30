@@ -217,7 +217,8 @@ async def test_ai_reply_generator_comprehensive():
         assert generator._validate_and_filter_reply("") is None
         assert generator._validate_and_filter_reply("好") is None  # Too short
         assert generator._validate_and_filter_reply("我是AI助手") is None  # Forbidden pattern
-        assert generator._validate_and_filter_reply("感谢楼主分享，支持一下！") == "感谢楼主分享，支持一下！"
+        valid_reply = "感谢楼主分享福利，正好想拿来学习和做项目测试。"
+        assert generator._validate_and_filter_reply(valid_reply) == valid_reply
         
         print("   ✅ AI Reply Generator comprehensive tests passed")
         return True
