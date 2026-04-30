@@ -14,6 +14,8 @@ from linuxdo.ai_reply_manager import AIReplyManager, AIReplyManagerError
 from linuxdo.api_scraper import TopicContent, Reply
 from linuxdo.reply_publisher import PublishResult
 
+from ._ai_reply_testkit import make_ai_reply_cfg, make_ai_settings, make_post_tuple
+
 
 class TestAIReplyManager:
     """Test cases for AIReplyManager class."""
@@ -29,13 +31,10 @@ class TestAIReplyManager:
     @pytest.fixture
     def mock_config(self):
         """Create mock configuration."""
-        with patch('linuxdo.ai_reply_manager.cfg') as mock_cfg:
-            mock_cfg.ai_reply_enabled = True
-            mock_cfg.ai_reply_keywords = "抽奖,送,免费"
-            mock_cfg.ai_reply_max_per_run = 5
-            mock_cfg.ai_reply_interval_minutes = 30
-            mock_cfg.ai_reply_min_existing_replies = 1
-            mock_cfg.ai_reply_skip_users = "1,admin"
+        cfg = make_ai_reply_cfg(ai_reply_interval_minutes=30)
+        with patch('linuxdo.ai_reply_manager.cfg', cfg) as mock_cfg, \
+             patch('linuxdo.topic_content_fetcher.cfg', mock_cfg), \
+             patch('linuxdo.reply_publisher_optimized.cfg', mock_cfg):
             yield mock_cfg
     
     @pytest.fixture
@@ -104,55 +103,56 @@ class TestAIReplyManager:
     async def test_process_lottery_posts_disabled(self, ai_reply_manager, mock_config):
         """Test processing when AI reply is disabled."""
         mock_config.ai_reply_enabled = False
-        
-        posts = [(1, "http://example.com", "抽奖活动", 123)]
+
+        posts = [make_post_tuple(1, "http://example.com", "抽奖活动", 123)]
         result = await ai_reply_manager.process_lottery_posts(posts)
-        
+
         assert result == 0
-    
+
     @pytest.mark.asyncio
     async def test_process_lottery_posts_empty(self, ai_reply_manager):
         """Test processing with empty posts list."""
         result = await ai_reply_manager.process_lottery_posts([])
         assert result == 0
-    
+
     @pytest.mark.asyncio
     async def test_process_lottery_posts_no_lottery_posts(self, ai_reply_manager):
         """Test processing when no posts are lottery posts."""
         with patch.object(ai_reply_manager.lottery_detector, 'is_lottery_post', return_value=False), \
              patch('linuxdo.ai_reply_manager.update_ai_reply_status') as mock_update:
-            
-            posts = [(1, "http://example.com", "普通帖子", 123)]
+
+            posts = [make_post_tuple(1, "http://example.com", "普通帖子", 123)]
             result = await ai_reply_manager.process_lottery_posts(posts)
-            
+
             assert result == 0
             mock_update.assert_called_once_with(1, 'skipped')
-    
+
     @pytest.mark.asyncio
     async def test_process_lottery_posts_success(self, ai_reply_manager, sample_topic_content):
         """Test successful processing of lottery posts."""
         with patch.object(ai_reply_manager.lottery_detector, 'is_lottery_post', return_value=True), \
              patch.object(ai_reply_manager, '_process_single_post', return_value=True) as mock_process, \
              patch('linuxdo.ai_reply_manager.update_ai_reply_status'):
-            
-            posts = [(1, "http://example.com", "抽奖活动", 123)]
+
+            posts = [make_post_tuple(1, "http://example.com", "抽奖活动", 123)]
             result = await ai_reply_manager.process_lottery_posts(posts)
-            
+
             assert result == 1
             mock_process.assert_called_once_with(1, "http://example.com", "抽奖活动", 123)
-    
+
     @pytest.mark.asyncio
     async def test_process_lottery_posts_max_limit(self, ai_reply_manager):
         """Test that processing respects max replies per run limit."""
         ai_reply_manager.max_replies_per_run = 2
-        
+        ai_reply_manager.reply_interval_minutes = 0  # disable rate limit so the cap, not the timer, gates us
+
         with patch.object(ai_reply_manager.lottery_detector, 'is_lottery_post', return_value=True), \
              patch.object(ai_reply_manager, '_process_single_post', return_value=True) as mock_process, \
              patch('linuxdo.ai_reply_manager.update_ai_reply_status'):
-            
-            posts = [(i, f"http://example.com/{i}", "抽奖活动", i) for i in range(1, 6)]
+
+            posts = [make_post_tuple(i, f"http://example.com/{i}", "抽奖活动", i) for i in range(1, 6)]
             result = await ai_reply_manager.process_lottery_posts(posts)
-            
+
             assert result == 2
             assert mock_process.call_count == 2
     
@@ -432,11 +432,13 @@ class TestAIReplyManager:
     
     def test_close(self, ai_reply_manager):
         """Test resource cleanup."""
+        ai_reply_manager.topic_content_fetcher.close = Mock()
         ai_reply_manager.reply_publisher.close = Mock()
         ai_reply_manager.api_client.close = Mock()
-        
+
         ai_reply_manager.close()
-        
+
+        ai_reply_manager.topic_content_fetcher.close.assert_called_once()
         ai_reply_manager.reply_publisher.close.assert_called_once()
         ai_reply_manager.api_client.close.assert_called_once()
 

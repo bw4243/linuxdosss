@@ -14,6 +14,8 @@ from linuxdo.ai_reply_generator import AIReplyGenerator
 from linuxdo.reply_publisher import ReplyPublisher, PublishResult
 from linuxdo.api_scraper import LinuxDoAPIClient, TopicContent, Reply
 
+from ._ai_reply_testkit import make_ai_reply_cfg, make_ai_settings, make_post_tuple
+
 
 class TestSimpleAIReplyIntegration:
     """简化的AI回复集成测试"""
@@ -21,27 +23,15 @@ class TestSimpleAIReplyIntegration:
     @pytest.fixture
     def mock_config(self):
         """Mock配置"""
-        with patch('linuxdo.ai_reply_manager.cfg') as mock_cfg, \
-             patch('linuxdo.ai_reply_generator.cfg', mock_cfg), \
-             patch('linuxdo.reply_publisher_optimized.cfg', mock_cfg):
-            
-            mock_cfg.ai_reply_enabled = True
-            mock_cfg.ai_reply_keywords = "抽奖,送,免费,赠送"
-            mock_cfg.ai_reply_max_per_run = 3
-            mock_cfg.ai_reply_interval_minutes = 30
-            mock_cfg.ai_reply_min_existing_replies = 1
-            mock_cfg.ai_reply_max_reply_length = 200
-            mock_cfg.ai_reply_skip_users = "1,admin"
-            mock_cfg.ai_reply_skip_user_id_min = 0
-            mock_cfg.ai_reply_skip_user_id_max = 1000
-            mock_cfg.google_api_key = "test_api_key"
-            mock_cfg.ai_model_name = "gemini-1.5-flash"
-            mock_cfg.ai_temperature = 0.1
-            mock_cfg.ai_reply_sample_size = 3
-            mock_cfg.max_retries = 3
-            mock_cfg.base_backoff_seconds = 1
-            
-            yield mock_cfg
+        cfg = make_ai_reply_cfg(
+            ai_reply_keywords="抽奖,送,免费,赠送",
+            ai_reply_max_per_run=3,
+        )
+        with patch('linuxdo.ai_reply_manager.cfg', cfg), \
+             patch('linuxdo.ai_reply_generator.cfg', cfg), \
+             patch('linuxdo.reply_publisher_optimized.cfg', cfg), \
+             patch('linuxdo.topic_content_fetcher.cfg', cfg):
+            yield cfg
     
     def test_lottery_detector_basic_functionality(self, mock_config):
         """测试抽奖检测器基本功能"""
@@ -60,12 +50,12 @@ class TestSimpleAIReplyIntegration:
     
     @pytest.mark.asyncio
     async def test_ai_reply_manager_basic_workflow(self, mock_config):
-        """测试AI回复管理器基本工作流程"""
-        
+        """测试AI回复管理器基本工作流程（live 分支：会真的调用 publish_reply）"""
+
         # 创建Mock API客户端
         mock_api_client = Mock(spec=LinuxDoAPIClient)
         mock_api_client.close = Mock()
-        
+
         # 创建样本主题内容
         sample_topic_content = TopicContent(
             topic_id=123,
@@ -77,13 +67,15 @@ class TestSimpleAIReplyIntegration:
             ],
             reply_count=2
         )
-        
+
         # Mock各个组件
         with patch('linuxdo.ai_reply_manager.LotteryPostDetector') as mock_detector_class, \
              patch('linuxdo.ai_reply_manager.AIReplyGenerator') as mock_generator_class, \
              patch('linuxdo.ai_reply_manager.ReplyPublisher') as mock_publisher_class, \
              patch('linuxdo.ai_reply_manager.TopicContentFetcher') as mock_fetcher_class, \
-             patch('linuxdo.ai_reply_manager.update_ai_reply_status') as mock_update_status:
+             patch('linuxdo.ai_reply_manager.get_settings', return_value=make_ai_settings("live")), \
+             patch('linuxdo.ai_reply_manager.update_ai_reply_status') as mock_update_status, \
+             patch('linuxdo.ai_reply_manager.update_ai_reply_decision'):
             
             # 设置抽奖检测器
             mock_detector = Mock()
@@ -179,15 +171,15 @@ class TestSimpleAIReplyIntegration:
     
     @pytest.mark.asyncio
     async def test_ai_reply_manager_rate_limiting(self, mock_config):
-        """测试AI回复管理器频率限制"""
-        
+        """测试AI回复管理器频率限制（live 分支以触发 publish 路径）"""
+
         # 设置较小的限制用于测试
         mock_config.ai_reply_max_per_run = 2
         mock_config.ai_reply_interval_minutes = 0  # 禁用时间间隔限制
-        
+
         mock_api_client = Mock(spec=LinuxDoAPIClient)
         mock_api_client.close = Mock()
-        
+
         sample_topic_content = TopicContent(
             topic_id=123,
             title="【抽奖】免费送技术书籍",
@@ -195,12 +187,14 @@ class TestSimpleAIReplyIntegration:
             replies=[Reply(user_id=2, username="user1", content="支持", created_at="2024-01-01T10:00:00Z")],
             reply_count=1
         )
-        
+
         with patch('linuxdo.ai_reply_manager.LotteryPostDetector') as mock_detector_class, \
              patch('linuxdo.ai_reply_manager.AIReplyGenerator') as mock_generator_class, \
              patch('linuxdo.ai_reply_manager.ReplyPublisher') as mock_publisher_class, \
              patch('linuxdo.ai_reply_manager.TopicContentFetcher') as mock_fetcher_class, \
-             patch('linuxdo.ai_reply_manager.update_ai_reply_status') as mock_update_status:
+             patch('linuxdo.ai_reply_manager.get_settings', return_value=make_ai_settings("live")), \
+             patch('linuxdo.ai_reply_manager.update_ai_reply_status') as mock_update_status, \
+             patch('linuxdo.ai_reply_manager.update_ai_reply_decision'):
             
             # 设置所有组件返回成功
             mock_detector = Mock()
@@ -308,7 +302,7 @@ class TestSimpleAIReplyIntegration:
             # 验证初始值
             assert stats['reply_count_this_run'] == 0
             assert stats['max_replies_per_run'] == 3
-            assert stats['reply_interval_minutes'] == 30
+            assert stats['reply_interval_minutes'] == 0
             assert stats['skip_users'] == ["1", "admin"]
             assert stats['lottery_keywords'] == ["抽奖", "送", "免费"]
             

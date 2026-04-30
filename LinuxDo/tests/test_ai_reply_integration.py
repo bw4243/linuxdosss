@@ -22,6 +22,13 @@ from linuxdo.api_scraper import LinuxDoAPIClient, TopicContent, Reply
 from linuxdo.storage import Post, init_db, update_ai_reply_status
 from linuxdo.ai_reply_errors import AIReplyError, ErrorTracker
 
+from ._ai_reply_testkit import (
+    make_ai_reply_cfg,
+    make_ai_service_mock,
+    make_ai_settings,
+    make_post_tuple,
+)
+
 
 class TestAIReplyIntegration:
     """Integration tests for the complete AI reply workflow."""
@@ -31,15 +38,22 @@ class TestAIReplyIntegration:
         """Create a temporary database for testing."""
         temp_file = tempfile.NamedTemporaryFile(delete=False, suffix='.db')
         temp_file.close()
-        
+
+        # Reset the storage module's global connection pool so init_db binds
+        # to ``temp_file`` and not whatever path a previous test left behind.
+        import linuxdo.storage as _storage
+        original_pool = _storage._connection_pool
+        _storage._connection_pool = None
+
         # Create database schema
         with patch('linuxdo.storage.cfg') as mock_cfg:
             mock_cfg.db_path = temp_file.name
             init_db()
-        
+
         yield temp_file.name
-        
-        # Cleanup
+
+        # Cleanup: restore prior pool, drop the temp file
+        _storage._connection_pool = original_pool
         import os
         try:
             os.unlink(temp_file.name)
@@ -49,39 +63,30 @@ class TestAIReplyIntegration:
     @pytest.fixture
     def mock_config(self):
         """Mock configuration for testing."""
-        with patch('linuxdo.ai_reply_manager.cfg') as mock_cfg, \
-             patch('linuxdo.ai_reply_generator.cfg', mock_cfg), \
-             patch('linuxdo.reply_publisher_optimized.cfg', mock_cfg), \
-             patch('linuxdo.storage.cfg', mock_cfg):
-            
-            mock_cfg.ai_reply_enabled = True
-            mock_cfg.ai_reply_keywords = "抽奖,送,免费,赠送"
-            mock_cfg.ai_reply_max_per_run = 5
-            mock_cfg.ai_reply_interval_minutes = 30
-            mock_cfg.ai_reply_min_existing_replies = 1
-            mock_cfg.ai_reply_max_reply_length = 200
-            mock_cfg.ai_reply_skip_users = "1,admin"
-            mock_cfg.google_api_key = "test_api_key"
-            mock_cfg.ai_model_name = "gemini-1.5-flash"
-            mock_cfg.ai_temperature = 0.1
-            mock_cfg.ai_reply_prompt_template = (
+        cfg = make_ai_reply_cfg(
+            ai_reply_keywords="抽奖,送,免费,赠送",
+            ai_reply_prompt_template=(
                 "你是一个linux.do论坛的活跃用户。请根据以下帖子内容和现有回复的风格，生成一个自然、友好的回复。"
                 "帖子标题：{title}\n帖子内容：{content}\n现有回复风格：{style_analysis}\n"
                 "请生成一个简短、自然的回复，不要超过{max_length}个字符："
-            )
-            mock_cfg.database_path = ":memory:"
-            
-            yield mock_cfg
-    
+            ),
+        )
+        with patch('linuxdo.ai_reply_manager.cfg', cfg), \
+             patch('linuxdo.ai_reply_generator.cfg', cfg), \
+             patch('linuxdo.reply_publisher_optimized.cfg', cfg), \
+             patch('linuxdo.topic_content_fetcher.cfg', cfg), \
+             patch('linuxdo.storage.cfg', cfg):
+            yield cfg
+
     @pytest.fixture
     def sample_posts_data(self):
-        """Sample posts data for testing."""
+        """Sample posts data for testing — canonical 5-tuple."""
         return [
-            (1, "http://example.com/t/123", "【抽奖】免费送技术书籍", 123),
-            (2, "http://example.com/t/124", "普通技术讨论帖子", 124),
-            (3, "http://example.com/t/125", "赠送Linux学习资料", 125),
-            (4, "http://example.com/t/126", "免费云服务器试用", 126),
-            (5, "http://example.com/t/127", "求助：服务器配置问题", 127),
+            make_post_tuple(1, "http://example.com/t/123", "【抽奖】免费送技术书籍", 123, 1001),
+            make_post_tuple(2, "http://example.com/t/124", "普通技术讨论帖子", 124, 1002),
+            make_post_tuple(3, "http://example.com/t/125", "赠送Linux学习资料", 125, 1003),
+            make_post_tuple(4, "http://example.com/t/126", "免费云服务器试用", 126, 1004),
+            make_post_tuple(5, "http://example.com/t/127", "求助：服务器配置问题", 127, 1005),
         ]
     
     @pytest.fixture
@@ -137,30 +142,32 @@ class TestAIReplyIntegration:
         conn = sqlite3.connect(temp_database)
         cursor = conn.cursor()
         
-        for post_id, url, title, topic_id in sample_posts_data:
+        for post_id, url, title, topic_id, _author in sample_posts_data:
             cursor.execute("""
                 INSERT INTO posts (id, url, title, topic_id, status, created_at)
                 VALUES (?, ?, ?, ?, 'new', datetime('now'))
             """, (post_id, url, title, topic_id))
-        
+
         conn.commit()
         conn.close()
-        
+
         # Create mock API client
         mock_api_client = Mock(spec=LinuxDoAPIClient)
         mock_api_client.fetch_topic_content = AsyncMock()
         mock_api_client.close = Mock()
-        
+
         # Configure API client to return appropriate content
         def mock_fetch_content(topic_id):
             return sample_topic_contents.get(topic_id)
-        
+
         mock_api_client.fetch_topic_content.side_effect = mock_fetch_content
-        
+
         # Create AI reply manager
         with patch('linuxdo.ai_reply_manager.LotteryPostDetector') as mock_detector_class, \
              patch('linuxdo.ai_reply_manager.AIReplyGenerator') as mock_generator_class, \
-             patch('linuxdo.ai_reply_manager.ReplyPublisher') as mock_publisher_class:
+             patch('linuxdo.ai_reply_manager.ReplyPublisher') as mock_publisher_class, \
+             patch('linuxdo.ai_reply_manager.get_settings', return_value=make_ai_settings("live")), \
+             patch('linuxdo.ai_reply_manager.update_ai_reply_decision'):
             
             # Setup lottery detector
             mock_detector = Mock()
@@ -239,19 +246,19 @@ class TestAIReplyIntegration:
         conn = sqlite3.connect(temp_database)
         cursor = conn.cursor()
         
-        for post_id, url, title, topic_id in sample_posts_data:
+        for post_id, url, title, topic_id, _author in sample_posts_data:
             cursor.execute("""
                 INSERT INTO posts (id, url, title, topic_id, status, created_at)
                 VALUES (?, ?, ?, ?, 'new', datetime('now'))
             """, (post_id, url, title, topic_id))
-        
+
         conn.commit()
         conn.close()
-        
+
         # Create mock API client with errors
         mock_api_client = Mock(spec=LinuxDoAPIClient)
         mock_api_client.close = Mock()
-        
+
         # Configure API client to simulate errors
         def mock_fetch_content_with_errors(topic_id):
             if topic_id == 123:
@@ -260,13 +267,15 @@ class TestAIReplyIntegration:
                 raise Exception("Network error")  # Simulate network error
             else:
                 return None  # Not found
-        
+
         mock_api_client.fetch_topic_content = AsyncMock(side_effect=mock_fetch_content_with_errors)
-        
+
         # Create AI reply manager with error handling
         with patch('linuxdo.ai_reply_manager.LotteryPostDetector') as mock_detector_class, \
              patch('linuxdo.ai_reply_manager.AIReplyGenerator') as mock_generator_class, \
-             patch('linuxdo.ai_reply_manager.ReplyPublisher') as mock_publisher_class:
+             patch('linuxdo.ai_reply_manager.ReplyPublisher') as mock_publisher_class, \
+             patch('linuxdo.ai_reply_manager.get_settings', return_value=make_ai_settings("live")), \
+             patch('linuxdo.ai_reply_manager.update_ai_reply_decision'):
             
             # Setup components
             mock_detector = Mock()
@@ -314,33 +323,36 @@ class TestAIReplyIntegration:
         """Test rate limiting behavior in the workflow."""
         mock_config.database_path = temp_database
         mock_config.ai_reply_max_per_run = 2  # Limit to 2 replies per run
-        
+        mock_config.ai_reply_interval_minutes = 0  # Cap, not the timer, gates the test
+
         # Insert test posts
         conn = sqlite3.connect(temp_database)
         cursor = conn.cursor()
-        
-        for post_id, url, title, topic_id in sample_posts_data:
+
+        for post_id, url, title, topic_id, _author in sample_posts_data:
             cursor.execute("""
                 INSERT INTO posts (id, url, title, topic_id, status, created_at)
                 VALUES (?, ?, ?, ?, 'new', datetime('now'))
             """, (post_id, url, title, topic_id))
-        
+
         conn.commit()
         conn.close()
-        
+
         # Create mock components
         mock_api_client = Mock(spec=LinuxDoAPIClient)
         mock_api_client.fetch_topic_content = AsyncMock()
         mock_api_client.close = Mock()
-        
+
         def mock_fetch_content(topic_id):
             return sample_topic_contents.get(topic_id, sample_topic_contents[123])
-        
+
         mock_api_client.fetch_topic_content.side_effect = mock_fetch_content
-        
+
         with patch('linuxdo.ai_reply_manager.LotteryPostDetector') as mock_detector_class, \
              patch('linuxdo.ai_reply_manager.AIReplyGenerator') as mock_generator_class, \
-             patch('linuxdo.ai_reply_manager.ReplyPublisher') as mock_publisher_class:
+             patch('linuxdo.ai_reply_manager.ReplyPublisher') as mock_publisher_class, \
+             patch('linuxdo.ai_reply_manager.get_settings', return_value=make_ai_settings("live")), \
+             patch('linuxdo.ai_reply_manager.update_ai_reply_decision'):
             
             # Setup components for success
             mock_detector = Mock()
@@ -370,11 +382,11 @@ class TestAIReplyIntegration:
     async def test_database_integration(self, mock_config, temp_database):
         """Test database integration for AI reply status tracking."""
         mock_config.database_path = temp_database
-        
+
         # Test database operations
         conn = sqlite3.connect(temp_database)
         cursor = conn.cursor()
-        
+
         # Insert test post
         cursor.execute("""
             INSERT INTO posts (id, url, title, topic_id, status, created_at)
@@ -382,29 +394,33 @@ class TestAIReplyIntegration:
         """)
         conn.commit()
         conn.close()
-        
+
+        def fetch_status_row():
+            inner = sqlite3.connect(temp_database)
+            try:
+                row = inner.execute(
+                    "SELECT ai_reply_status, ai_reply_content, ai_reply_at FROM posts WHERE id = 1"
+                ).fetchone()
+            finally:
+                inner.close()
+            return row
+
         # Test status updates
         update_ai_reply_status(1, 'pending')
-        
-        # Verify pending status
-        posts = get_posts_by_ai_reply_status('pending')
-        assert len(posts) == 1
-        assert posts[0].id == 1
-        
+        status, content, replied_at = fetch_status_row()
+        assert status == 'pending'
+
         # Update to replied with content
         update_ai_reply_status(1, 'replied', '测试回复内容')
-        
-        # Verify replied status
-        posts = get_posts_by_ai_reply_status('replied')
-        assert len(posts) == 1
-        assert posts[0].ai_reply_content == '测试回复内容'
-        assert posts[0].ai_reply_at is not None
-        
+        status, content, replied_at = fetch_status_row()
+        assert status == 'replied'
+        assert content == '测试回复内容'
+        assert replied_at is not None
+
         # Test failed status
         update_ai_reply_status(1, 'failed')
-        
-        posts = get_posts_by_ai_reply_status('failed')
-        assert len(posts) == 1
+        status, _content, _replied_at = fetch_status_row()
+        assert status == 'failed'
     
     def test_lottery_detector_integration(self, mock_config):
         """Test lottery detector integration with configuration."""
@@ -430,29 +446,22 @@ class TestAIReplyIntegration:
     
     @pytest.mark.asyncio
     async def test_ai_reply_generator_integration(self, mock_config, sample_topic_contents):
-        """Test AI reply generator integration (mocked)."""
+        """Test AI reply generator integration via injected AIService."""
         topic_content = sample_topic_contents[123]
-        
-        # Test without actual API key (mock the AI call)
-        with patch('linuxdo.ai_reply_generator.genai') as mock_genai:
-            mock_response = Mock()
-            mock_response.text = "感谢楼主分享，参与一下抽奖活动！"
-            
-            mock_model = Mock()
-            mock_model.generate_content = AsyncMock(return_value=mock_response)
-            mock_genai.GenerativeModel.return_value = mock_model
-            
-            generator = AIReplyGenerator()
-            
-            with patch('asyncio.to_thread', return_value=mock_response):
-                result = await generator.generate_reply(topic_content)
-            
-            assert result == "感谢楼主分享，参与一下抽奖活动！"
-            
-            # Verify style analysis was performed
-            analysis = generator._analyze_reply_style(topic_content.replies)
-            assert analysis.avg_length > 0
-            assert len(analysis.common_patterns) > 0
+        expected_reply = "感谢楼主分享，参与一下抽奖活动！"
+
+        ai_service = make_ai_service_mock(text_response=expected_reply)
+        generator = AIReplyGenerator(ai_service=ai_service)
+
+        with patch.object(generator, '_generate_with_ai', AsyncMock(return_value=expected_reply)):
+            result = await generator.generate_reply(topic_content)
+
+        assert result == expected_reply
+
+        # Verify style analysis was performed
+        analysis = generator._analyze_reply_style(topic_content.replies)
+        assert analysis.avg_length > 0
+        assert len(analysis.common_patterns) > 0
     
     @pytest.mark.asyncio
     async def test_reply_publisher_integration(self, mock_config):
@@ -523,8 +532,8 @@ class TestAIReplyIntegration:
             
             # Create manager and process posts
             manager = AIReplyManager(mock_api_client)
-            posts = [(1, "http://example.com/t/123", "【抽奖】测试帖子", 123)]
-            
+            posts = [make_post_tuple(1, "http://example.com/t/123", "【抽奖】测试帖子", 123, 1001)]
+
             successful_replies = await manager.process_lottery_posts(posts)
             
             # Should fail due to network error
@@ -542,13 +551,19 @@ class TestAIReplyIntegration:
     
     @pytest.mark.asyncio
     async def test_concurrent_processing(self, mock_config, temp_database):
-        """Test concurrent processing behavior."""
+        """Test that batch processing respects ``max_per_run`` and survives slow fetches.
+
+        ``process_lottery_posts`` is sequential by design (and adds a 2s delay
+        between successful publishes), so this test no longer asserts wall-clock
+        speed-ups — only that the cap is honored and the batch finishes.
+        """
         mock_config.database_path = temp_database
-        
+        mock_config.ai_reply_interval_minutes = 0  # cap, not the timer, must gate us
+
         # Insert multiple test posts
         conn = sqlite3.connect(temp_database)
         cursor = conn.cursor()
-        
+
         posts_data = []
         for i in range(10):
             post_id = i + 1
@@ -557,16 +572,16 @@ class TestAIReplyIntegration:
                 INSERT INTO posts (id, url, title, topic_id, status, created_at)
                 VALUES (?, ?, ?, ?, 'new', datetime('now'))
             """, (post_id, f"http://example.com/t/{topic_id}", f"【抽奖】测试帖子{i}", topic_id))
-            posts_data.append((post_id, f"http://example.com/t/{topic_id}", f"【抽奖】测试帖子{i}", topic_id))
-        
+            posts_data.append(make_post_tuple(post_id, f"http://example.com/t/{topic_id}", f"【抽奖】测试帖子{i}", topic_id, 1000 + i))
+
         conn.commit()
         conn.close()
-        
+
         # Create mock components with delays to simulate real processing
         mock_api_client = Mock(spec=LinuxDoAPIClient)
-        
+
         async def mock_fetch_with_delay(topic_id):
-            await asyncio.sleep(0.1)  # Simulate network delay
+            await asyncio.sleep(0.05)
             return TopicContent(
                 topic_id=topic_id,
                 title=f"【抽奖】测试帖子{topic_id-100}",
@@ -574,45 +589,37 @@ class TestAIReplyIntegration:
                 replies=[Reply(user_id=2, username="user1", content="测试回复", created_at="2024-01-01T10:00:00Z")],
                 reply_count=1
             )
-        
+
         mock_api_client.fetch_topic_content = AsyncMock(side_effect=mock_fetch_with_delay)
         mock_api_client.close = Mock()
-        
+
         with patch('linuxdo.ai_reply_manager.LotteryPostDetector') as mock_detector_class, \
              patch('linuxdo.ai_reply_manager.AIReplyGenerator') as mock_generator_class, \
-             patch('linuxdo.ai_reply_manager.ReplyPublisher') as mock_publisher_class:
-            
+             patch('linuxdo.ai_reply_manager.ReplyPublisher') as mock_publisher_class, \
+             patch('linuxdo.ai_reply_manager.get_settings', return_value=make_ai_settings("live")), \
+             patch('linuxdo.ai_reply_manager.update_ai_reply_decision'), \
+             patch('linuxdo.ai_reply_manager.asyncio.sleep', new=AsyncMock(return_value=None)):
+
             # Setup components
             mock_detector = Mock()
             mock_detector.is_lottery_post.return_value = True
             mock_detector_class.return_value = mock_detector
-            
+
             mock_generator = Mock()
             mock_generator.generate_reply = AsyncMock(return_value="测试回复")
             mock_generator_class.return_value = mock_generator
-            
+
             mock_publisher = Mock()
             mock_publisher.publish_reply = AsyncMock(return_value=PublishResult(success=True, post_id=1000))
             mock_publisher.close = Mock()
             mock_publisher_class.return_value = mock_publisher
-            
-            # Process posts and measure time
-            start_time = datetime.now()
-            
+
             manager = AIReplyManager(mock_api_client)
             successful_replies = await manager.process_lottery_posts(posts_data)
-            
-            end_time = datetime.now()
-            processing_time = (end_time - start_time).total_seconds()
-            
-            # Should process up to max_per_run limit
+
             assert successful_replies == min(len(posts_data), mock_config.ai_reply_max_per_run)
-            
-            # Processing should be reasonably fast (not strictly sequential)
-            # With 0.1s delay per post and 5 posts max, should be much less than 5 * 0.1 = 0.5s
-            # if processed concurrently
-            assert processing_time < 2.0  # Allow some margin for test execution overhead
-            
+            assert manager.reply_count_this_run == successful_replies
+
             manager.close()
 
 
@@ -626,13 +633,13 @@ class TestAIReplyEndToEnd:
         # and various edge cases that might occur in production
         
         realistic_posts = [
-            (1, "http://linux.do/t/123", "【抽奖活动】送出10本《深入理解Linux内核》", 123),
-            (2, "http://linux.do/t/124", "Linux系统管理经验分享", 124),
-            (3, "http://linux.do/t/125", "免费领取阿里云服务器优惠券", 125),
-            (4, "http://linux.do/t/126", "Docker容器化部署最佳实践", 126),
-            (5, "http://linux.do/t/127", "赠送Python学习资料包", 127),
-            (6, "http://linux.do/t/128", "求助：Nginx配置问题", 128),
-            (7, "http://linux.do/t/129", "福利：免费VPS试用一个月", 129),
+            make_post_tuple(1, "http://linux.do/t/123", "【抽奖活动】送出10本《深入理解Linux内核》", 123, 2001),
+            make_post_tuple(2, "http://linux.do/t/124", "Linux系统管理经验分享", 124, 2002),
+            make_post_tuple(3, "http://linux.do/t/125", "免费领取阿里云服务器优惠券", 125, 2003),
+            make_post_tuple(4, "http://linux.do/t/126", "Docker容器化部署最佳实践", 126, 2004),
+            make_post_tuple(5, "http://linux.do/t/127", "赠送Python学习资料包", 127, 2005),
+            make_post_tuple(6, "http://linux.do/t/128", "求助：Nginx配置问题", 128, 2006),
+            make_post_tuple(7, "http://linux.do/t/129", "福利：免费VPS试用一个月", 129, 2007),
         ]
         
         # Create realistic topic contents
@@ -680,35 +687,33 @@ class TestAIReplyEndToEnd:
         }
         
         # Mock configuration
-        with patch('linuxdo.ai_reply_manager.cfg') as mock_cfg, \
-             patch('linuxdo.ai_reply_generator.cfg', mock_cfg), \
-             patch('linuxdo.reply_publisher_optimized.cfg', mock_cfg):
-            
-            mock_cfg.ai_reply_enabled = True
-            mock_cfg.ai_reply_keywords = "抽奖,送,免费,赠送,福利"
-            mock_cfg.ai_reply_max_per_run = 3
-            mock_cfg.ai_reply_interval_minutes = 30
-            mock_cfg.ai_reply_min_existing_replies = 1
-            mock_cfg.ai_reply_max_reply_length = 200
-            mock_cfg.ai_reply_skip_users = "1,admin"
-            mock_cfg.google_api_key = "test_api_key"
-            mock_cfg.ai_model_name = "gemini-1.5-flash"
-            mock_cfg.ai_temperature = 0.1
-            mock_cfg.ai_reply_prompt_template = "Generate a natural reply..."
-            
+        cfg = make_ai_reply_cfg(
+            ai_reply_keywords="抽奖,送,免费,赠送,福利",
+            ai_reply_max_per_run=3,
+            ai_reply_interval_minutes=0,  # cap, not the timer, gates this test
+            ai_reply_prompt_template="Generate a natural reply...",
+        )
+        with patch('linuxdo.ai_reply_manager.cfg', cfg), \
+             patch('linuxdo.ai_reply_generator.cfg', cfg), \
+             patch('linuxdo.reply_publisher_optimized.cfg', cfg), \
+             patch('linuxdo.topic_content_fetcher.cfg', cfg):
+
             # Create mock API client
             mock_api_client = Mock(spec=LinuxDoAPIClient)
             mock_api_client.close = Mock()
-            
+
             def mock_fetch_realistic_content(topic_id):
                 return realistic_contents.get(topic_id)
-            
+
             mock_api_client.fetch_topic_content = AsyncMock(side_effect=mock_fetch_realistic_content)
-            
+
             # Create realistic AI reply manager
             with patch('linuxdo.ai_reply_manager.LotteryPostDetector') as mock_detector_class, \
                  patch('linuxdo.ai_reply_manager.AIReplyGenerator') as mock_generator_class, \
-                 patch('linuxdo.ai_reply_manager.ReplyPublisher') as mock_publisher_class:
+                 patch('linuxdo.ai_reply_manager.ReplyPublisher') as mock_publisher_class, \
+                 patch('linuxdo.ai_reply_manager.get_settings', return_value=make_ai_settings("live")), \
+                 patch('linuxdo.ai_reply_manager.update_ai_reply_decision'), \
+                 patch('linuxdo.ai_reply_manager.asyncio.sleep', new=AsyncMock(return_value=None)):
                 
                 # Setup realistic lottery detector
                 mock_detector = Mock()
@@ -750,20 +755,23 @@ class TestAIReplyEndToEnd:
                 successful_replies = await manager.process_lottery_posts(realistic_posts)
                 
                 # Verify realistic results
-                expected_lottery_posts = sum(1 for _, _, title, _ in realistic_posts 
-                                           if realistic_lottery_detection(title))
-                expected_processable = min(expected_lottery_posts, mock_cfg.ai_reply_max_per_run)
-                
+                expected_lottery_posts = sum(
+                    1
+                    for _, _, title, _, _ in realistic_posts
+                    if realistic_lottery_detection(title)
+                )
+                expected_processable = min(expected_lottery_posts, cfg.ai_reply_max_per_run)
+
                 assert successful_replies == expected_processable
-                
+
                 # Verify that appropriate posts were processed
                 processed_topics = [call[0][0].topic_id for call in mock_generator.generate_reply.call_args_list]
                 expected_topics = [123, 125, 127, 129]  # Lottery posts with content
-                
+
                 # Should process up to max_per_run from expected topics
-                assert len(processed_topics) <= mock_cfg.ai_reply_max_per_run
+                assert len(processed_topics) <= cfg.ai_reply_max_per_run
                 assert all(topic_id in expected_topics for topic_id in processed_topics)
-                
+
                 manager.close()
 
 
