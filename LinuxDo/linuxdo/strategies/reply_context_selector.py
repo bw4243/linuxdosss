@@ -16,7 +16,7 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from dataclasses import replace
 
-from linuxdo.api_scraper import TopicContent
+from ..api_scraper import TopicContent
 
 
 class ReplyContextSelector(ABC):

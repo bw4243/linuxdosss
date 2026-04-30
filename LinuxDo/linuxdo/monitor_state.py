@@ -14,7 +14,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Dict, Optional
 
-from linuxdo.monitor_source_parser import MonitorSource
+from .monitor_source_parser import MonitorSource
 
 logger = logging.getLogger(__name__)
 
