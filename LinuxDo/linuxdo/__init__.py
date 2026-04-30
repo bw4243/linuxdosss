@@ -4,6 +4,7 @@ __all__ = [
     "scraper",
     "analyzer",
     "notifier",
+    "ai",
     "utils",
     "lottery_detector",
     # New utility modules
