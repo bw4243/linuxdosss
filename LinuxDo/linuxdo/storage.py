@@ -480,6 +480,14 @@ def fetch_drafted_posts(limit: int = 50) -> List[Tuple[int, Optional[int], str, 
                 for r in rows
             ]
         except sqlite3.DatabaseError as e:
+            msg = str(e).lower()
+            if "no such table" in msg or "no such column" in msg:
+                log.warning(
+                    "Draft storage schema not ready; returning empty draft list",
+                    db_path=cfg.db_path,
+                    error=str(e),
+                )
+                return []
             log.exception(f"Failed to fetch drafted posts: {e}")
             return []
 
@@ -777,4 +785,3 @@ def optimize_database() -> Dict[str, Any]:
             results["errors"].append(error_msg)
 
     return results
-
