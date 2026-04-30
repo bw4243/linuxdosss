@@ -66,10 +66,17 @@ class TestSiteConfigManager(unittest.TestCase):
         conn.commit()
         conn.close()
 
+        # Prevent builtin site auto-injection so test assertions are
+        # based only on what the test itself inserts.
+        self._builtin_patcher = patch.object(
+            SiteConfigManager, 'ensure_builtin_sites', return_value=True)
+        self._builtin_patcher.start()
+
         self.manager = SiteConfigManager()
 
     def tearDown(self):
         """Clean up test database"""
+        self._builtin_patcher.stop()
         self.patcher.stop()
         self.test_pool.close_all()
         if os.path.exists(self.temp_db.name):
@@ -320,8 +327,15 @@ class TestHelperFunctions(unittest.TestCase):
         conn.commit()
         conn.close()
 
+        # Prevent builtin site auto-injection so test assertions are
+        # based only on what the test itself inserts.
+        self._builtin_patcher = patch.object(
+            SiteConfigManager, 'ensure_builtin_sites', return_value=True)
+        self._builtin_patcher.start()
+
     def tearDown(self):
         """Clean up test database"""
+        self._builtin_patcher.stop()
         self.patcher.stop()
         self.test_pool.close_all()
         if os.path.exists(self.temp_db.name):

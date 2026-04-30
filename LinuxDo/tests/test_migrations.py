@@ -107,9 +107,11 @@ class TestDatabaseMigrations(unittest.TestCase):
         cursor.execute("SELECT site_id, display_name FROM site_configs ORDER BY site_id")
         sites = cursor.fetchall()
         
-        self.assertEqual(len(sites), 2)
-        self.assertEqual(sites[0][0], 'linuxdo')
-        self.assertEqual(sites[1][0], 'zuanke8')
+        # Migrations 001–005 insert linuxdo + zuanke8 + xianbao.
+        site_ids = [row[0] for row in sites]
+        self.assertIn('linuxdo', site_ids)
+        self.assertIn('zuanke8', site_ids)
+        self.assertIn('xianbao', site_ids)
         
         conn.close()
 

@@ -270,12 +270,19 @@ class TestSiteHealthCheckTask(unittest.TestCase):
         
         scm_module._get_connection = mock_get_connection
         bt_module._get_connection = mock_get_connection
-        
+
+        # Prevent builtin site auto-injection so assertions are based
+        # only on the test site inserted in setUp.
+        from unittest.mock import patch as _patch
+        builtin_patch = _patch.object(
+            SiteConfigManager, 'ensure_builtin_sites', return_value=True)
+        builtin_patch.start()
+
         try:
             task = SiteHealthCheckTask(failure_threshold=3)
             results = task.run()
-            
-            # Should have checked 1 site
+
+            # Should have checked 1 site (the one inserted in setUp)
             self.assertEqual(results['total_sites'], 1)
             
             # Verify health log was created
@@ -286,6 +293,7 @@ class TestSiteHealthCheckTask(unittest.TestCase):
             self.assertGreater(count, 0)
             
         finally:
+            builtin_patch.stop()
             scm_module._get_connection = original_get_connection
             bt_module._get_connection = original_get_connection
 

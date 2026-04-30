@@ -2,31 +2,85 @@
 Tests for browser notification functionality.
 """
 
+import sqlite3
 import unittest
 import sys
 import os
+import tempfile
+from unittest.mock import patch
 
 # Add parent directory to path
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
 from linuxdo.notification_manager import NotificationManager, NotificationError
+import linuxdo.storage as _storage_module
 from linuxdo.storage import init_db
+
+# DDL for tables that ``init_db()`` does not create (those live in the
+# app-level startup / migrations, not in the storage module's DDL).
+_EXTRA_DDL = """
+CREATE TABLE IF NOT EXISTS users (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    username    TEXT    UNIQUE NOT NULL,
+    password_hash TEXT  NOT NULL,
+    nickname    TEXT,
+    role        TEXT    DEFAULT 'user',
+    is_active   BOOLEAN DEFAULT 1,
+    created_at  DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updated_at  DATETIME DEFAULT CURRENT_TIMESTAMP,
+    last_login_at DATETIME
+);
+
+CREATE TABLE IF NOT EXISTS user_preferences (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id         INTEGER UNIQUE NOT NULL,
+    browser_notifications BOOLEAN DEFAULT 0,
+    email_notifications   BOOLEAN DEFAULT 0,
+    email_address   TEXT,
+    email_frequency TEXT    DEFAULT 'realtime',
+    created_at      DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updated_at      DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+"""
 
 
 class TestBrowserNotifications(unittest.TestCase):
     """Test browser notification functionality."""
-    
+
     def setUp(self):
-        """Set up test database."""
-        # Use in-memory database for testing
-        os.environ['DB_PATH'] = ':memory:'
+        """Set up test database with a fresh temporary file.
+
+        ``:memory:`` cannot be used here because
+        ``UserManager._get_connection`` opens its own
+        ``sqlite3.connect(db_path)`` — a separate connection to
+        ``:memory:`` creates a *different* in-memory database from the
+        pool's, so the DDL never appears in the user manager's
+        connection.  A shared temp file avoids this.
+        """
+        self._tmpfile = tempfile.NamedTemporaryFile(delete=False, suffix='.db')
+        self._tmpfile.close()
+        self._db_path = self._tmpfile.name
+
+        _storage_module._connection_pool = None
+
+        self._cfg_patcher = patch('linuxdo.storage.cfg')
+        mock_cfg = self._cfg_patcher.start()
+        mock_cfg.db_path = self._db_path
+
         init_db()
-        
+
+        # Create tables that ``init_db()`` does not include.
+        conn = sqlite3.connect(self._db_path)
+        conn.executescript(_EXTRA_DDL)
+        conn.commit()
+        conn.close()
+
         self.notification_manager = NotificationManager()
-        
+
         # Create a test user
         from linuxdo.user_manager import UserManager, UserCreateRequest
-        self.user_manager = UserManager()
+        self.user_manager = UserManager(db_path=self._db_path)
         request = UserCreateRequest(
             username='testuser',
             password='testpass123',
@@ -34,6 +88,14 @@ class TestBrowserNotifications(unittest.TestCase):
         )
         user = self.user_manager.create_user(request)
         self.test_user_id = user.id
+
+    def tearDown(self):
+        self._cfg_patcher.stop()
+        _storage_module._connection_pool = None
+        try:
+            os.unlink(self._db_path)
+        except OSError:
+            pass
     
     def test_get_notification_settings_default(self):
         """Test getting default notification settings."""
@@ -187,7 +249,7 @@ class TestBrowserNotifications(unittest.TestCase):
         
         request2 = UserCreateRequest(
             username='user2',
-            password='pass123',
+            password='pass1234',
             role='user'
         )
         user2 = self.user_manager.create_user(request2)
@@ -195,7 +257,7 @@ class TestBrowserNotifications(unittest.TestCase):
         
         request3 = UserCreateRequest(
             username='user3',
-            password='pass123',
+            password='pass1234',
             role='user'
         )
         user3 = self.user_manager.create_user(request3)
