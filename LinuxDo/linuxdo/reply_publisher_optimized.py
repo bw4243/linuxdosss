@@ -22,7 +22,7 @@ from typing import Optional, Dict, Any
 from dataclasses import dataclass
 
 from .api_scraper import LinuxDoAPIClient
-from .config import cfg
+from .config import DEFAULT_AI_REPLY_MIN_REPLY_LENGTH, cfg
 from .ai_reply_errors import (
     ReplyPublishError, ValidationError, CloudflareChallengeError,
     handle_ai_reply_error, log_skip_reason
@@ -220,6 +220,21 @@ class ReplyPublisherOptimized:
                 "Reply content cannot be empty after stripping whitespace",
                 field_name="content",
                 field_value=content
+            )
+
+        try:
+            min_reply_length = int(
+                getattr(cfg, "ai_reply_min_reply_length", DEFAULT_AI_REPLY_MIN_REPLY_LENGTH)
+            )
+        except Exception:
+            min_reply_length = DEFAULT_AI_REPLY_MIN_REPLY_LENGTH
+        min_reply_length = max(5, min_reply_length)
+
+        if len(content) < min_reply_length:
+            raise ValidationError(
+                f"Reply content too short: {len(content)} < {min_reply_length}",
+                field_name="content_length",
+                field_value=len(content)
             )
         
         if len(content) > cfg.ai_reply_max_reply_length:

@@ -291,7 +291,7 @@ class TestValidationImprovements:
     def test_validate_reply_data_valid(self, reply_publisher):
         """Test validation with valid data."""
         # Should not raise any exception
-        reply_publisher._validate_reply_data(123, "This is a valid reply")
+        reply_publisher._validate_reply_data(123, "This is a valid forum reply.")
         
     def test_validate_reply_data_invalid_topic_id(self, reply_publisher):
         """Test validation with invalid topic ID."""
@@ -314,6 +314,15 @@ class TestValidationImprovements:
         with pytest.raises(ValidationError, match="Reply content cannot be empty"):
             reply_publisher._validate_reply_data(123, "   \n\t  ")
 
+    def test_validate_reply_data_too_short(self, reply_publisher):
+        """Test validation enforces forum minimum reply length."""
+        with patch('linuxdo.reply_publisher_optimized.cfg') as mock_cfg:
+            mock_cfg.ai_reply_min_reply_length = 20
+            mock_cfg.ai_reply_max_reply_length = 200
+
+            with pytest.raises(ValidationError, match="Reply content too short"):
+                reply_publisher._validate_reply_data(123, "感谢分享！")
+
 
 class TestPublishWorkflow:
     """Test the complete publish workflow."""
@@ -335,7 +344,7 @@ class TestPublishWorkflow:
         mock_response.json.return_value = {'id': 789, 'topic_id': 123}
         mock_api_client._make_request = Mock(return_value=mock_response)
         
-        result = await reply_publisher.publish_reply(123, "Test reply content")
+        result = await reply_publisher.publish_reply(123, "Test reply content here.")
         
         assert result.success is True
         assert result.post_id == 789
@@ -346,7 +355,7 @@ class TestPublishWorkflow:
         """Test publish fails when user is not authenticated."""
         mock_api_client.check_login_status.return_value = False
         
-        result = await reply_publisher.publish_reply(123, "Test reply content")
+        result = await reply_publisher.publish_reply(123, "Test reply content here.")
         
         assert result.success is False
         assert "Authentication failed" in result.error_message
@@ -357,7 +366,7 @@ class TestPublishWorkflow:
         mock_api_client.csrf_token = None
         mock_api_client.get_csrf_token.return_value = None
         
-        result = await reply_publisher.publish_reply(123, "Test reply content")
+        result = await reply_publisher.publish_reply(123, "Test reply content here.")
         
         assert result.success is False
         assert "CSRF token" in result.error_message
@@ -366,7 +375,7 @@ class TestPublishWorkflow:
     async def test_publish_with_validation_error(self, reply_publisher, mock_api_client):
         """Test publish fails with validation error for invalid data."""
         # Invalid topic ID
-        result = await reply_publisher.publish_reply(0, "Test reply content")
+        result = await reply_publisher.publish_reply(0, "Test reply content here.")
         
         assert result.success is False
         assert "Invalid topic_id" in result.error_message
