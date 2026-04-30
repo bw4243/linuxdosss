@@ -13,6 +13,8 @@ from linuxdo.ai_reply_manager import AIReplyManager
 from linuxdo.api_scraper import TopicContent, Reply
 from linuxdo.config import Config
 
+from ._ai_reply_testkit import make_ai_reply_cfg
+
 
 class TestTopicContentFetcher:
     """Test TopicContentFetcher user ID filtering."""
@@ -93,27 +95,27 @@ class TestTopicContentFetcher:
 
 class TestAIReplyManagerUserFiltering:
     """Test AIReplyManager integration with user ID filtering."""
-    
+
     def test_process_lottery_posts_filters_by_user_id(self):
         """Test that posts from filtered users are skipped."""
-        # Create mock config
-        mock_cfg = Mock()
-        mock_cfg.ai_reply_enabled = True
-        mock_cfg.ai_reply_keywords = "抽奖,送"
-        mock_cfg.ai_reply_max_per_run = 10
-        mock_cfg.ai_reply_interval_minutes = 30
-        mock_cfg.ai_reply_skip_users = ""
-        mock_cfg.ai_reply_skip_user_id_min = 0
-        mock_cfg.ai_reply_skip_user_id_max = 1000
-        mock_cfg.ai_reply_min_existing_replies = 1
-        
+        mock_cfg = make_ai_reply_cfg(
+            ai_reply_keywords="抽奖,送",
+            ai_reply_max_per_run=10,
+            ai_reply_skip_users="",
+            ai_reply_skip_user_id_min=0,
+            ai_reply_skip_user_id_max=1000,
+        )
+
         with patch('linuxdo.ai_reply_manager.cfg', mock_cfg), \
              patch('linuxdo.topic_content_fetcher.cfg', mock_cfg), \
+             patch('linuxdo.reply_publisher_optimized.cfg', mock_cfg), \
+             patch('linuxdo.ai_reply_manager.AIReplyGenerator'), \
+             patch('linuxdo.ai_reply_manager.ReplyPublisher'), \
              patch('linuxdo.ai_reply_manager.update_ai_reply_status') as mock_update, \
              patch('linuxdo.ai_reply_manager.log_skip_reason') as mock_log_skip:
-            
+
             manager = AIReplyManager()
-            
+
             # Create test posts with different user IDs
             posts = [
                 (1, "http://test.com/1", "抽奖活动", 101, 500),  # Should be skipped (user_id in range)
@@ -121,52 +123,53 @@ class TestAIReplyManagerUserFiltering:
                 (3, "http://test.com/3", "抽奖活动", 103, 100),  # Should be skipped (user_id in range)
                 (4, "http://test.com/4", "抽奖活动", 104, None),  # Should be processed (None user_id)
             ]
-            
+
             # Process posts using asyncio.run
-            result = asyncio.run(manager.process_lottery_posts(posts))
-            
+            asyncio.run(manager.process_lottery_posts(posts))
+
             # Verify that posts with user_id in range were skipped
             skip_calls = [call for call in mock_update.call_args_list if call[0][1] == 'skipped']
             assert len(skip_calls) >= 2  # At least posts 1 and 3 should be skipped
-            
+
             # Verify skip reasons were logged
             assert mock_log_skip.called
-            
+
             # Check that the skip reason mentions user_id filtering
             skip_reason_calls = [str(call) for call in mock_log_skip.call_args_list]
             user_id_skips = [call for call in skip_reason_calls if 'user_id' in call.lower() and 'skip range' in call.lower()]
             assert len(user_id_skips) >= 2
-    
+
     def test_process_lottery_posts_logs_filtered_users(self):
         """Test that filtered users are properly logged."""
-        mock_cfg = Mock()
-        mock_cfg.ai_reply_enabled = True
-        mock_cfg.ai_reply_keywords = "抽奖"
-        mock_cfg.ai_reply_max_per_run = 10
-        mock_cfg.ai_reply_interval_minutes = 30
-        mock_cfg.ai_reply_skip_users = ""
-        mock_cfg.ai_reply_skip_user_id_min = 0
-        mock_cfg.ai_reply_skip_user_id_max = 1000
-        
+        mock_cfg = make_ai_reply_cfg(
+            ai_reply_keywords="抽奖",
+            ai_reply_max_per_run=10,
+            ai_reply_skip_users="",
+            ai_reply_skip_user_id_min=0,
+            ai_reply_skip_user_id_max=1000,
+        )
+
         with patch('linuxdo.ai_reply_manager.cfg', mock_cfg), \
              patch('linuxdo.topic_content_fetcher.cfg', mock_cfg), \
+             patch('linuxdo.reply_publisher_optimized.cfg', mock_cfg), \
+             patch('linuxdo.ai_reply_manager.AIReplyGenerator'), \
+             patch('linuxdo.ai_reply_manager.ReplyPublisher'), \
              patch('linuxdo.ai_reply_manager.update_ai_reply_status'), \
-             patch('linuxdo.ai_reply_manager.log_skip_reason') as mock_log_skip, \
-             patch('linuxdo.ai_reply_manager.log') as mock_log:
-            
+             patch('linuxdo.ai_reply_manager.log_skip_reason') as mock_log_skip:
+
             manager = AIReplyManager()
-            
+
             # Create test post with filtered user
             posts = [
                 (1, "http://test.com/1", "抽奖活动", 101, 500),
             ]
-            
+
             asyncio.run(manager.process_lottery_posts(posts))
-            
+
             # Verify that skip was logged with proper details
             assert mock_log_skip.called
             skip_call = mock_log_skip.call_args
-            
+
             # Check that the skip reason includes user_id and range information
             skip_reason = str(skip_call)
             assert '500' in skip_reason  # user_id
