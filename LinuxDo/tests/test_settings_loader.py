@@ -19,6 +19,7 @@ from LinuxDo.linuxdo.settings import (
     AiReplySettings,
     AppSettings,
     GuiSettings,
+    LotterySettings,
     MonitoringSettings,
     PublisherSettings,
     ScraperSettings,
@@ -62,6 +63,14 @@ def test_prompt_template_accepts_escaped_braces():
     validate_ai_reply_prompt_template(tpl)  # should not raise
 
 
+def test_prompt_template_accepts_extended_placeholders():
+    tpl = (
+        "{title}{content}{style_analysis}{max_length}"
+        "{requirements_block}{replies_examples}{target_length_min}{target_length_max}{min_length}"
+    )
+    validate_ai_reply_prompt_template(tpl)  # should not raise
+
+
 # ---------------------------------------------------------------------------
 # AppSettings structure / frozen / subgroup independence
 # ---------------------------------------------------------------------------
@@ -75,6 +84,7 @@ def test_get_settings_returns_appsettings():
     assert isinstance(s.publisher, PublisherSettings)
     assert isinstance(s.gui, GuiSettings)
     assert isinstance(s.monitoring, MonitoringSettings)
+    assert isinstance(s.lottery, LotterySettings)
 
 
 def test_get_settings_is_cached():
@@ -126,3 +136,11 @@ def test_environment_tag_propagates():
 def test_raw_escape_hatch_is_legacy_config():
     s = get_settings()
     assert s.raw is _legacy_cfg
+
+
+def test_lottery_defaults_are_available():
+    s = get_settings()
+    assert s.lottery.run_mode == "endless"
+    assert s.lottery.reply_mode in {"dry_run", "live"}
+    assert s.lottery.state_dir == "dev_data"
+    assert "/c/welfare/36" in s.lottery.categories

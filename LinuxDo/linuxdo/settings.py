@@ -11,15 +11,24 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass
 from functools import lru_cache
-from typing import Literal, Optional
+from typing import Any, Iterable, Literal, Mapping, Optional
 
-from .config import Config, cfg as _legacy_cfg
+from .config import (
+    AI_REPLY_TEMPLATE_REQUIRED_PLACEHOLDERS,
+    AI_REPLY_TEMPLATE_SUPPORTED_PLACEHOLDERS,
+    Config,
+    cfg as _legacy_cfg,
+)
 
-
-AI_REPLY_REQUIRED_PLACEHOLDERS = ("title", "content", "style_analysis", "max_length")
+AI_REPLY_REQUIRED_PLACEHOLDERS = AI_REPLY_TEMPLATE_REQUIRED_PLACEHOLDERS
+AI_REPLY_SUPPORTED_PLACEHOLDERS = AI_REPLY_TEMPLATE_SUPPORTED_PLACEHOLDERS
 
 ReplyMode = Literal["off", "dry_run", "live"]
+LotteryRunMode = Literal["endless", "topics", "time"]
+LotteryReplyMode = Literal["dry_run", "live"]
 _VALID_MODES = {"off", "dry_run", "live"}
+_VALID_LOTTERY_RUN_MODES = {"endless", "topics", "time"}
+_VALID_LOTTERY_REPLY_MODES = {"dry_run", "live"}
 
 
 def _resolve_ai_reply_mode(cfg: Config) -> ReplyMode:
@@ -56,6 +65,64 @@ def _env_flag(name: str, default: bool = False) -> bool:
     return value.strip().lower() in {"1", "true", "yes", "on"}
 
 
+def _split_csv(value: Any) -> tuple[str, ...]:
+    if value is None:
+        return ()
+    if isinstance(value, str):
+        items = value.split(",")
+    elif isinstance(value, Iterable):
+        items = []
+        for item in value:
+            if item is None:
+                continue
+            if isinstance(item, str):
+                items.extend(item.split(","))
+            else:
+                items.append(str(item))
+    else:
+        items = [str(value)]
+    return tuple(part.strip() for part in items if str(part).strip())
+
+
+def _coerce_choice(value: Any, default: str, choices: set[str]) -> str:
+    normalized = str(value or "").strip()
+    if normalized in choices:
+        return normalized
+    return default
+
+
+def _coerce_bool(value: Any, default: bool) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return bool(value)
+    if isinstance(value, str):
+        lowered = value.strip().lower()
+        if lowered in {"1", "true", "yes", "on"}:
+            return True
+        if lowered in {"0", "false", "no", "off"}:
+            return False
+    return default
+
+
+def _coerce_int(value: Any, default: int, minimum: int = 0) -> int:
+    try:
+        return max(minimum, int(str(value).strip()))
+    except (TypeError, ValueError):
+        return max(minimum, default)
+
+
+def _coerce_float(value: Any, default: float, minimum: float = 0.0) -> float:
+    try:
+        return max(minimum, float(str(value).strip()))
+    except (TypeError, ValueError):
+        return max(minimum, default)
+
+
+def _mapping(value: Any) -> Mapping[str, Any]:
+    return value if isinstance(value, Mapping) else {}
+
+
 def validate_ai_reply_prompt_template(tpl: str) -> None:
     """Fail fast on malformed prompt templates.
 
@@ -70,7 +137,7 @@ def validate_ai_reply_prompt_template(tpl: str) -> None:
             f"AI_REPLY_PROMPT_TEMPLATE 缺少占位符 {missing}"
         )
     try:
-        tpl.format(**{p: "" for p in AI_REPLY_REQUIRED_PLACEHOLDERS})
+        tpl.format(**{p: "" for p in AI_REPLY_SUPPORTED_PLACEHOLDERS})
     except (KeyError, IndexError, ValueError) as e:
         raise ValueError(
             f"AI_REPLY_PROMPT_TEMPLATE 存在未转义的 {{...}} "
@@ -115,6 +182,7 @@ class AiReplySettings:
     max_per_run: int
     prompt_template: str
     min_existing_replies: int
+    min_reply_length: int
     max_reply_length: int
     sample_size: int
     # Number of replies shown to the AI as prompt context (distinct from
@@ -123,6 +191,11 @@ class AiReplySettings:
     skip_users: str
     skip_user_id_min: int
     skip_user_id_max: int
+    ai_backend: str
+    ai_api_key: Optional[str]
+    ai_base_url: Optional[str]
+    ai_timeout_seconds: float
+    ai_model_fallbacks: tuple[str, ...]
     google_api_key: Optional[str]
     google_ai_endpoint: Optional[str]
     ai_model_name: str
@@ -184,6 +257,27 @@ class MonitoringSettings:
 
 
 @dataclass(frozen=True)
+class LotterySettings:
+    run_mode: LotteryRunMode
+    topics: int
+    time_minutes: int
+    reply_mode: LotteryReplyMode
+    include_keywords: tuple[str, ...]
+    exclude_keywords: tuple[str, ...]
+    context_replies: int
+    min_existing_replies: int
+    max_per_run: int
+    recent_window_days: float
+    include_existing: bool
+    wait_enabled: bool
+    wait_min_seconds: float
+    wait_max_seconds: float
+    proxy: str
+    categories: tuple[str, ...]
+    state_dir: str
+
+
+@dataclass(frozen=True)
 class AppSettings:
     environment: str
     scraper: ScraperSettings
@@ -191,7 +285,84 @@ class AppSettings:
     publisher: PublisherSettings
     gui: GuiSettings
     monitoring: MonitoringSettings
+    lottery: LotterySettings
     raw: Config  # escape hatch for the long-tail fields still living on Config
+
+
+def _default_lottery_settings(cfg: Config) -> LotterySettings:
+    resolved_mode = _resolve_ai_reply_mode(cfg)
+    reply_mode: LotteryReplyMode = "live" if resolved_mode == "live" else "dry_run"
+    proxy = (cfg.proxy_server or "127.0.0.1:7897").strip() or "127.0.0.1:7897"
+    return LotterySettings(
+        run_mode="endless",
+        topics=20,
+        time_minutes=30,
+        reply_mode=reply_mode,
+        include_keywords=_split_csv(cfg.ai_reply_keywords),
+        exclude_keywords=(),
+        context_replies=cfg.ai_reply_context_replies,
+        min_existing_replies=cfg.ai_reply_min_existing_replies,
+        max_per_run=cfg.ai_reply_max_per_run,
+        recent_window_days=2.0,
+        include_existing=True,
+        wait_enabled=True,
+        wait_min_seconds=3.0,
+        wait_max_seconds=8.0,
+        proxy=proxy,
+        categories=("/c/welfare/36",),
+        state_dir="dev_data",
+    )
+
+
+def build_lottery_settings_from_mapping(
+    raw: object,
+    defaults: LotterySettings | None = None,
+) -> LotterySettings:
+    base = defaults or _default_lottery_settings(_legacy_cfg)
+    payload = _mapping(raw)
+    run = _mapping(payload.get("run"))
+    reply = _mapping(payload.get("reply"))
+    browse = _mapping(payload.get("browse"))
+    wait = _mapping(browse.get("wait"))
+    network = _mapping(payload.get("network"))
+    state = _mapping(payload.get("state"))
+
+    wait_min = _coerce_float(wait.get("min_seconds"), base.wait_min_seconds, 0.0)
+    wait_max = _coerce_float(wait.get("max_seconds"), base.wait_max_seconds, wait_min)
+    has_categories = "categories" in payload
+    categories = _split_csv(payload.get("categories", base.categories))
+    state_dir = str(state.get("dir", base.state_dir) or base.state_dir).strip() or base.state_dir
+
+    return LotterySettings(
+        run_mode=_coerce_choice(run.get("mode"), base.run_mode, _VALID_LOTTERY_RUN_MODES),  # type: ignore[arg-type]
+        topics=_coerce_int(run.get("topics"), base.topics, 1),
+        time_minutes=_coerce_int(run.get("time_minutes"), base.time_minutes, 1),
+        reply_mode=_coerce_choice(reply.get("mode"), base.reply_mode, _VALID_LOTTERY_REPLY_MODES),  # type: ignore[arg-type]
+        include_keywords=_split_csv(reply.get("include_keywords", base.include_keywords)),
+        exclude_keywords=_split_csv(reply.get("exclude_keywords", base.exclude_keywords)),
+        context_replies=_coerce_int(reply.get("context_replies"), base.context_replies, 0),
+        min_existing_replies=_coerce_int(
+            reply.get("min_existing_replies"),
+            base.min_existing_replies,
+            0,
+        ),
+        max_per_run=_coerce_int(reply.get("max_per_run"), base.max_per_run, 1),
+        recent_window_days=_coerce_float(
+            browse.get("recent_window_days"),
+            base.recent_window_days,
+            0.0,
+        ),
+        include_existing=_coerce_bool(
+            browse.get("include_existing"),
+            base.include_existing,
+        ),
+        wait_enabled=_coerce_bool(wait.get("enabled"), base.wait_enabled),
+        wait_min_seconds=wait_min,
+        wait_max_seconds=wait_max,
+        proxy=str(network.get("proxy", base.proxy) or base.proxy).strip() or base.proxy,
+        categories=categories if has_categories else base.categories,
+        state_dir=state_dir,
+    )
 
 
 def _build(cfg: Config) -> AppSettings:
@@ -232,12 +403,18 @@ def _build(cfg: Config) -> AppSettings:
         max_per_run=cfg.ai_reply_max_per_run,
         prompt_template=cfg.ai_reply_prompt_template,
         min_existing_replies=cfg.ai_reply_min_existing_replies,
+        min_reply_length=cfg.ai_reply_min_reply_length,
         max_reply_length=cfg.ai_reply_max_reply_length,
         sample_size=cfg.ai_reply_sample_size,
         context_replies=cfg.ai_reply_context_replies,
         skip_users=cfg.ai_reply_skip_users,
         skip_user_id_min=cfg.ai_reply_skip_user_id_min,
         skip_user_id_max=cfg.ai_reply_skip_user_id_max,
+        ai_backend=cfg.ai_backend,
+        ai_api_key=cfg.ai_api_key,
+        ai_base_url=cfg.ai_base_url,
+        ai_timeout_seconds=cfg.ai_timeout_seconds,
+        ai_model_fallbacks=cfg.ai_model_fallbacks,
         google_api_key=cfg.google_api_key,
         google_ai_endpoint=cfg.google_ai_endpoint,
         ai_model_name=cfg.ai_model_name,
@@ -290,6 +467,7 @@ def _build(cfg: Config) -> AppSettings:
         zuanke8_request_delay_min=cfg.zuanke8_request_delay_min,
         zuanke8_request_delay_max=cfg.zuanke8_request_delay_max,
     )
+    lottery = _default_lottery_settings(cfg)
     return AppSettings(
         environment=cfg.environment,
         scraper=scraper,
@@ -297,6 +475,7 @@ def _build(cfg: Config) -> AppSettings:
         publisher=publisher,
         gui=gui,
         monitoring=monitoring,
+        lottery=lottery,
         raw=cfg,
     )
 

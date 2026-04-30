@@ -1,9 +1,11 @@
 import argparse
 import asyncio
+import copy
 import datetime
 import logging
 import os
 import time
+from pathlib import Path
 from typing import Optional
 
 import click
@@ -28,6 +30,116 @@ from .multi_site_manager import MultiSiteManager
 
 
 log = get_logger(__name__)
+
+
+def _lottery_logger(message: str) -> None:
+    click.echo(message)
+
+
+def _apply_lottery_cli_overrides(profile: dict, args) -> dict:
+    merged = copy.deepcopy(profile)
+    run = merged.setdefault("run", {})
+    reply = merged.setdefault("reply", {})
+    browse = merged.setdefault("browse", {})
+    wait = browse.setdefault("wait", {})
+    network = merged.setdefault("network", {})
+    state = merged.setdefault("state", {})
+
+    if args.run_mode:
+        run["mode"] = args.run_mode
+    if args.topics is not None:
+        run["topics"] = args.topics
+    if args.time_minutes is not None:
+        run["time_minutes"] = args.time_minutes
+    if args.reply_mode:
+        reply["mode"] = args.reply_mode
+    if args.include_keyword:
+        reply["include_keywords"] = list(args.include_keyword)
+    if args.exclude_keyword:
+        reply["exclude_keywords"] = list(args.exclude_keyword)
+    if args.context_replies is not None:
+        reply["context_replies"] = args.context_replies
+    if args.min_existing_replies is not None:
+        reply["min_existing_replies"] = args.min_existing_replies
+    if args.max_per_run is not None:
+        reply["max_per_run"] = args.max_per_run
+    if args.recent_window is not None:
+        browse["recent_window_days"] = args.recent_window
+    if args.include_existing is not None:
+        browse["include_existing"] = args.include_existing
+    if args.wait_enabled is not None:
+        wait["enabled"] = args.wait_enabled
+    if args.wait_min is not None:
+        wait["min_seconds"] = args.wait_min
+    if args.wait_max is not None:
+        wait["max_seconds"] = args.wait_max
+    if args.proxy:
+        network["proxy"] = args.proxy
+    if args.category:
+        merged["categories"] = list(args.category)
+    if args.state_dir:
+        state["dir"] = args.state_dir
+    return merged
+
+
+def handle_lottery_run(args) -> None:
+    setup_logging()
+
+    from .lottery_profile import LOTTERY_PROFILE_PATH, load_lottery_profile
+    from .settings import build_lottery_settings_from_mapping, get_settings
+
+    app_settings = get_settings()
+    profile_path = Path(args.profile) if args.profile else LOTTERY_PROFILE_PATH
+    profile_data = load_lottery_profile(profile_path)
+    profile_data = _apply_lottery_cli_overrides(profile_data, args)
+    lottery_settings = build_lottery_settings_from_mapping(
+        profile_data,
+        defaults=app_settings.lottery,
+    )
+
+    if not lottery_settings.categories:
+        raise SystemExit("❌ lottery-run 至少需要一个监控板块（--category）")
+
+    import importlib
+
+    gui_runtime = importlib.import_module("linux_do_gui")
+    runtime_cfg = gui_runtime.CFG.copy()
+    runtime_cfg["like_rate"] = 0.0
+    runtime_cfg["reply_rate"] = 1.0
+    runtime_cfg["headless"] = bool(app_settings.scraper.headless)
+    gui_runtime._apply_lottery_runtime_overrides(
+        runtime_cfg,
+        lottery_settings,
+        log=_lottery_logger,
+        headless=runtime_cfg["headless"],
+        profile_dir=app_settings.gui.user_data_dir or None,
+    )
+
+    mode = lottery_settings.run_mode
+    target_value = 0
+    if mode == "topics":
+        target_value = lottery_settings.topics
+    elif mode == "time":
+        target_value = lottery_settings.time_minutes
+
+    categories = [
+        {"n": category_path, "u": category_path, "e": True}
+        for category_path in lottery_settings.categories
+    ]
+    bot = gui_runtime.Bot(
+        runtime_cfg,
+        categories,
+        _lottery_logger,
+        mode=mode,
+        target_value=target_value,
+        enable_like=False,
+        enable_reply=True,
+        enable_wait=lottery_settings.wait_enabled,
+        browse_mode="quick",
+        ai_mode_override=lottery_settings.reply_mode,
+        lottery_mode=True,
+    )
+    bot.run_session()
 
 
 async def run_once() -> int:
@@ -472,6 +584,69 @@ def main() -> None:
     parser = argparse.ArgumentParser(prog="linuxdo")
     sub = parser.add_subparsers(dest="cmd")
     sub.add_parser("run", help="Run one monitoring cycle")
+    lottery_parser = sub.add_parser("lottery-run", help="Run lottery monitoring workflow")
+    lottery_parser.add_argument(
+        "--profile",
+        default=str(Path("user_data") / "lottery_profile.json"),
+        help="Path to lottery profile JSON (default: user_data/lottery_profile.json)",
+    )
+    lottery_parser.add_argument("--run-mode", choices=["endless", "topics", "time"])
+    lottery_parser.add_argument("--topics", type=int)
+    lottery_parser.add_argument("--time-minutes", type=int)
+    lottery_parser.add_argument("--reply-mode", choices=["dry_run", "live"])
+    lottery_parser.add_argument(
+        "--include-keyword",
+        action="append",
+        help="Include title keyword. Repeat to provide multiple values.",
+    )
+    lottery_parser.add_argument(
+        "--exclude-keyword",
+        action="append",
+        help="Exclude title keyword. Repeat to provide multiple values.",
+    )
+    lottery_parser.add_argument("--context-replies", type=int)
+    lottery_parser.add_argument("--min-existing-replies", type=int)
+    lottery_parser.add_argument("--max-per-run", type=int)
+    lottery_parser.add_argument("--recent-window", type=float)
+    lottery_include_group = lottery_parser.add_mutually_exclusive_group()
+    lottery_include_group.add_argument(
+        "--include-existing",
+        dest="include_existing",
+        action="store_true",
+        help="Include existing posts in the recent window",
+    )
+    lottery_include_group.add_argument(
+        "--only-new",
+        dest="include_existing",
+        action="store_false",
+        help="Only process new posts after startup",
+    )
+    lottery_wait_group = lottery_parser.add_mutually_exclusive_group()
+    lottery_wait_group.add_argument(
+        "--enable-wait",
+        dest="wait_enabled",
+        action="store_true",
+        help="Enable random wait between actions",
+    )
+    lottery_wait_group.add_argument(
+        "--disable-wait",
+        dest="wait_enabled",
+        action="store_false",
+        help="Disable random wait between actions",
+    )
+    lottery_parser.add_argument("--wait-min", type=float)
+    lottery_parser.add_argument("--wait-max", type=float)
+    lottery_parser.add_argument("--proxy")
+    lottery_parser.add_argument(
+        "--category",
+        action="append",
+        help="Category path such as /c/welfare/36. Repeat to override the profile list.",
+    )
+    lottery_parser.add_argument(
+        "--state-dir",
+        help="Directory for lottery monitor state files (ai_topic_history.json / lottery_monitor_state.json)",
+    )
+    lottery_parser.set_defaults(include_existing=None, wait_enabled=None)
     login_parser = sub.add_parser("login", help="Open a browser to login and persist session")
     login_parser.add_argument("--clear", action="store_true", help="Clear saved cookies before starting login flow")
     login_parser.add_argument("--open", action="store_true", help="Open login page in default browser")
@@ -564,6 +739,8 @@ def main() -> None:
         clear = getattr(args, 'clear', False)
         open_browser = getattr(args, 'open', False)
         asyncio.run(login_interactive(clear=clear, open_browser=open_browser))
+    elif args.cmd == "lottery-run":
+        handle_lottery_run(args)
     elif args.cmd == "health":
         show_health_status()
     elif args.cmd == "setup":
@@ -1231,7 +1408,7 @@ def handle_migrate_command(args) -> None:
 
 def show_migration_status() -> None:
     """Show migration status."""
-    from linuxdo.db_migrate import migration_status
+    from .db_migrate import migration_status
     
     click.echo("=== Database Migration Status ===\n")
     
@@ -1262,7 +1439,7 @@ def show_migration_status() -> None:
 
 def run_migrations() -> None:
     """Run database migrations."""
-    from linuxdo.db_migrate import run_migrations as do_migrate
+    from .db_migrate import run_migrations as do_migrate
     
     click.echo("🔄 Running database migrations...\n")
     
@@ -1287,7 +1464,7 @@ def run_migrations() -> None:
 
 def show_migration_version() -> None:
     """Print current schema version (last-applied migration)."""
-    from linuxdo.db_migrate import current_schema_version
+    from .db_migrate import current_schema_version
 
     try:
         info = current_schema_version()
@@ -1302,7 +1479,7 @@ def show_migration_version() -> None:
 
 def rollback_migration_cmd(name: str = None) -> None:
     """Roll back a migration by name (default: last applied)."""
-    from linuxdo.db_migrate import rollback_migration
+    from .db_migrate import rollback_migration
 
     target_label = name or "last applied migration"
     click.echo(f"🔄 Rolling back {target_label}...\n")
