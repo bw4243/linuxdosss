@@ -1,20 +1,21 @@
 # CLAUDE.md
 
-This file provides guidance to Claude Code when working in this repository. **See also: `LinuxDo/CLAUDE.md` for detailed project architecture, commands, data flow, and Python package specifics.**
+This file provides guidance to Claude Code when working in this repository.
 
 ## Project Overview
 
-This is the linuxdosss project - a comprehensive Python-based automation suite for Linux.do forum. Features include:
-- Web scraping with Playwright/stealth/Selenium UC
-- AI-powered post analysis (Gemini, local models)
-- Notification systems (WeChat, email, browser)
-- GUI, headless, Docker deployments
-- Web UI for monitoring
-- Auto-posting and advanced monitoring tools (zuanke8, etc.)
+**Single-site Linux.do** forum automation tool. Production core is `ai_comment_core/` at repo root.
 
-Recent updates include Docker auto-brush post scheme, improved login flows, Linux input method fixes, and major restructuring into `LinuxDo/` package.
+### Current capabilities
+- **GUI** (`linux_do_gui.py`): Tk + pystray, config, like/brush, lottery tab, AI draft preview/publish
+- **AI comments** (`ai_comment_core/`): lottery detection → context selection → Gemini generation → dry_run draft | live publish → SQLite storage
+- **Lottery monitoring**: source fetch, multi-source aggregation, monitor state
+- **Draft workflow**: dry_run mode for safe preview; live mode gated by `settings.ai_reply.mode`
+- **Browser automation**: SeleniumBase UC for login, anti-detection, CF bypass
+- **Docker / headless**: `docker/`, `linux_do_headless.py`
 
-**Primary CLAUDE.md for code details: [LinuxDo/CLAUDE.md](LinuxDo/CLAUDE.md)**
+### Architecture center
+`ai_comment_core/` is the single production dependency for AI reply, source fetch, config, storage, and DB migration. The legacy `LinuxDo/` package is no longer imported by runtime code; it remains only for historical reference.
 
 ## Harness Integration (v4.0.4 Hokage)
 
@@ -57,13 +58,14 @@ See LinuxDo/CLAUDE.md for:
 - CLI entrypoints in LinuxDo/ package
 
 ## Architecture Highlights
-- Modular Python package in `LinuxDo/`
-- Scraper → Analyzer (AI) → Notifier → Storage pipeline
-- Multi-env config, retry logic, similarity filtering, structured logging
-- Docker optimized builds, web UI, admin panels
+- Production core: `ai_comment_core/` (config, settings, storage, db_migrate, api_scraper, monitor_source_parser, lottery detection, AI reply use cases, draft/publish pipeline)
+- GUI: `linux_do_gui.py` + `linux_do_gui_runtime.py` + `linux_do_gui_lottery_tab.py`
+- Pipeline: source fetch → lottery detection → AI generation → dry_run draft / live publish → storage
+- Multi-env config via `ai_comment_core/settings.py` + `.env`, structured logging, retry logic
+- Docker builds in `docker/`
 
-Follow existing patterns in LinuxDo/ for new features. Use harness for planning, execution, review, and release automation.
+Follow existing patterns in `ai_comment_core/` for new features. Use harness for planning, execution, review, and release automation.
 
 **When modifying code, always read relevant files first using Read/Grep/Glob. Prefer Edit over Write for changes. Use Task tools to track progress.**
 
-Last updated: 2026-04-15 by Claude (harness-setup secondary-dev)
+Last updated: 2026-05-01 by Claude (F4-C doc alignment)
