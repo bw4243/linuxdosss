@@ -37,12 +37,13 @@ LINUXDO_PASSWORD=your_linuxdo_password
 
 | Path | Purpose |
 |------|---------|
-| `docs/` | Historical documentation (summaries, guides, archive) |
+| `docs/` | Historical documentation (AI reply guides, DB architecture, source monitoring) |
+| `docs/ai-reply/` | AI reply best practices, FAQ, examples, user filtering |
 | `tests/` | Legacy test suite; migration smoke tests still referenced |
 | `CHANGELOG.md` | Version history |
 | `CLAUDE.md` | Legacy architecture reference |
 | `AGENTS.md` | Legacy agent configuration |
-| `*.md` (other) | Historical guides and references |
+| `CF_CHALLENGE_GUIDE.md` | Cloudflare challenge handling guide |
 
 ## What was removed (Phase F)
 

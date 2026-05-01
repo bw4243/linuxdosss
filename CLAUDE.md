@@ -51,11 +51,13 @@ Configured via harness.toml and .claude-plugin/settings.json:
 - Update via memory system for cross-session learning
 - Avoid saving derivable info (code patterns → read from source; git history → use git log)
 
-### Essential Commands (from LinuxDo/CLAUDE.md)
-See LinuxDo/CLAUDE.md for:
-- `make install`, `python -m linuxdo.cli login/run/web/health`
-- Docker: `make dev/prod`
-- CLI entrypoints in LinuxDo/ package
+### Essential Commands
+```bash
+python linux_do_gui.py            # GUI mode
+python linux_do_headless.py       # Headless / CI
+cd docker && docker-compose up    # Docker
+python3 -m pytest LinuxDo/tests   # Tests
+```
 
 ## Architecture Highlights
 - Production core: `ai_comment_core/` (config, settings, storage, db_migrate, api_scraper, monitor_source_parser, lottery detection, AI reply use cases, draft/publish pipeline)
