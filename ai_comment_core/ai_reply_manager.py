@@ -1067,6 +1067,10 @@ class AIReplyManager:
         )
         return await batch.execute(posts)
 
+    def reset_run_counter(self) -> None:
+        """Reset the per-run reply counter to zero."""
+        self.reply_count_this_run = 0
+
     def get_stats(self) -> Dict[str, Any]:
         """
         Get current statistics about the AI reply manager.
@@ -1075,8 +1079,8 @@ class AIReplyManager:
             Dictionary containing current stats
         """
         return {
-            'reply_count_this_run': self.reply_count_this_run,
-            'max_replies_per_run': self.max_replies_per_run,
+            'run_count': self.reply_count_this_run,
+            'run_limit': self.max_replies_per_run,
             'reply_interval_minutes': self.reply_interval_minutes,
             'last_reply_time': self.last_reply_time.isoformat() if self.last_reply_time else None,
             'can_reply_now': self._can_reply_now(),

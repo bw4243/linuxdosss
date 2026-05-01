@@ -759,8 +759,9 @@ class Bot:
         if manager is None:
             return False
         try:
-            max_replies = int(getattr(manager, "max_replies_per_run", 0) or 0)
-            reply_count = int(getattr(manager, "reply_count_this_run", 0) or 0)
+            stats = manager.get_stats()
+            max_replies = int(stats.get("run_limit", 0) or 0)
+            reply_count = int(stats.get("run_count", 0) or 0)
         except Exception:
             return False
         return max_replies > 0 and reply_count >= max_replies
@@ -774,12 +775,13 @@ class Bot:
             manager = getattr(s, "ai_reply_manager", None)
             if manager is not None:
                 try:
-                    previous_count = int(getattr(manager, "reply_count_this_run", 0) or 0)
-                    max_replies = int(getattr(manager, "max_replies_per_run", max_replies) or 0)
+                    stats = manager.get_stats()
+                    previous_count = int(stats.get("run_count", 0) or 0)
+                    max_replies = int(stats.get("run_limit", max_replies) or 0)
                 except Exception:
                     previous_count = 0
                 try:
-                    manager.reply_count_this_run = 0
+                    manager.reset_run_counter()
                 except Exception:
                     pass
 
@@ -797,8 +799,9 @@ class Bot:
 
         manager = s.ai_reply_manager
         try:
-            max_replies = int(getattr(manager, "max_replies_per_run", 0) or 0)
-            reply_count = int(getattr(manager, "reply_count_this_run", 0) or 0)
+            stats = manager.get_stats()
+            max_replies = int(stats.get("run_limit", 0) or 0)
+            reply_count = int(stats.get("run_count", 0) or 0)
         except Exception:
             max_replies = int(s.cfg.get("ai_reply_max_per_run") or 0)
             reply_count = max_replies
