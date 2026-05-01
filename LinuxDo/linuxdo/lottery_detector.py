@@ -136,7 +136,7 @@ class LotteryPostDetector:
         include_desc = ", ".join(sorted(self._keywords)) or "无"
         exclude_desc = ", ".join(sorted(self._exclude_keywords)) or "无"
         return (
-            "LotteryPostDetector("
+            f"LotteryPostDetector({len(self._keywords)} keywords; "
             f"include={include_desc}; "
             f"exclude={exclude_desc})"
         )
