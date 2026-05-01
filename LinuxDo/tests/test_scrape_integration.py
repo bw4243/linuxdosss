@@ -7,7 +7,7 @@ while maintaining backward compatibility.
 
 import asyncio
 import os
-from unittest.mock import Mock, patch, MagicMock
+from unittest.mock import Mock, patch, MagicMock, AsyncMock
 from linuxdo.api_scraper import scrape_home_titles, LinuxDoAPIClient
 from linuxdo.monitor_source_parser import MonitorSource
 
@@ -31,7 +31,7 @@ class TestScrapeIntegration:
             # Mock LinuxDoAPIClient methods
             with patch.object(LinuxDoAPIClient, 'check_login_status', return_value=True):
                 with patch.object(LinuxDoAPIClient, 'get_csrf_token', return_value='token'):
-                    with patch.object(LinuxDoAPIClient, '_human_pause', return_value=asyncio.coroutine(lambda: None)()):
+                    with patch.object(LinuxDoAPIClient, '_human_pause', new=AsyncMock(return_value=None)):
                         with patch.object(LinuxDoAPIClient, 'close', return_value=None):
                             with patch('linuxdo.api_scraper.aggregate_sources') as mock_aggregate:
                                 # Mock aggregate_sources to return 6-tuple format
@@ -65,7 +65,7 @@ class TestScrapeIntegration:
             # Mock LinuxDoAPIClient methods
             with patch.object(LinuxDoAPIClient, 'check_login_status', return_value=True):
                 with patch.object(LinuxDoAPIClient, 'get_csrf_token', return_value='token'):
-                    with patch.object(LinuxDoAPIClient, '_human_pause', return_value=asyncio.coroutine(lambda: None)()):
+                    with patch.object(LinuxDoAPIClient, '_human_pause', new=AsyncMock(return_value=None)):
                         with patch.object(LinuxDoAPIClient, 'close', return_value=None):
                             with patch.object(LinuxDoAPIClient, 'get_latest_topics_api') as mock_api:
                                 # Mock API response
@@ -109,7 +109,7 @@ class TestScrapeIntegration:
             # Mock LinuxDoAPIClient methods
             with patch.object(LinuxDoAPIClient, 'check_login_status', return_value=True):
                 with patch.object(LinuxDoAPIClient, 'get_csrf_token', return_value='token'):
-                    with patch.object(LinuxDoAPIClient, '_human_pause', return_value=asyncio.coroutine(lambda: None)()):
+                    with patch.object(LinuxDoAPIClient, '_human_pause', new=AsyncMock(return_value=None)):
                         with patch.object(LinuxDoAPIClient, 'close', return_value=None):
                             with patch.object(LinuxDoAPIClient, 'get_latest_topics_api') as mock_api:
                                 mock_api.return_value = []
@@ -139,7 +139,7 @@ class TestScrapeIntegration:
             # Mock not logged in
             with patch.object(LinuxDoAPIClient, 'check_login_status', return_value=False):
                 with patch.object(LinuxDoAPIClient, 'get_csrf_token', return_value=None):
-                    with patch.object(LinuxDoAPIClient, '_human_pause', return_value=asyncio.coroutine(lambda: None)()):
+                    with patch.object(LinuxDoAPIClient, '_human_pause', new=AsyncMock(return_value=None)):
                         with patch.object(LinuxDoAPIClient, 'close', return_value=None):
                             result = asyncio.run(scrape_home_titles())
                             
@@ -160,7 +160,7 @@ class TestScrapeIntegration:
             
             with patch.object(LinuxDoAPIClient, 'check_login_status', return_value=True):
                 with patch.object(LinuxDoAPIClient, 'get_csrf_token', return_value='token'):
-                    with patch.object(LinuxDoAPIClient, '_human_pause', return_value=asyncio.coroutine(lambda: None)()):
+                    with patch.object(LinuxDoAPIClient, '_human_pause', new=AsyncMock(return_value=None)):
                         with patch.object(LinuxDoAPIClient, 'close', return_value=None):
                             with patch('linuxdo.api_scraper.aggregate_sources') as mock_aggregate:
                                 mock_aggregate.return_value = [

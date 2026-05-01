@@ -8,7 +8,7 @@ Task 12: 集成测试：聚合与兼容
 
 import asyncio
 import pytest
-from unittest.mock import Mock, patch, MagicMock
+from unittest.mock import Mock, patch, MagicMock, AsyncMock
 from typing import List, Tuple
 
 from linuxdo.api_scraper import aggregate_sources, scrape_home_titles, LinuxDoAPIClient
@@ -169,7 +169,7 @@ class TestBackwardCompatibility:
             
             with patch.object(LinuxDoAPIClient, 'check_login_status', return_value=True):
                 with patch.object(LinuxDoAPIClient, 'get_csrf_token', return_value='test_token'):
-                    with patch.object(LinuxDoAPIClient, '_human_pause', return_value=asyncio.coroutine(lambda: None)()):
+                    with patch.object(LinuxDoAPIClient, '_human_pause', new=AsyncMock(return_value=None)):
                         with patch.object(LinuxDoAPIClient, 'close', return_value=None):
                             with patch.object(LinuxDoAPIClient, 'get_latest_topics_api') as mock_legacy_api:
                                 # Mock legacy API response
@@ -215,7 +215,7 @@ class TestBackwardCompatibility:
             
             with patch.object(LinuxDoAPIClient, 'check_login_status', return_value=True):
                 with patch.object(LinuxDoAPIClient, 'get_csrf_token', return_value='test_token'):
-                    with patch.object(LinuxDoAPIClient, '_human_pause', return_value=asyncio.coroutine(lambda: None)()):
+                    with patch.object(LinuxDoAPIClient, '_human_pause', new=AsyncMock(return_value=None)):
                         with patch.object(LinuxDoAPIClient, 'close', return_value=None):
                             with patch.object(LinuxDoAPIClient, 'get_latest_topics_api') as mock_legacy_api:
                                 mock_legacy_api.return_value = []
@@ -248,7 +248,7 @@ class TestBackwardCompatibility:
             
             with patch.object(LinuxDoAPIClient, 'check_login_status', return_value=True):
                 with patch.object(LinuxDoAPIClient, 'get_csrf_token', return_value='test_token'):
-                    with patch.object(LinuxDoAPIClient, '_human_pause', return_value=asyncio.coroutine(lambda: None)()):
+                    with patch.object(LinuxDoAPIClient, '_human_pause', new=AsyncMock(return_value=None)):
                         with patch.object(LinuxDoAPIClient, 'close', return_value=None):
                             with patch.object(LinuxDoAPIClient, 'get_latest_topics_api') as mock_legacy_api:
                                 mock_legacy_api.return_value = [
@@ -288,7 +288,7 @@ class TestBackwardCompatibility:
             
             with patch.object(LinuxDoAPIClient, 'check_login_status', return_value=True):
                 with patch.object(LinuxDoAPIClient, 'get_csrf_token', return_value='test_token'):
-                    with patch.object(LinuxDoAPIClient, '_human_pause', return_value=asyncio.coroutine(lambda: None)()):
+                    with patch.object(LinuxDoAPIClient, '_human_pause', new=AsyncMock(return_value=None)):
                         with patch.object(LinuxDoAPIClient, 'close', return_value=None):
                             with patch('linuxdo.api_scraper.aggregate_sources') as mock_aggregate:
                                 # Mock new aggregation path
@@ -365,7 +365,7 @@ class TestIntegrationEdgeCases:
             
             with patch.object(LinuxDoAPIClient, 'check_login_status', return_value=True):
                 with patch.object(LinuxDoAPIClient, 'get_csrf_token', return_value='test_token'):
-                    with patch.object(LinuxDoAPIClient, '_human_pause', return_value=asyncio.coroutine(lambda: None)()):
+                    with patch.object(LinuxDoAPIClient, '_human_pause', new=AsyncMock(return_value=None)):
                         with patch.object(LinuxDoAPIClient, 'close', return_value=None):
                             with patch.object(LinuxDoAPIClient, 'get_latest_topics_api') as mock_api:
                                 # API returns empty list (simulating failure or no data)
