@@ -363,7 +363,7 @@ D1x-b (样本数量守卫 + 文档收口) `310295e`。
   - `git grep -n "from LinuxDo\\.linuxdo|import LinuxDo\\.linuxdo"` = 0
   - 文档与实际目录结构一致
 - **Depends**: F3
-- **Status**: cc:WIP
+- **Status**: cc:完了 [a3be707]
 - **Owner**: Coding Agent
 - **Effort**: medium
 
