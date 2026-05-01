@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Aggregate AI reply metrics for the D1 observation period.
 
-Reads counts through ``LinuxDo.linuxdo.ai_reply_storage`` facade only
+Reads counts through ``ai_comment_core.ai_reply_storage`` facade only
 (no direct ``storage.fetch_*`` imports — D0e boundary).
 
 Usage::
@@ -34,7 +34,6 @@ from pathlib import Path
 from typing import Any, Dict, Mapping, Optional, Sequence
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-LINUXDO_ROOT = REPO_ROOT / "LinuxDo"
 
 # Columns this script's aggregation relies on (A2 decision axis + legacy
 # status axis). Preflight rejects DBs missing any of these so "empty
@@ -129,9 +128,9 @@ def _parse_args(argv: Optional[Sequence[str]]) -> argparse.Namespace:
 
 
 def _load_facade():
-    """Add LinuxDo/ to sys.path and import the facade (lazy for testability)."""
-    sys.path.insert(0, str(LINUXDO_ROOT))
-    from linuxdo.ai_reply_storage import get_metrics_since  # type: ignore[import-not-found]
+    """Import the ai_comment_core facade (lazy for testability)."""
+    sys.path.insert(0, str(REPO_ROOT))
+    from ai_comment_core.ai_reply_storage import get_metrics_since  # type: ignore[import-not-found]
 
     return get_metrics_since
 
@@ -139,8 +138,8 @@ def _load_facade():
 def _load_verify_schema():
     """Hook for D1x-a preflight — kept separate so smoke tests can stub it
     independently of ``_load_facade`` (the facade data path)."""
-    sys.path.insert(0, str(LINUXDO_ROOT))
-    from linuxdo.ai_reply_storage import verify_schema  # type: ignore[import-not-found]
+    sys.path.insert(0, str(REPO_ROOT))
+    from ai_comment_core.ai_reply_storage import verify_schema  # type: ignore[import-not-found]
 
     return verify_schema
 

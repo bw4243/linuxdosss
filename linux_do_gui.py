@@ -152,32 +152,32 @@ _save_lottery_profile_payload = None
 
 # 先加载配置/设置；不要因为 AI 生成器依赖缺失而把 mode/settings 一起拖成 off。
 try:
-    from LinuxDo.linuxdo.config import cfg as AI_CFG
-    from LinuxDo.linuxdo.settings import (
+    from ai_comment_core.config import cfg as AI_CFG
+    from ai_comment_core.settings import (
         AI_REPLY_SUPPORTED_PLACEHOLDERS as _AI_PROMPT_PLACEHOLDERS,
         build_lottery_settings_from_mapping as _build_lottery_settings_from_mapping,
         get_settings as _get_linuxdo_settings,
         reset_settings_cache as _reset_linuxdo_settings_cache,
     )
-    from LinuxDo.linuxdo.lottery_profile import (
+    from ai_comment_core.lottery_profile import (
         default_lottery_profile as _default_lottery_profile_payload,
         load_lottery_profile as _load_lottery_profile_payload,
         save_lottery_profile as _save_lottery_profile_payload,
     )
-    from LinuxDo.linuxdo.lottery_detector import LotteryPostDetector
-    from LinuxDo.linuxdo.ai_reply_storage import (
+    from ai_comment_core.lottery_detector import LotteryPostDetector
+    from ai_comment_core.ai_reply_storage import (
         list_drafts as _list_drafts,
         verify_schema as _verify_ai_reply_schema,
     )
-    from LinuxDo.linuxdo.storage import init_db as _init_storage_db
-    from LinuxDo.linuxdo.db_migrate import DatabaseMigrator as _DatabaseMigrator
+    from ai_comment_core.storage import init_db as _init_storage_db
+    from ai_comment_core.db_migrate import DatabaseMigrator as _DatabaseMigrator
 except Exception as e:
     _AI_IMPORT_ERROR = e
 
 # Merged auto-comment: safe import of full AI reply logic from prior project (LinuxDo/ai_reply_manager)
 try:
-    from LinuxDo.linuxdo.ai_reply_manager import AIReplyManager
-    from LinuxDo.linuxdo.api_scraper import TopicContent, Reply
+    from ai_comment_core.ai_reply_manager import AIReplyManager
+    from ai_comment_core.api_scraper import TopicContent, Reply
 except Exception as e:
     _AI_IMPORT_ERROR = e
 

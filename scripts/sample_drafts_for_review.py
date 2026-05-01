@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Export N dry-run drafts as Markdown for D1b manual evaluation.
 
-Goes through ``LinuxDo.linuxdo.ai_reply_storage`` facade only — do not
+Goes through ``ai_comment_core.ai_reply_storage`` facade only — do not
 reach into ``storage.py``'s module-level helpers. D0e established that
 invariant; D1a (this script) inherits it.
 
@@ -29,7 +29,6 @@ from pathlib import Path
 from typing import List, Optional, Sequence, Tuple
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-LINUXDO_ROOT = REPO_ROOT / "LinuxDo"
 
 # Columns D1b draft export relies on. Metrics-only columns (status/at)
 # are NOT required here — this script only reads decision-axis rows.
@@ -152,9 +151,9 @@ def _parse_args(argv: Optional[Sequence[str]]) -> argparse.Namespace:
 
 
 def _load_facade():
-    """Add LinuxDo/ to sys.path and import the facade (lazy, for testability)."""
-    sys.path.insert(0, str(LINUXDO_ROOT))
-    from linuxdo.ai_reply_storage import list_drafts  # type: ignore[import-not-found]
+    """Import the ai_comment_core facade (lazy, for testability)."""
+    sys.path.insert(0, str(REPO_ROOT))
+    from ai_comment_core.ai_reply_storage import list_drafts  # type: ignore[import-not-found]
 
     return list_drafts
 
@@ -162,8 +161,8 @@ def _load_facade():
 def _load_verify_schema():
     """Hook for D1x-a preflight — separate from ``_load_facade`` so smoke
     tests can stub each side independently."""
-    sys.path.insert(0, str(LINUXDO_ROOT))
-    from linuxdo.ai_reply_storage import verify_schema  # type: ignore[import-not-found]
+    sys.path.insert(0, str(REPO_ROOT))
+    from ai_comment_core.ai_reply_storage import verify_schema  # type: ignore[import-not-found]
 
     return verify_schema
 
