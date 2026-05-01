@@ -161,30 +161,8 @@ class LinuxDoAPIClient:
             self._circuit_breaker_opened_at = None
 
     def _maybe_proactive_refresh(self) -> None:
-        """CF-7: refresh cf_clearance when it's close to Cloudflare's expiry.
-
-        No-op unless all gates agree: TTL > 0, auto-refresh enabled, clearance
-        age is known and exceeds TTL. Silent on CDP failure — the regular
-        request path will surface a CloudflareChallengeError if the stale
-        clearance actually returns a 403 (CF-4 codepath).
-        """
-        ttl = getattr(cfg, 'cf_clearance_ttl_seconds', 0)
-        if not ttl or not getattr(cfg, 'auto_refresh_cookies', True):
-            return
-        age = self.cookie_manager.get_cf_clearance_age_seconds()
-        if age is None or age < ttl:
-            return
-        log.info(
-            "Proactively refreshing cf_clearance before TTL expiry",
-            age_seconds=age,
-            ttl_seconds=ttl,
-        )
-        try:
-            self._refresh_cookies_via_cdp()
-        except Exception as e:
-            # Non-fatal: if CDP fails here, the reactive path on 403 still
-            # runs. We just logged that we tried.
-            log.debug(f"Proactive CDP refresh raised: {e}")
+        """CF-7: proactive cf_clearance refresh (CDP path removed)."""
+        pass
 
     @staticmethod
     def _derive_impersonate_from_ua(user_agent: str) -> str:
@@ -267,62 +245,19 @@ class LinuxDoAPIClient:
                 # Save updated cookies
                 self.cookie_manager.save_cookies(self.cookies)
 
-            # Auto-refresh via CDP on 401/403 (Cloudflare/expired cookies).
-            # CF-4: when AUTO_REFRESH_COOKIES=false or the CDP path is
-            # unavailable (Docker / CI / no local Chrome), raise
-            # CloudflareChallengeError with actionable guidance instead of
-            # returning an opaque 403 to the caller.
+            # CF-4: on 401/403, surface CloudflareChallengeError with
+            # actionable guidance instead of returning an opaque 403.
             if response.status_code in (401, 403):
                 self._record_failure(response.status_code)
 
-                refreshed = False
-                if cfg.auto_refresh_cookies and not self._check_circuit_breaker():
-                    refreshed = self._refresh_cookies_via_cdp()
-
-                if refreshed:
-                    # Retry once with refreshed cookies
-                    kwargs['cookies'] = self.cookies
-                    response2 = self.session.request(method, url, **kwargs)
-
-                    # Check if retry succeeded
-                    if response2.status_code < 400:
-                        self._record_success()
-                        return response2
-
-                    # CDP may have refreshed cookies but the target can still
-                    # answer with a fresh challenge page (e.g. stale browser
-                    # profile, challenge not solved yet, or write-path requires
-                    # a stronger clearance than the read-path). Surface that as
-                    # the same actionable exception instead of leaking a second
-                    # opaque 403 to callers.
-                    if self.is_cloudflare_challenge(response2):
-                        base = self.base_url.rstrip('/')
-                        raise CloudflareChallengeError(
-                            (
-                                f"Cloudflare challenge persisted after CDP refresh at {url}. "
-                                f"Open {base}/challenge in a browser to clear it, "
-                                f"then retry the operation."
-                            ),
-                            status_code=response2.status_code,
-                        )
-
-                    return response2
-
-                # No refresh happened: either disabled, in cooldown, or CDP
-                # failed. If the original response is a CF challenge, surface
-                # it so the caller (and the user) knows a manual step is
-                # required instead of seeing an "unknown" 403.
                 if self.is_cloudflare_challenge(response):
                     base = self.base_url.rstrip('/')
-                    msg = (
+                    raise CloudflareChallengeError(
                         f"Cloudflare challenge detected at {url}. "
                         f"Open {base}/challenge in a browser to clear it, "
-                        f"or set CHROME_REMOTE_DEBUGGING_PORT=9222 on a host "
-                        f"with Chrome so CDP refresh can run."
+                        f"then retry the operation.",
+                        status_code=response.status_code,
                     )
-                    if not cfg.auto_refresh_cookies:
-                        msg += " (AUTO_REFRESH_COOKIES=false — CDP path skipped.)"
-                    raise CloudflareChallengeError(msg, status_code=response.status_code)
             elif response.status_code == 429:
                 # Rate limited
                 self._record_failure(429)
@@ -360,35 +295,7 @@ class LinuxDoAPIClient:
             log.error(f"Request failed: {e}")
             raise
 
-    def _refresh_cookies_via_cdp(self) -> bool:
-        """Try to refresh cookies via CDP fallback (reads from running Chrome).
 
-        Returns True if new cookies were imported and saved.
-        """
-        try:
-            from .chrome_cookie_sync import _load_from_cdp
-        except Exception as e:
-            log.debug(f"CDP module not available: {e}")
-            return False
-
-        try:
-            c = _load_from_cdp('linux.do')
-            if not c:
-                log.warning("CDP refresh returned no cookies. Ensure Chrome is started with --remote-debugging-port=9222 or close Chrome and retry.")
-                return False
-            # Merge only relevant cookies
-            important = ['_t', '_forum_session', 'cf_clearance']
-            selected = {k: v for k, v in c.items() if k in important}
-            if not selected:
-                selected = c
-            self.cookies.update(selected)
-            self.cookie_manager.save_cookies(self.cookies)
-            log.info("Refreshed cookies via CDP", imported=list(selected.keys()))
-            return True
-        except Exception as e:
-            log.warning(f"CDP refresh failed: {e}")
-            return False
-    
     def get_csrf_token(self, url: Optional[str] = None) -> Optional[str]:
         """Obtain CSRF token using Discourse-friendly methods.
 
