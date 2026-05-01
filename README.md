@@ -51,9 +51,6 @@ python linux_do_gui.py
 
 # 无头模式
 python linux_do_headless.py -u 用户名 -p 密码
-
-# Docker
-cd docker && docker-compose up --build
 ```
 
 ### 配置
@@ -137,21 +134,9 @@ source fetch → lottery detection → context selection → Gemini 生成 → d
 ├── linux_do_gui_lottery_tab.py  # 抽奖/AI 草稿 tab
 ├── seleniumbase_uc.py        # 浏览器自动化
 ├── linux_do_headless.py      # 无头模式入口
-├── docker/                   # Docker 配置
 ├── scripts/                  # 维护脚本
 └── LinuxDo/                  # 历史包（不再导入，仅参考）
 ```
-
-## GitHub Actions
-
-支持定时自动运行，Fork 仓库后配置 Secrets：
-
-| Secret | 说明 |
-|--------|------|
-| `LINUXDO_USERNAME` | Linux.do 用户名 |
-| `LINUXDO_PASSWORD` | Linux.do 密码 |
-
-详见 `.github/workflows/` 中的配置文件。
 
 ## 更新日志
 

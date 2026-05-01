@@ -26,7 +26,7 @@
 - [MONITOR_STATE_USAGE.md](MONITOR_STATE_USAGE.md) — 监控状态使用说明
 
 ### 部署
-- [ARM_Headless_Login.md](ARM_Headless_Login.md) — ARM 无头登录
+- ARM 部署文档已移除；请使用本地 GUI 或 headless 方式运行。
 
 ## 已删除的文档
 

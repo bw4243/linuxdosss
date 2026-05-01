@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ## [Unreleased]
 
-(Nothing pending — Phase D1b/D2/D3 and Phase E P2 are backlog items.)
+(Next release pending items will be tracked here.)
 
 ## [v8.5.0] - 2026-05-01
 
@@ -24,6 +24,8 @@ Architecture convergence release. Single-site Linux.do with `ai_comment_core/` a
 - `sanitize_title()` converts newlines to spaces before stripping control chars
 - CF challenge auto-detection in API scraper (CF-2)
 - Comprehensive harness integration for secondary-dev workflow
+- Public `ai_comment_core.cloudflare.CloudflareDetector`
+- `docs/architecture.md`
 
 ### Changed
 - All runtime imports switched from `LinuxDo.linuxdo.*` to `ai_comment_core.*`
@@ -31,8 +33,12 @@ Architecture convergence release. Single-site Linux.do with `ai_comment_core/` a
 - `sanitize_title()` normalizes `\n\r\t` to spaces instead of stripping them
 - Config unified to single-site Linux.do schema
 - DB migrations pruned to post-F3 set (005 only)
+- `LinuxDoAPIClient` now centralizes browser-style headers and CF fallback
+- Removed GUI `tpl` residue and Docker / GitHub Actions support
+- `docs/ai_reply_dry_run_report.md` now contains a real 20-row review sample
 
 ### Removed
+- Legacy CF detector implementation from `seleniumbase_uc.py`
 - Zuanke8 / xianbao site implementations
 - Multi-site manager, web admin, auth, permissions, user manager
 - Notification manager, analytics, prometheus, background tasks

@@ -4,11 +4,11 @@
 [project]
 name = "linuxdosss"
 version = "8.4.1"
-description = "LinuxDo forum automation and monitoring tool with AI analysis, notifications, GUI, headless, and Docker support. Includes scraping, Gemini AI relevance analysis, WeChat notifications, and web UI."
+description = "LinuxDo forum automation and monitoring tool with AI analysis, notifications, GUI, and headless support. Includes scraping, Gemini AI relevance analysis, WeChat notifications, and web UI."
 homepage = "https://github.com/bayer/linuxdosss"  # assuming
 repository = ""
 license = "MIT"
-keywords = ["linuxdo", "automation", "scraper", "playwright", "gemini", "wechat", "ai-reply", "docker"]
+keywords = ["linuxdo", "automation", "scraper", "playwright", "gemini", "wechat", "ai-reply"]
 outputStyles = "./output-styles/"
 
 [project.author]
@@ -38,7 +38,6 @@ ask = [
   "Bash(git clean -f*)",
   "Bash(npm install:*)",
   "Bash(pip install:*)",
-  "Bash(docker compose:*)",
 ]
 
 [safety.sandbox]
@@ -59,7 +58,6 @@ denyRead = [
 ]
 allowRead = [
   ".env.example",
-  "docker/.env.example",
   "docs/**",
   "LinuxDo/docs/**",
 ]

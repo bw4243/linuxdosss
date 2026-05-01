@@ -42,21 +42,21 @@ PD-2 (架构收敛 — 单站 Linux.do + 生产 AI 评论核心提炼) 解决于
   4. 用 `scripts/ai_reply_metrics.py --since 7d` 获取指标。
   5. 结果填入 `docs/ai_reply_dry_run_report.md` 并提 PR。
 - **DoD**: 20 条中 ≥18 条判定为 "自然" → 允许 `settings.ai_reply.mode=live`。无论结果 `docs/ai_reply_dry_run_report.md` 必须 check-in。
-- **Depends**: D1x-b | **Status**: cc:TODO | **Owner**: Product (User) | **Effort**: medium
+- **Depends**: D1x-b | **Status**: done | **Owner**: Product (User) | **Effort**: medium
 
 **D2 清理 v8.2 模板残留**
 - **DoD**: `grep -n 'tpl' linux_do_gui.py` = 0（doc 除外）。CHANGELOG 明记模板废止。
-- **Depends**: D1b | **Status**: cc:TODO | **Owner**: Coding Agent | **Effort**: low
+- **Depends**: D1b | **Status**: done | **Owner**: Coding Agent | **Effort**: low
 
 **D3 最终文档**
 - **DoD**: `docs/architecture.md` 可追溯每个步骤对应模块。CHANGELOG v8.5.0 条目完备。
-- **Depends**: D2 | **Status**: cc:TODO | **Owner**: Coding Agent | **Effort**: low
+- **Depends**: D2 | **Status**: done | **Owner**: Coding Agent | **Effort**: low
 
 ### Phase E — P2 架构级优化（重构候选，不阻塞主线）
 
-**CF-10 `CloudflareDetector` 抽取到公共模块** — cc:TODO | medium
-**CF-13 Headers 顺序与 HTTP/2 伪头对齐真实 Chrome** — cc:TODO | medium
-**CF-14 API → Browser 自动过盾 fallback 桥** — cc:TODO | high
+**CF-10 `CloudflareDetector` 抽取到公共模块** — done | medium
+**CF-13 Headers 顺序与 HTTP/2 伪头对齐真实 Chrome** — done | medium
+**CF-14 API → Browser 自动过盾 fallback 桥** — done | high
 CF-11 / CF-12 dropped-by-PD-2（多站点前提已废弃）。
 
 详细 DoD 见 [`Plans.archive.md`](Plans.archive.md)。
@@ -66,7 +66,7 @@ CF-11 / CF-12 dropped-by-PD-2（多站点前提已废弃）。
 ## Milestones
 
 - M1~M3 ✅ (Phase A/B/C)
-- M4 (Phase D) — D0 hotfix ✅；D1b 真实样本评估待 Product 执行
+- M4 (Phase D) — D0 hotfix ✅；D1b 真实样本评估 ✅
 - M5 (Phase E) — P0/P1 ✅；P2 保留为后续 minor 版本重构候选
 - M6 (Phase F 提炼) ✅ — `ai_comment_core/` 已存在
 - M7 (Phase F 删除) ✅ — 多站点/zuanke8/web-admin 已删除
@@ -91,8 +91,6 @@ CF-11 / CF-12 dropped-by-PD-2（多站点前提已废弃）。
 ---
 
 ## Backlog
-- GitHub Actions workflows 适配新 `ai_comment_core/` 结构
-- `linux_do_docker.py` 拆成入口 + 配置
 - `linux_do_headless.py` 与单站运行核心收口
 - 多账号并行运行支持（v8.7）
 

@@ -5,6 +5,7 @@ import os
 import random
 import re
 import time
+from pathlib import Path
 from dataclasses import dataclass
 from typing import List, Tuple, Dict, Any, Optional
 from urllib.parse import urljoin, urlparse
@@ -25,6 +26,7 @@ from .validators import sanitize_title, validate_url, ValidationError, validate_
 from .cookie_manager import CookieManager
 from .monitor_source_parser import MonitorSource, EndpointCandidate, build_candidate_urls
 from .ai_reply_errors import CloudflareChallengeError
+from .cloudflare import is_cloudflare_challenge_response
 
 try:
     from .structured_logging import get_logger, log_scraping_result
@@ -64,27 +66,102 @@ class LinuxDoAPIClient:
     def __init__(self):
         self.session = None
         self.base_url = cfg.base_url.rstrip('/')
-        self.headers = {
+        self.base_headers = {
             'User-Agent': cfg.user_agent,
-            'Accept': 'application/json, text/html, */*',
             'Accept-Language': cfg.accept_language or 'zh-CN,zh;q=0.9,en;q=0.8',
             'Accept-Encoding': 'gzip, deflate, br',
-            'Connection': 'keep-alive',
-            'Upgrade-Insecure-Requests': '1',
-            'Sec-Fetch-Dest': 'document',
-            'Sec-Fetch-Mode': 'navigate',
-            'Sec-Fetch-Site': 'none',
-            'Cache-Control': 'max-age=0'
         }
         self.cookie_manager = CookieManager()
         self.cookies = self.cookie_manager.load_cookies()
         self.csrf_token = None
+        self._browser_topic_page = None
+        self._browser_topic_page_cookie_ready = False
+        self._last_request_blueprint: Dict[str, Any] = {}
         
         # Circuit breaker state for rate limiting (CF-8: thresholds from cfg).
         self._circuit_breaker_failures = 0
         self._circuit_breaker_opened_at = None
         self._circuit_breaker_threshold = cfg.circuit_breaker_threshold
         self._circuit_breaker_timeout = cfg.circuit_breaker_timeout_seconds
+
+    def _build_http2_pseudo_headers(self, method: str, url: str) -> Dict[str, str]:
+        """构造仅用于对齐语义的 HTTP/2 pseudo-header 蓝图。"""
+        parsed = urlparse(url)
+        path = parsed.path or "/"
+        if parsed.query:
+            path = f"{path}?{parsed.query}"
+        return {
+            ":method": method.upper(),
+            ":authority": parsed.netloc or urlparse(self.base_url).netloc,
+            ":scheme": parsed.scheme or urlparse(self.base_url).scheme or "https",
+            ":path": path,
+        }
+
+    def build_request_headers(
+        self,
+        *,
+        flow: str,
+        method: str,
+        url: str,
+        referer: Optional[str] = None,
+        origin: Optional[str] = None,
+        content_type: Optional[str] = None,
+        accept: Optional[str] = None,
+        extra: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, str]:
+        """统一构造浏览器风格 headers，按 HTTP/2 语义顺序对齐。"""
+        target_origin = origin or self.base_url
+        flow = (flow or "document").strip().lower()
+        headers: Dict[str, str] = dict(self.base_headers)
+
+        if flow == "api_json":
+            headers.update({
+                "Accept": accept or "application/json, text/plain, */*",
+                "X-Requested-With": "XMLHttpRequest",
+                "Sec-Fetch-Dest": "empty",
+                "Sec-Fetch-Mode": "cors",
+                "Sec-Fetch-Site": "same-origin",
+                "Pragma": "no-cache",
+                "Cache-Control": "no-cache",
+            })
+            if referer:
+                headers["Referer"] = referer
+            headers["Origin"] = target_origin
+        elif flow == "form_post":
+            headers.update({
+                "Accept": accept or "application/json, text/javascript, */*; q=0.01",
+                "Content-Type": content_type or "application/x-www-form-urlencoded; charset=UTF-8",
+                "X-Requested-With": "XMLHttpRequest",
+                "Sec-Fetch-Dest": "empty",
+                "Sec-Fetch-Mode": "cors",
+                "Sec-Fetch-Site": "same-origin",
+                "Origin": target_origin,
+            })
+            if referer:
+                headers["Referer"] = referer
+        else:
+            headers.update({
+                "Accept": accept or "application/json, text/html, */*",
+                "Upgrade-Insecure-Requests": "1",
+                "Sec-Fetch-Dest": "document",
+                "Sec-Fetch-Mode": "navigate",
+                "Sec-Fetch-Site": "same-origin" if referer else "none",
+                "Cache-Control": "max-age=0",
+            })
+            if referer:
+                headers["Referer"] = referer
+
+        for key, value in (extra or {}).items():
+            if value is None or value == "":
+                continue
+            headers[key] = str(value)
+
+        self._last_request_blueprint = {
+            "flow": flow,
+            "pseudo_headers": self._build_http2_pseudo_headers(method, url),
+            "header_names": list(headers.keys()),
+        }
+        return headers
 
     @staticmethod
     def _parse_html(html: str):
@@ -201,11 +278,22 @@ class LinuxDoAPIClient:
 
         if not self.session:
             self.session = self._create_session()
-            
-        # Merge headers
-        headers = self.headers.copy()
-        if 'headers' in kwargs:
-            headers.update(kwargs.pop('headers'))
+
+        header_flow = kwargs.pop('header_flow', None)
+        request_headers = kwargs.pop('headers', {}) or {}
+        if not header_flow:
+            header_flow = 'form_post' if method.upper() in ['POST', 'PUT', 'PATCH', 'DELETE'] else 'document'
+
+        headers = self.build_request_headers(
+            flow=header_flow,
+            method=method,
+            url=url,
+            referer=request_headers.get('Referer'),
+            origin=request_headers.get('Origin'),
+            content_type=request_headers.get('Content-Type'),
+            accept=request_headers.get('Accept'),
+            extra=request_headers,
+        )
         
         # Add CSRF token if available
         if self.csrf_token and method.upper() in ['POST', 'PUT', 'PATCH', 'DELETE']:
@@ -308,17 +396,14 @@ class LinuxDoAPIClient:
 
         # Common headers to mimic XHR from the site
         xhr_headers = {
-            'Accept': 'application/json, text/plain, */*',
-            'X-Requested-With': 'XMLHttpRequest',
             'Referer': base,
-            'Origin': base,
         }
 
         # 1) JSON endpoints
         try:
             for ep in ('session/csrf.json', 'session/csrf'):
                 csrf_api = urljoin(base + '/', ep)
-                resp = self._make_request('GET', csrf_api, headers=xhr_headers)
+                resp = self._make_request('GET', csrf_api, headers=xhr_headers, header_flow='api_json')
                 if resp.status_code == 200:
                     token = None
                     # Prefer JSON body
@@ -400,17 +485,7 @@ class LinuxDoAPIClient:
         Fallback: HTTP 403 with challenge/cloudflare markers in the body
         (CF occasionally omits the header on HTML challenge pages).
         """
-        try:
-            headers = getattr(response, 'headers', {}) or {}
-            if str(headers.get('cf-mitigated', '')).lower() == 'challenge':
-                return True
-            if getattr(response, 'status_code', None) == 403:
-                body = (getattr(response, 'text', '') or '')[:4000].lower()
-                if any(m in body for m in ('challenge', 'cloudflare', 'attention required')):
-                    return True
-        except Exception:
-            return False
-        return False
+        return is_cloudflare_challenge_response(response)
 
     def check_login_status(self, require_cf_clearance: bool = False) -> bool:
         """Check if user is logged in.
@@ -432,12 +507,10 @@ class LinuxDoAPIClient:
         try:
             session_url = urljoin(self.base_url.rstrip('/') + '/', 'session/current.json')
             headers = {
-                'Accept': 'application/json, text/plain, */*',
-                'X-Requested-With': 'XMLHttpRequest',
                 'Referer': self.base_url.rstrip('/'),
                 'Origin': self.base_url.rstrip('/'),
             }
-            response = self._make_request('GET', session_url, headers=headers)
+            response = self._make_request('GET', session_url, headers=headers, header_flow='api_json')
 
             if response.status_code == 200:
                 try:
@@ -464,13 +537,270 @@ class LinuxDoAPIClient:
         except Exception as e:
             log.warning(f"Login status check failed, falling back to cookie presence: {e}")
             return has_core_auth
+
+    def _get_browser_topic_page(self):
+        """惰性创建浏览器会话，供 API 被 Cloudflare 阻断时回退抓取。"""
+        if self._browser_topic_page is not None:
+            return self._browser_topic_page
+
+        try:
+            from seleniumbase_uc import create_uc_page, load_cookies
+        except Exception as e:
+            log.warning(f"Browser fallback unavailable: {e}")
+            return None
+
+        if cfg.headless:
+            log.info("Cloudflare browser fallback forces headed mode", component="api_scraper")
+
+        try:
+            page = create_uc_page(
+                headless=False,
+                proxy=cfg.proxy_server,
+                user_data_dir=cfg.user_data_dir,
+                locale='zh-CN',
+                challenge_config={
+                    'challenge_wait_time': 4.0,
+                    'challenge_max_retries': 3,
+                },
+            )
+        except Exception as e:
+            log.error(f"Failed to create browser fallback page: {e}")
+            return None
+
+        cookies_path = Path(cfg.user_data_dir) / "cookies.json"
+        domain = urlparse(self.base_url).netloc or "linux.do"
+        if cookies_path.exists():
+            try:
+                self._browser_topic_page_cookie_ready = load_cookies(
+                    page.driver,
+                    cookies_path=cookies_path,
+                    domain=domain,
+                )
+            except Exception as e:
+                log.warning(f"Failed to load browser fallback cookies: {e}")
+        else:
+            log.warning(f"Browser fallback cookie file not found: {cookies_path}")
+
+        self._browser_topic_page = page
+        return self._browser_topic_page
+
+    def _fetch_topic_payload_via_browser_session(self, topic_id: int) -> Optional[Dict[str, Any]]:
+        """通过浏览器会话请求主题 JSON，复用 challenge 已通过的 cookie/context。"""
+        if topic_id <= 0:
+            return None
+
+        page = self._get_browser_topic_page()
+        if page is None:
+            return None
+
+        topic_url = f"{self.base_url}/t/{topic_id}"
+        try:
+            page.get(topic_url, auto_handle_challenge=True, wait_time=4.0)
+            if page.has_human_verification(strict=True):
+                page.try_handle_bot_challenge(wait_time=4.0, strict=True)
+            if page.has_human_verification(strict=True):
+                return {
+                    "ok": False,
+                    "error": "challenge still active after browser fallback",
+                }
+
+            payload = page.run_js(
+                f"""
+                return (function() {{
+                    function htmlToText(html) {{
+                        if (!html) return "";
+                        const div = document.createElement("div");
+                        div.innerHTML = html;
+                        return (div.innerText || div.textContent || "").trim();
+                    }}
+
+                    try {{
+                        const xhr = new XMLHttpRequest();
+                        xhr.open("GET", "/t/{topic_id}.json", false);
+                        xhr.setRequestHeader("Accept", "application/json");
+                        xhr.send(null);
+
+                        if (xhr.status < 200 || xhr.status >= 300) {{
+                            return {{
+                                ok: false,
+                                status: xhr.status,
+                                error: (xhr.responseText || "").slice(0, 200)
+                            }};
+                        }}
+
+                        const data = JSON.parse(xhr.responseText || "{{}}");
+                        const stream = (data.post_stream && Array.isArray(data.post_stream.posts))
+                            ? data.post_stream.posts
+                            : [];
+                        const posts = stream.map((post) => {{
+                            return {{
+                                post_number: parseInt(post.post_number || 0, 10) || 0,
+                                user_id: parseInt(post.user_id || 0, 10) || 0,
+                                username: (post.username || "").replace(/^@/, "").trim(),
+                                content: htmlToText(post.cooked || ""),
+                                created_at: (post.created_at || "").trim()
+                            }};
+                        }}).filter((post) => post.content);
+
+                        return {{
+                            ok: true,
+                            topic_id: parseInt(data.id || 0, 10) || {topic_id},
+                            title: (data.title || "").trim(),
+                            posts: posts
+                        }};
+                    }} catch (e) {{
+                        return {{ ok: false, error: String(e) }};
+                    }}
+                }})();
+                """
+            )
+            return payload if isinstance(payload, dict) else None
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
+
+    def _extract_topic_dom_via_browser(self, topic_id: int) -> Optional[Dict[str, Any]]:
+        """当浏览器内 JSON 仍失败时，回退到 DOM 抽取。"""
+        page = self._get_browser_topic_page()
+        if page is None:
+            return None
+
+        try:
+            payload = page.run_js(
+                """
+                return (function() {
+                    function getText(node) {
+                        return node ? (node.innerText || node.textContent || "").trim() : "";
+                    }
+
+                    const postNodes = Array.from(document.querySelectorAll(
+                        "article.topic-post[data-post-number], article.onscreen-post[data-post-number]"
+                    ));
+                    const titleNode =
+                        document.querySelector("#topic-title .fancy-title") ||
+                        document.querySelector(".fancy-title") ||
+                        document.querySelector("h1");
+
+                    let resolvedTopicId = 0;
+                    const bodyTopicId = document.body ? document.body.getAttribute("data-topic-id") : "";
+                    const titleTopicId = titleNode ? titleNode.getAttribute("data-topic-id") : "";
+                    const urlMatch = location.pathname.match(/\\/t\\/[^/]+\\/(\\d+)/);
+
+                    if (bodyTopicId) {
+                        resolvedTopicId = parseInt(bodyTopicId, 10) || 0;
+                    } else if (titleTopicId) {
+                        resolvedTopicId = parseInt(titleTopicId, 10) || 0;
+                    } else if (urlMatch) {
+                        resolvedTopicId = parseInt(urlMatch[1], 10) || 0;
+                    }
+
+                    const posts = postNodes.map((node, index) => {
+                        const cooked = node.querySelector(".cooked");
+                        const usernameNode =
+                            node.querySelector(".topic-meta-data .names .username") ||
+                            node.querySelector(".names .username");
+                        const timeNode = node.querySelector("time[datetime]");
+                        const userIdRaw = node.getAttribute("data-user-id") || "";
+                        const postNumberRaw = node.getAttribute("data-post-number") || "";
+
+                        return {
+                            index,
+                            post_number: parseInt(postNumberRaw, 10) || 0,
+                            user_id: parseInt(userIdRaw, 10) || 0,
+                            username: getText(usernameNode).replace(/^@/, ""),
+                            content: getText(cooked),
+                            created_at: timeNode ? (timeNode.getAttribute("datetime") || "") : ""
+                        };
+                    }).filter(post => post.content);
+
+                    return {
+                        topic_id: resolvedTopicId,
+                        title: getText(titleNode),
+                        posts
+                    };
+                })();
+                """
+            )
+            if isinstance(payload, dict):
+                return payload
+        except Exception as e:
+            log.warning(f"Browser DOM fallback failed for topic {topic_id}: {e}")
+        return None
+
+    def _topic_content_from_browser_payload(
+        self,
+        topic_id: int,
+        payload: Optional[Dict[str, Any]],
+    ) -> Optional[TopicContent]:
+        """把浏览器 JSON/DOM 负载统一转成 TopicContent。"""
+        if not isinstance(payload, dict):
+            return None
+
+        posts = payload.get("posts") or []
+        posts = sorted(posts, key=lambda item: int(item.get("post_number") or 0) or 0)
+        main_post = next(
+            (item for item in posts if int(item.get("post_number") or 0) == 1),
+            posts[0] if posts else None,
+        )
+        if not main_post:
+            return None
+
+        replies = [
+            Reply(
+                user_id=int(item.get("user_id") or 0),
+                username=(item.get("username") or "").strip(),
+                content=(item.get("content") or "").strip(),
+                created_at=(item.get("created_at") or "").strip(),
+            )
+            for item in posts
+            if int(item.get("post_number") or 0) > 1 and (item.get("content") or "").strip()
+        ]
+        return TopicContent(
+            topic_id=int(payload.get("topic_id") or 0) or topic_id,
+            title=(payload.get("title") or "").strip(),
+            content=(main_post.get("content") or "").strip(),
+            replies=replies,
+            reply_count=len(replies),
+        )
+
+    async def _fetch_topic_content_via_browser(self, topic_id: int) -> Optional[TopicContent]:
+        """Cloudflare challenge 后自动桥接到浏览器会话抓取主题内容。"""
+        payload = self._fetch_topic_payload_via_browser_session(topic_id)
+        topic_content = self._topic_content_from_browser_payload(topic_id, payload)
+        if topic_content:
+            log.info(
+                "Fetched topic content via browser-session JSON fallback",
+                topic_id=topic_id,
+                reply_count=topic_content.reply_count,
+                component="api_scraper",
+            )
+            return topic_content
+
+        if isinstance(payload, dict) and payload:
+            log.warning(
+                "Browser-session JSON fallback failed; trying DOM fallback",
+                topic_id=topic_id,
+                error=payload.get("error") or f"HTTP {payload.get('status')}",
+                component="api_scraper",
+            )
+
+        dom_payload = self._extract_topic_dom_via_browser(topic_id)
+        topic_content = self._topic_content_from_browser_payload(topic_id, dom_payload)
+        if topic_content:
+            log.info(
+                "Fetched topic content via browser DOM fallback",
+                topic_id=topic_id,
+                reply_count=topic_content.reply_count,
+                component="api_scraper",
+            )
+            return topic_content
+        return None
     
     def get_latest_topics_api(self) -> List[Dict[str, Any]]:
         """Fetch latest topics using Discourse API."""
         try:
             # Try the Discourse API endpoint first
             api_url = f"{self.base_url}/latest.json"
-            response = self._make_request('GET', api_url)
+            response = self._make_request('GET', api_url, header_flow='api_json', headers={'Referer': self.base_url})
             
             if response.status_code == 200:
                 data = response.json()
@@ -575,16 +905,25 @@ class LinuxDoAPIClient:
         Returns:
             TopicContent object with topic details and replies, or None if failed
         """
+        api_url = f"{self.base_url}/t/{topic_id}.json"
         try:
             # Add human-like delay
             await self._human_pause(200, 500)
             
             # Fetch topic details using Discourse API with retry mechanism
-            api_url = f"{self.base_url}/t/{topic_id}.json"
-            response = await self._retry_request('GET', api_url)
+            response = await self._retry_request(
+                'GET',
+                api_url,
+                header_flow='api_json',
+                headers={'Referer': f"{self.base_url}/t/{topic_id}"},
+            )
             
             if not response or response.status_code != 200:
-                log.warning(f"Failed to fetch topic {topic_id}: HTTP {response.status_code if response else 'No response'}")
+                log.warning(
+                    f"Failed to fetch topic {topic_id}: HTTP {response.status_code if response else 'No response'}"
+                )
+                if response and (self.is_cloudflare_challenge(response) or response.status_code == 503):
+                    return await self._fetch_topic_content_via_browser(topic_id)
                 return None
                 
             data = response.json()
@@ -643,6 +982,14 @@ class LinuxDoAPIClient:
                 reply_count=reply_count
             )
             
+        except CloudflareChallengeError:
+            log.warning(
+                "Cloudflare challenge detected during topic API fetch; switching to browser fallback",
+                topic_id=topic_id,
+                url=api_url,
+                component="api_scraper",
+            )
+            return await self._fetch_topic_content_via_browser(topic_id)
         except Exception as e:
             log.error(f"Failed to fetch topic content for {topic_id}: {e}")
             return None
@@ -735,7 +1082,12 @@ class LinuxDoAPIClient:
                 post_ids_str = ','.join(map(str, batch_ids))
                 api_url = f"{self.base_url}/t/{topic_id}/posts.json?post_ids[]={post_ids_str}"
                 
-                response = await self._retry_request('GET', api_url)
+                response = await self._retry_request(
+                    'GET',
+                    api_url,
+                    header_flow='api_json',
+                    headers={'Referer': f"{self.base_url}/t/{topic_id}"},
+                )
                 
                 if response and response.status_code == 200:
                     data = response.json()
@@ -797,6 +1149,8 @@ class LinuxDoAPIClient:
                     if attempt == max_retries:
                         return response  # Return the last response even if failed
                     
+            except CloudflareChallengeError:
+                raise
             except Exception as e:
                 log.warning(f"Request attempt {attempt + 1} failed: {e}")
                 if attempt == max_retries:
@@ -1015,6 +1369,12 @@ class LinuxDoAPIClient:
         """Close the session."""
         if self.session:
             self.session.close()
+        if self._browser_topic_page:
+            try:
+                self._browser_topic_page.quit()
+            except Exception:
+                pass
+            self._browser_topic_page = None
 
 
 def aggregate_sources(

@@ -557,48 +557,26 @@ class ReplyPublisherOptimized:
             # Discourse API endpoint for creating posts
             # From reply.js: ajax({ url: "/posts", type: "POST", ... })
             publish_url = f"{self.api_client.base_url}/posts"
-            
-            # Prepare headers matching browser behavior
-            # Based on reply.js analysis: ajaxPrefilter automatically adds X-CSRF-Token
-            headers = {
-                # Standard form submission headers
-                'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
-                
-                # AJAX marker (added by jQuery.ajax)
-                'X-Requested-With': 'XMLHttpRequest',
-                
-                # CSRF token from <meta name="csrf-token"> tag
-                # Automatically added by ajaxPrefilter in reply.js
-                'X-CSRF-Token': self.api_client.csrf_token,
-                
-                # Accept header matching browser (supports JSON response)
-                'Accept': 'application/json, text/javascript, */*; q=0.01',
-                
-                # Discourse-specific headers
-                'Discourse-Logged-In': 'true',   # Indicates user is authenticated
-                'Discourse-Present': 'true',      # Indicates user is actively present
-            }
-            
-            # Include Origin/Referer for CSRF validation (CRITICAL for security)
-            # The CSRF token in meta tag must match the domain of Origin/Referer
-            # This prevents cross-origin CSRF attacks
-            try:
-                headers['Origin'] = self.api_client.base_url
-                
-                # Referer should point to the topic page where user is "composing"
-                # Format: https://linux.do/t/{topic_id}
-                # This aligns with where the CSRF token was extracted from
-                headers['Referer'] = f"{self.api_client.base_url}/t/{reply_data['topic_id']}"
-            except Exception as e:
-                log.warning(f"Failed to set Origin/Referer headers: {e}",
-                           component="reply_publisher")
+            headers = self.api_client.build_request_headers(
+                flow='form_post',
+                method='POST',
+                url=publish_url,
+                referer=f"{self.api_client.base_url}/t/{reply_data['topic_id']}",
+                origin=self.api_client.base_url,
+                extra={
+                    'X-CSRF-Token': self.api_client.csrf_token,
+                    'Discourse-Logged-In': 'true',
+                    'Discourse-Present': 'true',
+                },
+            )
             
             # Make the request (POST /posts)
             response = self.api_client._make_request(
                 'POST',
                 publish_url,
                 data=reply_data,
-                headers=headers
+                headers=headers,
+                header_flow='form_post',
             )
             
             return self._handle_publish_response(response, topic_id)

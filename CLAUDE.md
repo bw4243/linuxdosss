@@ -12,7 +12,7 @@ This file provides guidance to Claude Code when working in this repository.
 - **Lottery monitoring**: source fetch, multi-source aggregation, monitor state
 - **Draft workflow**: dry_run mode for safe preview; live mode gated by `settings.ai_reply.mode`
 - **Browser automation**: SeleniumBase UC for login, anti-detection, CF bypass
-- **Docker / headless**: `docker/`, `linux_do_headless.py`
+- **Headless**: `linux_do_headless.py`
 
 ### Architecture center
 `ai_comment_core/` is the single production dependency for AI reply, source fetch, config, storage, and DB migration. The legacy `LinuxDo/` package is no longer imported by runtime code; it remains only for historical reference.
@@ -42,7 +42,7 @@ This project is configured as **secondary-dev** with full claude-code-harness pl
 ### Safety & Permissions
 Configured via harness.toml and .claude-plugin/settings.json:
 - Deny dangerous operations (sudo, rm -rf, secrets access)
-- Ask for confirmation on git force, installs, docker
+- Ask for confirmation on git force, installs
 - Sandbox protections for .env and credentials
 - Automated code review hooks on Write/Edit (secrets, TODOs, security)
 
@@ -55,7 +55,6 @@ Configured via harness.toml and .claude-plugin/settings.json:
 ```bash
 python linux_do_gui.py            # GUI mode
 python linux_do_headless.py       # Headless / CI
-cd docker && docker-compose up    # Docker
 python3 -m pytest LinuxDo/tests   # Tests
 ```
 
@@ -64,7 +63,6 @@ python3 -m pytest LinuxDo/tests   # Tests
 - GUI: `linux_do_gui.py` + `linux_do_gui_runtime.py` + `linux_do_gui_lottery_tab.py`
 - Pipeline: source fetch → lottery detection → AI generation → dry_run draft / live publish → storage
 - Multi-env config via `ai_comment_core/settings.py` + `.env`, structured logging, retry logic
-- Docker builds in `docker/`
 
 Follow existing patterns in `ai_comment_core/` for new features. Use harness for planning, execution, review, and release automation.
 

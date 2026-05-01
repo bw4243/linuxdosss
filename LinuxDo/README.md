@@ -21,9 +21,6 @@ python linux_do_gui.py
 
 # Headless mode
 python linux_do_headless.py
-
-# Docker
-cd docker && docker-compose up --build
 ```
 
 ### Key configuration (.env)
