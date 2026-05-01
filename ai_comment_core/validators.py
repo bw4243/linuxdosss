@@ -19,8 +19,9 @@ def sanitize_title(title: str) -> str:
     if not isinstance(title, str):
         raise ValidationError(f"Title must be string, got {type(title).__name__}")
 
-    # Remove control characters and excessive whitespace
-    sanitized = re.sub(r'[\x00-\x1f\x7f-\x9f]', '', title)
+    # Normalize newlines/tabs to spaces, then strip control characters
+    sanitized = re.sub(r'[\n\r\t]', ' ', title)
+    sanitized = re.sub(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]', '', sanitized)
     sanitized = re.sub(r'\s+', ' ', sanitized).strip()
 
     # Limit length to prevent storage issues
