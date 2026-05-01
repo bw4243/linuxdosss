@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import os
 import re
 from dataclasses import dataclass
@@ -37,8 +39,6 @@ def load_environment_config():
 
 # Load environment configuration
 current_environment = load_environment_config()
-
-_DEPRECATION_WARNED = False
 
 DEFAULT_AI_REPLY_MIN_REPLY_LENGTH = 20
 AI_REPLY_TEMPLATE_REQUIRED_PLACEHOLDERS = (
@@ -84,48 +84,6 @@ DEFAULT_AI_REPLY_PROMPT_TEMPLATE = (
     "8. 直接输出最终回复正文，不要解释，不要加引号，不要带序号。"
 )
 
-def _is_true(v: Optional[str]) -> bool:
-    return str(v).strip().lower() in {"1", "true", "yes", "on"}
-
-def _warn_deprecated_site_envs_if_multisite():
-    """Warn when MULTI_SITE_ENABLED=true but site-specific env vars are set.
-
-    This prevents confusion after migrating per-site settings to data/sites_config.json.
-    Only logs once per process.
-    """
-    global _DEPRECATION_WARNED
-    if _DEPRECATION_WARNED:
-        return
-    try:
-        if not _is_true(os.getenv("MULTI_SITE_ENABLED", "false")):
-            return
-
-        env = os.environ
-        # Prefixes and explicit names considered site-specific in multi-site mode
-        prefixed = [
-            p for p in env.keys()
-            if p.startswith("ZUANKE8_") or p in {
-                "LINUXDO_MONITOR_SOURCES",
-                "LINUXDO_SOURCE_INTERVALS",
-                "LINUXDO_SCRAPE_INTERVAL_MINUTES",
-                "LINUXDO_MAX_NEW_ITEMS_PER_RUN",
-            }
-        ]
-
-        if not prefixed:
-            return
-
-        logger = logging.getLogger(__name__)
-        logger.warning(
-            "MULTI_SITE_ENABLED=true: detected site-specific environment variables which are ignored by MultiSiteManager. "
-            "Move these settings to data/sites_config.json: %s",
-            ", ".join(sorted(prefixed))
-        )
-        _DEPRECATION_WARNED = True
-    except Exception:
-        # Never break configuration loading due to warnings
-        pass
-
 
 def _print_config_summary(config: 'Config', environment: str) -> None:
     """Print configuration summary for transparency and troubleshooting.
@@ -149,7 +107,6 @@ def _print_config_summary(config: 'Config', environment: str) -> None:
             f"Base URL: {config.base_url}",
             f"Database: {config.db_path}",
             f"AI Reply: {'Enabled' if config.ai_reply_enabled else 'Disabled'}",
-            f"Multi-site: {'Enabled' if _is_true(os.getenv('MULTI_SITE_ENABLED', 'false')) else 'Disabled'}",
         ]
         
         # Show API key status (masked)
@@ -363,35 +320,6 @@ class Config:
     enable_summary_notification: bool
     notification_thumbnail_url: Optional[str]
 
-    # Zuanke8 Configuration
-    zuanke8_enabled: bool
-    zuanke8_base_url: str
-    zuanke8_target_forum: str
-    zuanke8_max_posts_per_run: int
-    zuanke8_ai_keywords: str
-    zuanke8_interest_prompt: str
-    zuanke8_cookie_file: str
-    zuanke8_login_check_url: str
-    zuanke8_request_delay_min: float
-    zuanke8_request_delay_max: float
-    
-    # Zuanke8 Performance Configuration
-    zuanke8_batch_size: int
-    zuanke8_memory_threshold_mb: int
-    zuanke8_adaptive_throttling: bool
-    zuanke8_burst_limit: int
-    zuanke8_connection_pool_size: int
-    zuanke8_gc_frequency: int
-    
-    # Advanced Performance Configuration
-    zuanke8_circuit_breaker_threshold: int
-    zuanke8_circuit_breaker_timeout: int
-    zuanke8_connect_timeout: int
-    zuanke8_read_timeout: int
-    zuanke8_performance_monitoring: bool
-    zuanke8_performance_log_level: str
-    zuanke8_memory_check_interval: int
-
     # Timeouts and retries
     nav_timeout_ms: int
     max_retries: int
@@ -476,9 +404,6 @@ class Config:
     def from_env(cls) -> 'Config':
         """Create configuration from environment variables with validation."""
         errors = []
-
-        # Warn once if multi-site mode is on and per-site envs are present
-        _warn_deprecated_site_envs_if_multisite()
 
         try:
             # General settings with validation
@@ -861,107 +786,6 @@ class Config:
             if not time_pattern.match(end_time):
                 errors.append(f"END_TIME must be in HH:MM format, got: {end_time}")
 
-            # Zuanke8 settings
-            zuanke8_enabled_val = _env("ZUANKE8_ENABLED", "false").lower()
-            if zuanke8_enabled_val not in {"1", "true", "yes", "0", "false", "no"}:
-                errors.append(f"ZUANKE8_ENABLED must be true/false/yes/no/1/0, got: {zuanke8_enabled_val}")
-            zuanke8_enabled = zuanke8_enabled_val in {"1", "true", "yes"}
-
-            zuanke8_base_url = _env("ZUANKE8_BASE_URL", "https://www.zuanke8.com/")
-            if zuanke8_enabled:
-                zuanke8_base_url = _validate_url(zuanke8_base_url, "ZUANKE8_BASE_URL")
-
-            zuanke8_target_forum = _env("ZUANKE8_TARGET_FORUM", "forum-2-1.html")
-            if zuanke8_enabled and not zuanke8_target_forum.strip():
-                errors.append("ZUANKE8_TARGET_FORUM cannot be empty when Zuanke8 is enabled")
-
-            zuanke8_max_posts_per_run = _validate_positive_int(
-                _env("ZUANKE8_MAX_POSTS_PER_RUN", "30"), "ZUANKE8_MAX_POSTS_PER_RUN", min_val=1
-            )
-
-            zuanke8_ai_keywords = _env("ZUANKE8_AI_KEYWORDS", "薅羊毛,立减金,优惠券,返现,免费,福利,抽奖,活动")
-            if zuanke8_enabled and not zuanke8_ai_keywords.strip():
-                errors.append("ZUANKE8_AI_KEYWORDS cannot be empty when Zuanke8 is enabled")
-
-            zuanke8_interest_prompt = _env("ZUANKE8_INTEREST_PROMPT", "对薅羊毛线报、立减金活动、优惠券信息、返现活动感兴趣")
-            if zuanke8_enabled and (not zuanke8_interest_prompt or len(zuanke8_interest_prompt.strip()) < 5):
-                errors.append("ZUANKE8_INTEREST_PROMPT must be at least 5 characters long when Zuanke8 is enabled")
-
-            zuanke8_cookie_file = _validate_path(
-                _env("ZUANKE8_COOKIE_FILE", "./user_data/zuanke8_cookies.json"), "ZUANKE8_COOKIE_FILE"
-            )
-
-            zuanke8_login_check_url = _env("ZUANKE8_LOGIN_CHECK_URL", "home.php?mod=space")
-            if zuanke8_enabled and not zuanke8_login_check_url.strip():
-                errors.append("ZUANKE8_LOGIN_CHECK_URL cannot be empty when Zuanke8 is enabled")
-
-            zuanke8_request_delay_min = _validate_float_range(
-                _env("ZUANKE8_REQUEST_DELAY_MIN", "2.0"), "ZUANKE8_REQUEST_DELAY_MIN", 0.1, 60.0
-            )
-
-            zuanke8_request_delay_max = _validate_float_range(
-                _env("ZUANKE8_REQUEST_DELAY_MAX", "5.0"), "ZUANKE8_REQUEST_DELAY_MAX", 0.1, 60.0
-            )
-
-            if zuanke8_request_delay_min > zuanke8_request_delay_max:
-                errors.append("ZUANKE8_REQUEST_DELAY_MIN must be less than or equal to ZUANKE8_REQUEST_DELAY_MAX")
-
-            # Zuanke8 Performance Configuration
-            zuanke8_batch_size = _validate_positive_int(
-                _env("ZUANKE8_BATCH_SIZE", "50"), "ZUANKE8_BATCH_SIZE", min_val=10
-            )
-
-            zuanke8_memory_threshold_mb = _validate_positive_int(
-                _env("ZUANKE8_MEMORY_THRESHOLD_MB", "500"), "ZUANKE8_MEMORY_THRESHOLD_MB", min_val=100
-            )
-
-            zuanke8_adaptive_throttling_val = _env("ZUANKE8_ADAPTIVE_THROTTLING", "true").lower()
-            if zuanke8_adaptive_throttling_val not in {"1", "true", "yes", "0", "false", "no"}:
-                errors.append(f"ZUANKE8_ADAPTIVE_THROTTLING must be true/false/yes/no/1/0, got: {zuanke8_adaptive_throttling_val}")
-            zuanke8_adaptive_throttling = zuanke8_adaptive_throttling_val in {"1", "true", "yes"}
-
-            zuanke8_burst_limit = _validate_positive_int(
-                _env("ZUANKE8_BURST_LIMIT", "5"), "ZUANKE8_BURST_LIMIT", min_val=1
-            )
-
-            zuanke8_connection_pool_size = _validate_positive_int(
-                _env("ZUANKE8_CONNECTION_POOL_SIZE", "10"), "ZUANKE8_CONNECTION_POOL_SIZE", min_val=1
-            )
-
-            zuanke8_gc_frequency = _validate_positive_int(
-                _env("ZUANKE8_GC_FREQUENCY", "100"), "ZUANKE8_GC_FREQUENCY", min_val=10
-            )
-
-            # Advanced Performance Configuration
-            zuanke8_circuit_breaker_threshold = _validate_positive_int(
-                _env("ZUANKE8_CIRCUIT_BREAKER_THRESHOLD", "5"), "ZUANKE8_CIRCUIT_BREAKER_THRESHOLD", min_val=1
-            )
-
-            zuanke8_circuit_breaker_timeout = _validate_positive_int(
-                _env("ZUANKE8_CIRCUIT_BREAKER_TIMEOUT", "60"), "ZUANKE8_CIRCUIT_BREAKER_TIMEOUT", min_val=10
-            )
-
-            zuanke8_connect_timeout = _validate_positive_int(
-                _env("ZUANKE8_CONNECT_TIMEOUT", "10"), "ZUANKE8_CONNECT_TIMEOUT", min_val=1
-            )
-
-            zuanke8_read_timeout = _validate_positive_int(
-                _env("ZUANKE8_READ_TIMEOUT", "30"), "ZUANKE8_READ_TIMEOUT", min_val=5
-            )
-
-            zuanke8_performance_monitoring_val = _env("ZUANKE8_PERFORMANCE_MONITORING", "true").lower()
-            if zuanke8_performance_monitoring_val not in {"1", "true", "yes", "0", "false", "no"}:
-                errors.append(f"ZUANKE8_PERFORMANCE_MONITORING must be true/false/yes/no/1/0, got: {zuanke8_performance_monitoring_val}")
-            zuanke8_performance_monitoring = zuanke8_performance_monitoring_val in {"1", "true", "yes"}
-
-            zuanke8_performance_log_level = _env("ZUANKE8_PERFORMANCE_LOG_LEVEL", "INFO").upper()
-            if zuanke8_performance_log_level not in {"DEBUG", "INFO", "WARNING", "ERROR"}:
-                errors.append(f"ZUANKE8_PERFORMANCE_LOG_LEVEL must be DEBUG/INFO/WARNING/ERROR, got: {zuanke8_performance_log_level}")
-
-            zuanke8_memory_check_interval = _validate_positive_int(
-                _env("ZUANKE8_MEMORY_CHECK_INTERVAL", "30"), "ZUANKE8_MEMORY_CHECK_INTERVAL", min_val=5
-            )
-
             # Background Tasks Configuration
             auto_read_hours = _validate_positive_int(
                 _env("AUTO_READ_HOURS", "48"), "AUTO_READ_HOURS", min_val=1
@@ -1113,29 +937,6 @@ class Config:
                 web_ui_port=web_ui_port,
                 enable_summary_notification=enable_summary_notification,
                 notification_thumbnail_url=notification_thumbnail_url,
-                zuanke8_enabled=zuanke8_enabled,
-                zuanke8_base_url=zuanke8_base_url,
-                zuanke8_target_forum=zuanke8_target_forum,
-                zuanke8_max_posts_per_run=zuanke8_max_posts_per_run,
-                zuanke8_ai_keywords=zuanke8_ai_keywords,
-                zuanke8_interest_prompt=zuanke8_interest_prompt,
-                zuanke8_cookie_file=zuanke8_cookie_file,
-                zuanke8_login_check_url=zuanke8_login_check_url,
-                zuanke8_request_delay_min=zuanke8_request_delay_min,
-                zuanke8_request_delay_max=zuanke8_request_delay_max,
-                zuanke8_batch_size=zuanke8_batch_size,
-                zuanke8_memory_threshold_mb=zuanke8_memory_threshold_mb,
-                zuanke8_adaptive_throttling=zuanke8_adaptive_throttling,
-                zuanke8_burst_limit=zuanke8_burst_limit,
-                zuanke8_connection_pool_size=zuanke8_connection_pool_size,
-                zuanke8_gc_frequency=zuanke8_gc_frequency,
-                zuanke8_circuit_breaker_threshold=zuanke8_circuit_breaker_threshold,
-                zuanke8_circuit_breaker_timeout=zuanke8_circuit_breaker_timeout,
-                zuanke8_connect_timeout=zuanke8_connect_timeout,
-                zuanke8_read_timeout=zuanke8_read_timeout,
-                zuanke8_performance_monitoring=zuanke8_performance_monitoring,
-                zuanke8_performance_log_level=zuanke8_performance_log_level,
-                zuanke8_memory_check_interval=zuanke8_memory_check_interval,
                 nav_timeout_ms=nav_timeout,
                 max_retries=max_retries,
                 base_backoff_seconds=base_backoff,
@@ -1240,63 +1041,6 @@ def validate_ai_reply_config(config: Config) -> list[str]:
         # Validate max per run is reasonable
         if config.ai_reply_max_per_run > 20:
             errors.append("AI_REPLY_MAX_PER_RUN should not exceed 20 to avoid overwhelming the forum")
-    
-    return errors
-
-
-def validate_zuanke8_config(config: Config) -> list[str]:
-    """Validate Zuanke8 related configuration."""
-    errors = []
-    
-    if config.zuanke8_enabled:
-        # Check if AI API key is available for AI analysis
-        if not config.ai_api_key:
-            errors.append("ZUANKE8_ENABLED requires AI_API_KEY (or legacy GOOGLE_API_KEY) to be set for AI analysis")
-        
-        # Validate base URL format
-        try:
-            from urllib.parse import urlparse
-            parsed = urlparse(config.zuanke8_base_url)
-            if not parsed.scheme or not parsed.netloc:
-                errors.append(f"Invalid ZUANKE8_BASE_URL format: {config.zuanke8_base_url}")
-        except Exception:
-            errors.append(f"Invalid ZUANKE8_BASE_URL format: {config.zuanke8_base_url}")
-        
-        # Validate target forum is not empty
-        if not config.zuanke8_target_forum.strip():
-            errors.append("ZUANKE8_TARGET_FORUM cannot be empty when Zuanke8 is enabled")
-        
-        # Validate keywords are not empty
-        if not config.zuanke8_ai_keywords.strip():
-            errors.append("ZUANKE8_AI_KEYWORDS cannot be empty when Zuanke8 is enabled")
-        
-        # Validate interest prompt is meaningful
-        if not config.zuanke8_interest_prompt or len(config.zuanke8_interest_prompt.strip()) < 5:
-            errors.append("ZUANKE8_INTEREST_PROMPT must be at least 5 characters long when Zuanke8 is enabled")
-        
-        # Validate max posts per run is reasonable
-        if config.zuanke8_max_posts_per_run > 100:
-            errors.append("ZUANKE8_MAX_POSTS_PER_RUN should not exceed 100 to avoid overwhelming the system")
-        
-        # Validate request delay settings
-        if config.zuanke8_request_delay_min > config.zuanke8_request_delay_max:
-            errors.append("ZUANKE8_REQUEST_DELAY_MIN must be less than or equal to ZUANKE8_REQUEST_DELAY_MAX")
-        
-        if config.zuanke8_request_delay_min < 0.5:
-            errors.append("ZUANKE8_REQUEST_DELAY_MIN should be at least 0.5 seconds to be respectful to the server")
-        
-        # Validate login check URL is not empty
-        if not config.zuanke8_login_check_url.strip():
-            errors.append("ZUANKE8_LOGIN_CHECK_URL cannot be empty when Zuanke8 is enabled")
-        
-        # Check if cookie file directory exists or can be created
-        import os
-        cookie_dir = os.path.dirname(config.zuanke8_cookie_file)
-        if cookie_dir and not os.path.exists(cookie_dir):
-            try:
-                os.makedirs(cookie_dir, exist_ok=True)
-            except OSError:
-                errors.append(f"Cannot create directory for ZUANKE8_COOKIE_FILE: {cookie_dir}")
     
     return errors
 

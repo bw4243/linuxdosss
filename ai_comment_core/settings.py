@@ -244,16 +244,6 @@ class MonitoringSettings:
     source_intervals_raw: Optional[str]
     linuxdo_scrape_interval_minutes: int
     linuxdo_max_new_items_per_run: int
-    zuanke8_enabled: bool
-    zuanke8_base_url: str
-    zuanke8_target_forum: str
-    zuanke8_max_posts_per_run: int
-    zuanke8_ai_keywords: str
-    zuanke8_interest_prompt: str
-    zuanke8_cookie_file: str
-    zuanke8_login_check_url: str
-    zuanke8_request_delay_min: float
-    zuanke8_request_delay_max: float
 
 
 @dataclass(frozen=True)
@@ -456,16 +446,6 @@ def _build(cfg: Config) -> AppSettings:
         source_intervals_raw=cfg.source_intervals_raw,
         linuxdo_scrape_interval_minutes=cfg.linuxdo_scrape_interval_minutes,
         linuxdo_max_new_items_per_run=cfg.linuxdo_max_new_items_per_run,
-        zuanke8_enabled=cfg.zuanke8_enabled,
-        zuanke8_base_url=cfg.zuanke8_base_url,
-        zuanke8_target_forum=cfg.zuanke8_target_forum,
-        zuanke8_max_posts_per_run=cfg.zuanke8_max_posts_per_run,
-        zuanke8_ai_keywords=cfg.zuanke8_ai_keywords,
-        zuanke8_interest_prompt=cfg.zuanke8_interest_prompt,
-        zuanke8_cookie_file=cfg.zuanke8_cookie_file,
-        zuanke8_login_check_url=cfg.zuanke8_login_check_url,
-        zuanke8_request_delay_min=cfg.zuanke8_request_delay_min,
-        zuanke8_request_delay_max=cfg.zuanke8_request_delay_max,
     )
     lottery = _default_lottery_settings(cfg)
     return AppSettings(
