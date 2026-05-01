@@ -300,7 +300,7 @@ D1x-b (样本数量守卫 + 文档收口) `310295e`。
   - 本节保留/删除清单成为唯一执行依据
   - 不再新增任何 `LinuxDo.linuxdo.*` 新引用
 - **Depends**: PD-2
-- **Status**: cc:TODO
+- **Status**: cc:完了 [c8a317a]
 - **Owner**: Coding Agent
 - **Effort**: low
 
@@ -315,7 +315,7 @@ D1x-b (样本数量守卫 + 文档收口) `310295e`。
   - `python -c "import ai_comment_core"` 成功
   - 目标测试集中的 AI reply / source fetch / lottery / draft 测试可指向新包运行
 - **Depends**: F0
-- **Status**: cc:TODO
+- **Status**: cc:完了 [bd7b76a]
 - **Owner**: Coding Agent
 - **Effort**: high
 
