@@ -12,9 +12,13 @@ import sys
 import os
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+import pytest
+
 from linuxdo.api_scraper import LinuxDoAPIClient, TopicContent, Reply
 from linuxdo.topic_content_fetcher import TopicContentFetcher
 from linuxdo.config import cfg
+
+pytestmark = pytest.mark.asyncio
 
 
 class TestTopicContentFetcher:
