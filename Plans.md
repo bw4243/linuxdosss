@@ -7,6 +7,18 @@
 ## Pre-decisions
 
 PD-1 (产品定位 — 方向 A 刷帖助手) 解决于 2026-04-18（详见 [`Plans.archive.md`](Plans.archive.md)）。
+PD-2 (架构收敛 — 单站 Linux.do + 生产 AI 评论核心提炼) 解决于 2026-05-01。
+
+- **决策**:
+  1. 产品范围正式收敛为 **单站 Linux.do**；`zuanke8` / `xianbao` / 多站点支持不再保留。
+  2. `./LinuxDo` 不再继续作为长期并行子项目扩展；后续仅作为**拆迁来源**。
+  3. 生产主链路只保留：`linux_do_gui.py` + 抽奖监控 + AI 评论 + 草稿预览/发布 + 最小存储/抓取能力。
+  4. 与生产 AI 评论无关的系统（多站点、web/admin、权限/用户、通知/分析、Zuanke8 工具链）进入删除范围。
+  5. 新的运行时代码以 repo 根目录下 **`ai_comment_core/`** 为归拢目标；上层项目不得继续新增 `LinuxDo.linuxdo.*` 依赖。
+- **影响**:
+  - 后续涉及多站点前提的计划项默认失效，除非被重新写成 **Linux.do 单站版本**。
+  - 任何“为了兼容 Zuanke8 / xianbao / web 面板 / CLI”而保留的抽象都视为 YAGNI。
+
 当前无 open PD。新 PD 条目在此节记录，未解决时阻塞 Phase A+。
 
 ---
@@ -93,6 +105,10 @@ D1x-b (样本数量守卫 + 文档收口) `310295e`。
 当前 Phase E 仅剩 **P2** 架构级优化候选，作为后续 minor 版本重构池，
 不阻塞个人自用的 Linux.do live 主链路。
 
+> **2026-05-01 更新（受 PD-2 影响）**
+> - `CF-11` / `CF-12` 中以多站点（`zuanke8` / `xianbao`）为前提的部分不再执行。
+> - 如仍有价值，后续只能以 **Linux.do 单站版本** 重新立项，不得为了已废弃站点保留兼容层。
+
 - P0 已归档：CF-1/2/3
 - P1 已归档：CF-4/5/6/7/8/9
 - 详细变更、DoD 与原始 commit 见 [`Plans.archive.md`](Plans.archive.md)
@@ -140,7 +156,7 @@ D1x-b (样本数量守卫 + 文档收口) `310295e`。
     结果 0（集中到工厂）
   - 抓取 + 发布 e2e smoke 回归 green
 - **Depends**: CF-1, CF-9
-- **Status**: cc:TODO
+- **Status**: dropped-by-PD-2（多站点前提已废弃；如需保留仅能重写为 Linux.do 单站 session helper）
 - **Owner**: Coding Agent
 - **Effort**: medium
 
@@ -154,7 +170,7 @@ D1x-b (样本数量守卫 + 文档收口) `310295e`。
   - `grep -n "linux.do/challenge" LinuxDo/linuxdo/` = 0（注释除外；docs 目录不管）
   - 新单测验证不同 `base_url` 下错误消息 URL 正确（linuxdo / zuanke8 / xianbao）
 - **Depends**: 无
-- **Status**: cc:TODO
+- **Status**: dropped-by-PD-2（多站点 URL 兼容需求已废弃；如保留仅需 Linux.do 单站文案）
 - **Owner**: Coding Agent
 - **Effort**: low
 
@@ -202,6 +218,189 @@ D1x-b (样本数量守卫 + 文档收口) `310295e`。
 
 ---
 
+### Phase F — `LinuxDo/` 拆迁 + 单站 AI 评论核心融合（最高优先级，新）
+
+> 目标：移除 `zuanke8` 及 `./LinuxDo` 下与**生产 AI 评论**无关的代码，
+> 将仍在生产链路上的能力提炼为 repo 根目录下的 `ai_comment_core/`，
+> 让上层项目直接依赖该核心，而不是继续耦合 `LinuxDo.linuxdo.*`。
+
+#### 保留范围（F 阶段结束后仍应存在）
+
+- GUI 主链路：`linux_do_gui.py`、`linux_do_gui_runtime.py`、`linux_do_gui_lottery_tab.py`
+- AI 评论核心：
+  - `ai/`
+  - `ai_reply_*`
+  - `reply_publisher_optimized.py`（后续可在新包中更名为更薄的 `reply_publisher.py`，非本阶段硬性要求）
+  - `topic_content_fetcher.py`
+  - `lottery_detector.py`
+  - `lottery_profile.py`
+  - `use_cases/`
+  - `strategies/reply_context_selector.py`
+- 最小运行依赖：
+  - `config.py`
+  - `settings.py`
+  - `storage.py`
+  - `db_migrate.py`（或等价的更薄 bootstrap）
+  - `api_scraper.py`
+  - `monitor_source_parser.py`
+  - `structured_logging.py`
+
+#### 删除范围（F 阶段内必须完成）
+
+- **Zuanke8 / 多站点站点实现**
+  - `zuanke8_*`
+  - `xianbao_*`
+  - `linuxdo_site.py` 之外的站点适配层
+- **多站点 / 后台 / 用户权限体系**
+  - `multi_site_manager.py`
+  - `site_config_manager.py`
+  - `site_registry.py`
+  - `site_visibility.py`
+  - `permission_manager.py`
+  - `user_manager.py`
+  - `user_preferences.py`
+  - `auth.py`
+  - `web_*.py`
+- **通知 / 分析 / 运维外围**
+  - `analytics.py`
+  - `alerting.py`
+  - `metrics.py`
+  - `prometheus_exporter.py`
+  - `background_tasks.py`
+  - `notification_manager.py`
+  - `notifier.py`
+  - `email_sender.py`
+  - `message_enhancement.py`
+- **CLI / 启动器 / 迁移期工具**
+  - `cli.py`
+  - `main.py`
+  - `setup_wizard.py`
+  - `preflight.py`
+  - `config_export.py`
+  - `config_validator.py`
+  - `chrome_cookie_sync.py`
+  - `cookie_manager.py`
+  - `cookie_import.py`
+- **对应测试 / 文档 / 指南**
+  - `test_zuanke8_*`
+  - `verify_zuanke8_tests.py`
+  - `zuanke8_test_data.py`
+  - `docs/zuanke8/`
+  - 各类 `ZUANKE8_*.md`
+  - 多站点 / web admin / 通知 / analytics / permission 对应测试与文档
+
+#### F0 范围冻结（先做，防止越拆越大）
+
+- **内容**:
+  1. 在根目录新建 `ai_comment_core/` 包目录。
+  2. 冻结“保留范围 / 删除范围”清单；任何新增例外都必须先更新本计划。
+  3. 定义 F 阶段的最小绿灯测试集（见下方 DoD）。
+- **DoD**:
+  - `ai_comment_core/__init__.py` 已存在
+  - 本节保留/删除清单成为唯一执行依据
+  - 不再新增任何 `LinuxDo.linuxdo.*` 新引用
+- **Depends**: PD-2
+- **Status**: cc:TODO
+- **Owner**: Coding Agent
+- **Effort**: low
+
+#### F1 提炼 AI 评论核心到 `ai_comment_core/`
+
+- **内容**:
+  1. 将保留范围内的模块从 `LinuxDo/linuxdo/` 迁入 `ai_comment_core/`。
+  2. 先保持行为等价，**不做顺手大重构**；仅修 import 路径和最小 glue。
+  3. `api_scraper.py` / `storage.py` / `db_migrate.py` 先迁移后瘦身，不在本步内硬拆。
+- **DoD**:
+  - `ai_comment_core/` 下已具备可导入的 AI 评论最小核心
+  - `python -c "import ai_comment_core"` 成功
+  - 目标测试集中的 AI reply / source fetch / lottery / draft 测试可指向新包运行
+- **Depends**: F0
+- **Status**: cc:TODO
+- **Owner**: Coding Agent
+- **Effort**: high
+
+#### F2 上层项目导入切换
+
+- **内容**:
+  1. 将 `linux_do_gui.py` / `linux_do_gui_runtime.py` / `linux_do_gui_lottery_tab.py`
+     / `scripts/*.py` 中对 `LinuxDo.linuxdo.*` 的生产导入切到 `ai_comment_core.*`。
+  2. 保留运行语义：GUI、抽奖 AI、草稿预览/发布、source fetch 行为不变。
+- **DoD**:
+  - `rg -n "LinuxDo\\.linuxdo\\." linux_do_gui.py linux_do_gui_runtime.py linux_do_gui_lottery_tab.py scripts -g "*.py"` = 0
+  - GUI 相关 smoke / 目标测试集 green
+  - 工作树中不存在“为了兼容旧 import 再包一层”的长期 shim（短期过渡 shim 仅允许在单个 commit 内存在，最终必须删除）
+- **Depends**: F1
+- **Status**: cc:TODO
+- **Owner**: Coding Agent
+- **Effort**: medium
+
+#### F3 删除 Zuanke8 / 多站点 / web-admin / 通知分析等无关代码
+
+- **内容**:
+  1. 删除“删除范围”内的生产代码。
+  2. 同步删除对应测试、docs、README、示例、脚本。
+  3. 清理 `.env.example`、配置说明、迁移说明中已失效的多站点字段。
+- **DoD**:
+  - `rg -n "zuanke8|Zuanke8|ZUANKE8|xianbao|multi_site_manager|site_config_manager|permission_manager|notification_manager|prometheus_exporter|web_api" . -g "!Plans*.md" -g "!**/.venv/**" -g "!**/__pycache__/**"` 只剩 archive / 迁移说明允许的极少量历史文本
+  - `LinuxDo/tests/` 中已删除对应无关测试
+  - 删除后目标测试集仍 green
+- **Depends**: F2
+- **Status**: cc:TODO
+- **Owner**: Coding Agent
+- **Effort**: high
+
+#### F4 收口：缩减依赖、文档、目录形态
+
+- **内容**:
+  1. 更新依赖（`pyproject.toml` / requirements / docs）到单站 Linux.do + AI 评论版本。
+  2. 更新 `AGENTS.md` / `CLAUDE.md` / `docs/architecture.md` / `README`，
+     明确项目不再支持 Zuanke8 / 多站点 / web admin。
+  3. `LinuxDo/` 目录最终要么完全删除，要么只保留少量 migration/archive 文档；
+     **不得再保留可执行生产代码**。
+- **DoD**:
+  - repo 根目录 runtime 不再依赖 `LinuxDo/` 生产模块
+  - `LinuxDo/` 中不存在仍被运行路径 import 的 `.py` 生产文件
+  - `git grep -n "from LinuxDo\\.linuxdo|import LinuxDo\\.linuxdo"` = 0
+  - 文档与实际目录结构一致
+- **Depends**: F3
+- **Status**: cc:TODO
+- **Owner**: Coding Agent
+- **Effort**: medium
+
+#### F 阶段建议提交拆分
+
+1. `feat(core): introduce ai_comment_core from LinuxDo AI reply subset`
+2. `refactor(gui): switch root runtime imports to ai_comment_core`
+3. `chore(remove): delete zuanke8/xianbao and multi-site implementations`
+4. `chore(remove): delete web/admin/user/permission/notification/analytics subsystems`
+5. `test(core): prune obsolete tests and keep AI reply/source-fetch/GUI green`
+6. `docs(core): rewrite architecture and remove LinuxDo subproject references`
+
+#### F 阶段最小验收测试集（必须保持 green）
+
+- AI reply:
+  - `test_ai_reply_*`
+  - `test_enhanced_prompts.py`
+  - `test_generate_reply_*`
+  - `test_publish_*`
+  - `test_reply_publisher*.py`
+  - `test_topic_content_fetcher.py`
+- Lottery / GUI:
+  - `test_lottery_detector*.py`
+  - `test_lottery_profile.py`
+  - `test_gui_reply_mode.py`
+  - `test_gui_lottery_monitor_mode.py`
+  - `test_dry_run_draft_flow.py`
+  - `test_publish_draft_status_sync.py`
+- Source fetch（若 GUI 仍保留该路径则必须 green）:
+  - `test_fetch_source_*`
+  - `test_scrape_integration.py`
+  - `test_integration_aggregation_compatibility.py`
+  - `test_html_url_parsing.py`
+  - `test_aggregate_sources.py`
+
+---
+
 ## Milestones & rollback criteria
 
 - **M1 (W1, Phase A)** — 三个 `A*` 完成 / 回退: 启动 >2s or 配置丢失 → revert settings.py ✅
@@ -209,6 +408,8 @@ D1x-b (样本数量守卫 + 文档收口) `310295e`。
 - **M3 (W4, Phase C)** — `mode=dry_run` 默认；草稿 tab 可用 / 回退: 错误率 >20% → 停在 dry_run ✅
 - **M4 (W5–6, Phase D)** — 20 样本 ≥18 合格；v8.2 模板删除 / 回退: 不达标 → 调 prompt、D2/D3 延后
 - **M5 (Phase E 收口)** — CF P0（CF-1/2/3）✅ → AI reply live 模式恢复可用；P1（CF-4~9）✅ 覆盖无人值守长跑稳定性；P2（CF-10~14）保留为下个 minor 版本重构候选，已不再阻塞当前主线。
+- **M6 (Phase F-1 提炼完成)** — `ai_comment_core/` 已存在且 GUI/runtime 不再新增对 `LinuxDo.linuxdo.*` 的依赖 / 回退: import 切换导致核心链路红灯 → 保留新包、局部 revert 导入切换
+- **M7 (Phase F-2 删除完成)** — Zuanke8 / 多站点 / web-admin / 通知分析已删除；目标测试集 green / 回退: 删除范围误伤生产 AI 评论链路 → 仅恢复最后一个删除 commit，不回滚 F1/F2 的核心提炼
 
 发版节奏: Phase A → `v8.5.0-alpha`、B → `-beta`、C → `-rc`、D → `v8.5.0`。
 
@@ -232,13 +433,14 @@ D1x-b (样本数量守卫 + 文档收口) `310295e`。
 - ❌ 不为"多站点 / 多 LLM"预留抽象（YAGNI，真到时再抽）
 - ❌ 不做 GUI "降级为配置面板"的产品转向（除非 PD-1 选方向 B）
 - ❌ 不做 E2E 真浏览器 + 真 Gemini + 真 linux.do 的自动化测试（封号风险 + 维护成本）
+- ❌ 不为了保留 Zuanke8 / xianbao / web-admin / CLI 兼容而添加过渡抽象层
 
 ---
 
 ## Backlog (非紧急)
-- GitHub Actions workflows 适配新 `LinuxDo/` 结构（Phase D 之后）
-- `linux_do_docker.py` (914 行) 拆成入口 + 配置（v8.5.1）
-- `linux_do_headless.py` 与 `LinuxDo/linuxdo/cli.py` 合并（v8.6）
+- GitHub Actions workflows 适配新 `ai_comment_core/` 结构（Phase F 之后）
+- `linux_do_docker.py` (914 行) 拆成入口 + 配置（在 F4 目录收口后评估）
+- `linux_do_headless.py` 与新的单站运行核心收口（不再依赖 `LinuxDo/linuxdo/cli.py`）
 - 多账号并行运行支持（v8.7，先看 v8.5 用户反馈）
 
 ---
