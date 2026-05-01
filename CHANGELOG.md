@@ -6,37 +6,38 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ## [Unreleased]
 
+(Nothing pending — Phase D1b/D2/D3 and Phase E P2 are backlog items.)
+
+## [v8.5.0] - 2026-05-01
+
+Architecture convergence release. Single-site Linux.do with `ai_comment_core/` as production core.
+
 ### Added
-- `AiReplySettings.mode` three-state switch (`off` / `dry_run` / `live`) driving the AI reply pipeline. `dry_run` runs gates + draft generation and persists the result into `posts.ai_reply_draft` + `ai_reply_decision='drafted'` without invoking the publisher; `live` preserves the existing publish path; `off` short-circuits `process_lottery_posts` (C1).
-- `storage.update_ai_reply_decision(post_id, decision, draft=...)` helper writing the A2 decision columns used by dry-run and live paths (C1).
-- `AIReplyManager.generate_reply_for_content()` public facade encapsulating lottery/limit/interval/author/content checks + counter updates (review P0-A)
-- GUI-side persistent asyncio event loop with 30s `asyncio.wait_for` timeout for Gemini calls (review P0-A)
-- Risk dialog now warns that topic title/body/replies are uploaded to Google Gemini (review P2)
-- Full integration of 68-template auto-comment and review logic into the GUI (from v8.2 anchor)
-- Comprehensive harness integration for secondary-dev workflow (Analyzer Agent, Plans.md, tasks)
-- Improved login guidance and local credential config ignoring
-- Docker auto-brush post scheme and Linux input method fixes
-- Web UI for monitoring, admin panels
+- `ai_comment_core/` package — production core extracted from `LinuxDo/`
+- `AiReplySettings.mode` three-state switch (`off` / `dry_run` / `live`)
+- `storage.update_ai_reply_decision()` for dry-run draft persistence
+- `AIReplyManager.generate_reply_for_content()` public facade
+- `AIReplyManager.reset_run_counter()` for GUI round-state reset
+- `AIReplyManager.get_stats()` returns `run_count` / `run_limit` keys
+- GUI lottery tab with AI draft preview and single-click publish
+- LotteryPostDetector `__str__` now includes keyword count
+- `sanitize_title()` converts newlines to spaces before stripping control chars
+- CF challenge auto-detection in API scraper (CF-2)
+- Comprehensive harness integration for secondary-dev workflow
 
 ### Changed
-- **AI reply mode mapping (C1)**: new `AI_REPLY_MODE` env var takes precedence. When unset, legacy `AI_REPLY_ENABLED` / `AI_REPLY_PREVIEW_ONLY` map as follows — `ENABLED=false` → `off`; `ENABLED=true` + `PREVIEW_ONLY=true` → `dry_run`; `ENABLED=true` + `PREVIEW_ONLY` unset/false → `live`. When none of those env vars are set (new installs), the resolved mode defaults to `dry_run` for safety.
-- `do_reply(content)` is now a required positional arg; template fallback removed (review P1-A)
-- `_collect_current_topic_content` returns `(TopicContent, main_author_id)` to avoid a second JS round-trip (review P1-A)
-- `Bot.close()` tears down in order `run=False → manager.close() → loop.close() → browser.quit()` (review P1-A)
-- Root `requirements.txt` limited to GUI deps; AI-reply installs pull from `LinuxDo/requirements.txt` (review P1-B)
-- Major restructuring into `LinuxDo/` Python package with proper CLI entrypoints (`python -m linuxdo.cli`)
-- Updated default behaviors for safety (auto-like/reply controls)
-- Enhanced memory system and cross-session learning via dedicated memory directory
-- Modernized build and deployment with make commands, Docker support
-
-### Fixed
-- Preview mode (`AI_REPLY_PREVIEW_ONLY`) no longer bypasses `reply_count_this_run` / `last_reply_time` accounting (review P0-B)
-- JS payload type guard prevents `AttributeError` when CF challenge page is returned (review P1-A)
-- Restored lost brushing/like/auto-post logic in GUI
-- Various login flow improvements and credential handling
+- All runtime imports switched from `LinuxDo.linuxdo.*` to `ai_comment_core.*`
+- GUI accesses AI reply counters via public `get_stats()` facade, not private attributes
+- `sanitize_title()` normalizes `\n\r\t` to spaces instead of stripping them
+- Config unified to single-site Linux.do schema
+- DB migrations pruned to post-F3 set (005 only)
 
 ### Removed
-- `.gitignore` now excludes Codex artifacts (`.codex`) and AI-summary docs pattern (review P1-C)
+- Zuanke8 / xianbao site implementations
+- Multi-site manager, web admin, auth, permissions, user manager
+- Notification manager, analytics, prometheus, background tasks
+- CLI (`cli.py`), setup wizard, cookie manager
+- 97 obsolete documentation files (summaries, archive, guides)
 
 ## [8.4.2-private] - 2026-04-17
 
