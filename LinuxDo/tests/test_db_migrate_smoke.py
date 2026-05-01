@@ -86,7 +86,9 @@ class TestMigratorCleanDB(unittest.TestCase):
     def setUp(self):
         fd, self.db_path = tempfile.mkstemp(suffix=".db")
         os.close(fd)
-        _bootstrap_posts(sqlite3.connect(self.db_path))
+        conn = sqlite3.connect(self.db_path)
+        _bootstrap_posts(conn)
+        conn.close()
         self.migrator = DatabaseMigrator(db_path=self.db_path, migrations_dir=_MIGRATIONS_DIR)
 
     def tearDown(self):
@@ -174,7 +176,9 @@ class TestRollbackRemainingMigration(unittest.TestCase):
     def setUp(self):
         fd, self.db_path = tempfile.mkstemp(suffix=".db")
         os.close(fd)
-        _bootstrap_posts(sqlite3.connect(self.db_path))
+        conn = sqlite3.connect(self.db_path)
+        _bootstrap_posts(conn)
+        conn.close()
         self.migrator = DatabaseMigrator(db_path=self.db_path, migrations_dir=_MIGRATIONS_DIR)
 
     def tearDown(self):
