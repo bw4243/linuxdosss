@@ -64,8 +64,9 @@ class TestFetchSourceIntegration:
         mock_response = MockResponse(200, json_data=mock_json)
         
         with patch.object(client, '_make_request', return_value=mock_response):
-            topics = client.fetch_source_topics(source)
-        
+            topics, method = client.fetch_source_topics(source)
+
+        assert method == "json"
         # Verify the 6-tuple format
         assert len(topics) == 1
         topic_id, url, title, author_id, created_at, site = topics[0]
@@ -137,7 +138,8 @@ class TestFetchSourceIntegration:
             # Fetch from each source
             all_topics = []
             for source in sources:
-                topics = client.fetch_source_topics(source)
+                topics, method = client.fetch_source_topics(source)
+                assert method in {"json", "html"}
                 all_topics.extend(topics)
         
         # Verify we got topics from all three sources
@@ -179,8 +181,9 @@ class TestFetchSourceIntegration:
                 return MockResponse(200, text=html)
         
         with patch.object(client, '_make_request', side_effect=mock_request_side_effect):
-            topics = client.fetch_source_topics(source)
-        
+            topics, method = client.fetch_source_topics(source)
+
+        assert method == "html"
         # Should successfully get topics from HTML fallback
         assert len(topics) == 1
         topic_id, url, title, author_id, created_at, site = topics[0]
@@ -215,7 +218,8 @@ class TestFetchSourceIntegration:
         })
         
         with patch.object(client, '_make_request', return_value=mock_json_response):
-            json_topics = client.fetch_source_topics(source_json)
+            json_topics, json_method = client.fetch_source_topics(source_json)
+        assert json_method == "json"
         
         # Test with HTML source (simulated)
         source_html = MonitorSource("tag:html", "tag", "html", 10)
@@ -228,7 +232,8 @@ class TestFetchSourceIntegration:
                 return MockResponse(200, text=html)
         
         with patch.object(client, '_make_request', side_effect=mock_html_request):
-            html_topics = client.fetch_source_topics(source_html)
+            html_topics, html_method = client.fetch_source_topics(source_html)
+        assert html_method == "html"
         
         # Both should return 6-tuple format
         assert len(json_topics[0]) == 6

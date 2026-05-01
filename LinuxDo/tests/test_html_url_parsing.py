@@ -332,8 +332,9 @@ class TestGetTopicsFromHtmlIntegration:
                 return mock_html_response
         
         with patch.object(self.client, '_make_request', side_effect=mock_request_side_effect):
-            topics = self.client.fetch_source_topics(source)
-        
+            topics, method = self.client.fetch_source_topics(source)
+
+        assert method == "html"
         # Should successfully fall back to HTML parsing
         assert len(topics) == 1
         topic_id, url, title, author_id, created_at, site = topics[0]
