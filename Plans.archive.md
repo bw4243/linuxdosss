@@ -351,3 +351,54 @@ A3 完成时 (`5377b04`) 被 deferred 的 user-facing print → `click.echo` 迁
 - **P1 regression fix** (`4f5a447`): 放宽 cf_clearance 登录校验
 - **P1 regression fix** (`0786953`): 移除 Supabase 遗留支持
 - **Harness init** (`bbab8aa`): Secondary-dev harness + Analyzer Agent 初始化
+
+---
+
+## v8.5 Refactor — Phase F 完成详情 (2026-05-01)
+
+### Phase F — `LinuxDo/` 拆迁 + 单站 AI 评论核心融合（全部完成）
+
+**F0 范围冻结** — `cc:完了 [c8a317a]`
+- 新建 `ai_comment_core/` 包目录，冻结保留/删除清单，定义最小绿灯测试集。
+
+**F1 提炼 AI 评论核心** — `cc:完了 [bd7b76a]`
+- 将保留范围内的模块从 `LinuxDo/linuxdo/` 迁入 `ai_comment_core/`，行为等价，仅修 import 路径。
+
+**F2 上层项目导入切换** — `cc:完了 [0b737e8]`
+- `linux_do_gui.py` / runtime / lottery_tab / scripts 的生产导入从 `LinuxDo.linuxdo.*` 切到 `ai_comment_core.*`。
+
+**F3 删除 Zuanke8 / 多站点 / web-admin / 通知分析** — `cc:完了 [dbf412d]`
+- 删除删除范围内的生产代码、对应测试、docs、README、示例、脚本。
+
+**F4 文档收口** — `cc:完了 [a3be707]`
+- 更新 CLAUDE.md / AGENTS.md / project-analysis.md / README / LinuxDo/ docs 为单站 ai_comment_core 架构。
+- 删除 97 个过时文档（summaries, archive, guides, 等）。
+
+#### F 阶段提交拆分
+1. `feat(core): introduce ai_comment_core from LinuxDo AI reply subset` — `bd7b76a`
+2. `refactor(gui): switch root runtime imports to ai_comment_core` — `0b737e8`
+3. `chore(remove): delete zuanke8/xianbao and multi-site implementations` — `dbf412d`
+4. `chore(remove): delete web/admin/user/permission/notification/analytics subsystems`
+5. `test(core): prune obsolete tests and keep AI reply/source-fetch/GUI green`
+6. `docs(core): rewrite architecture and remove LinuxDo subproject references` — `7c93b95` / `a3be707`
+
+#### F 阶段最小验收测试集
+- AI reply: `test_ai_reply_*`, `test_enhanced_prompts.py`, `test_generate_reply_*`, `test_publish_*`, `test_reply_publisher*.py`, `test_topic_content_fetcher.py`
+- Lottery / GUI: `test_lottery_detector*.py`, `test_lottery_profile.py`, `test_gui_reply_mode.py`, `test_gui_lottery_monitor_mode.py`, `test_dry_run_draft_flow.py`, `test_publish_draft_status_sync.py`
+- Source fetch: `test_fetch_source_*`, `test_scrape_integration.py`, `test_integration_aggregation_compatibility.py`, `test_html_url_parsing.py`, `test_aggregate_sources.py`
+
+#### F 阶段删除范围（已执行）
+- Zuanke8 / 多站点站点实现：`zuanke8_*`, `xianbao_*`
+- 多站点 / 后台 / 用户权限体系：`multi_site_manager.py`, `site_config_manager.py`, `permission_manager.py`, `user_manager.py`, `auth.py`, `web_*.py`
+- 通知 / 分析 / 运维外围：`analytics.py`, `prometheus_exporter.py`, `background_tasks.py`, `notification_manager.py`, `notifier.py`, `email_sender.py`
+- CLI / 启动器 / 迁移期工具：`cli.py`, `main.py`, `setup_wizard.py`, `cookie_manager.py`
+- 对应测试 / 文档 / 指南
+
+### Milestones
+- M1 (Phase A) ✅ — 配置统一、状态表、日志
+- M2 (Phase B) ✅ — use case + selector 有测试
+- M3 (Phase C) ✅ — `mode=dry_run` 默认，草稿 tab 可用
+- M4 (Phase D) — D0 hotfix ✅；D1a scaffolding ✅；D1b 待 Product 评估
+- M5 (Phase E) — P0 (CF-1/2/3) ✅；P1 (CF-4~9) ✅；P2 待后续 minor
+- M6 (Phase F 提炼) ✅ — `ai_comment_core/` 已存在
+- M7 (Phase F 删除) ✅ — 多站点/zuanke8/web-admin 已删除
