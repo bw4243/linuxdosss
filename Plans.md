@@ -330,7 +330,7 @@ D1x-b (样本数量守卫 + 文档收口) `310295e`。
   - GUI 相关 smoke / 目标测试集 green
   - 工作树中不存在“为了兼容旧 import 再包一层”的长期 shim（短期过渡 shim 仅允许在单个 commit 内存在，最终必须删除）
 - **Depends**: F1
-- **Status**: cc:TODO
+- **Status**: cc:完了 [0b737e8]
 - **Owner**: Coding Agent
 - **Effort**: medium
 
