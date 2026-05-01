@@ -22,7 +22,7 @@ import pytest
 
 
 _BLOCKED_HOSTS_HINT = (
-    "linux.do / zuanke8.com / xianbao.fun / googleapis.com / "
+    "linux.do / googleapis.com / "
     "modelscope.cn / wechat / generativelanguage / openai endpoints"
 )
 

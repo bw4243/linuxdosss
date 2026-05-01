@@ -173,8 +173,7 @@ def upsert_new_posts(posts: Iterable[Post]) -> int:
     for post in posts_list:
         try:
             sanitized_title = sanitize_title(post.title)
-            # Allow multiple domains for multi-site support
-            allowed_domains = ['linux.do', 'zuanke8.com', 'www.zuanke8.com', 'hxm5.com', 'www.hxm5.com']
+            allowed_domains = ['linux.do']
             validated_url = validate_url(post.url, allowed_domains=allowed_domains)
             validated_status = validate_post_status(post.status)
             validated_posts.append((
@@ -294,7 +293,7 @@ def update_status_by_url(url: str, status: str, site: Optional[str] = None) -> b
     """
     try:
         validated_status = validate_post_status(status)
-        validated_url = validate_url(url, allowed_domains=['linux.do', 'zuanke8.com', 'www.zuanke8.com', 'hxm5.com', 'www.hxm5.com'])
+        validated_url = validate_url(url, allowed_domains=['linux.do'])
     except ValidationError as e:
         log.error(f"Validation failed: {e}")
         return False

@@ -176,7 +176,7 @@ class SQLiteStorage(BaseStorage):
 
         # Validate and sanitize posts
         validated_posts = []
-        allowed_domains = ['linux.do', 'zuanke8.com', 'www.zuanke8.com', 'hxm5.com', 'www.hxm5.com']
+        allowed_domains = ['linux.do']
         
         for post in posts_list:
             try:
@@ -280,7 +280,7 @@ class SQLiteStorage(BaseStorage):
         """Update post status by URL."""
         try:
             validated_status = validate_post_status(status)
-            allowed_domains = ['linux.do', 'zuanke8.com', 'www.zuanke8.com', 'hxm5.com', 'www.hxm5.com']
+            allowed_domains = ['linux.do']
             validated_url = validate_url(url, allowed_domains=allowed_domains)
         except ValidationError as e:
             log.error(f"Validation failed: {e}")

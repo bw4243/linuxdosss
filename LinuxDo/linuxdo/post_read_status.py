@@ -267,7 +267,7 @@ class PostReadStatusManager:
                     "title": row['title'],
                     "status": row['status'],
                     "site": row['site'],
-                    "site_display": "LinuxDo" if row['site'] == "linuxdo" else "赚客吧" if row['site'] == "zuanke8" else row['site'],
+                    "site_display": "LinuxDo" if row['site'] == "linuxdo" else row['site'],
                     "created_at": row['created_at'],
                     "processed_at": row['processed_at'],
                     "post_created_at": row['post_created_at'],
