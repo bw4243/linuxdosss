@@ -345,7 +345,7 @@ D1x-b (样本数量守卫 + 文档收口) `310295e`。
   - `LinuxDo/tests/` 中已删除对应无关测试
   - 删除后目标测试集仍 green
 - **Depends**: F2
-- **Status**: cc:TODO
+- **Status**: cc:完了 [dbf412d]
 - **Owner**: Coding Agent
 - **Effort**: high
 
