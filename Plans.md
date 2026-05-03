@@ -139,7 +139,7 @@
 
 #### P0-3：建立 watch 专属后台 loop 与生命周期
 - **DoD**：新增 `content_watch/runner.py`，watch 运行在独立后台线程 + 独立 event loop；提供 start/stop/join；**不复用 `_ai_loop`**；关闭时清理 pending tasks；≥1 条线程/loop 生命周期单测通过
-- **Depends**: P0-1, P0-2 | **Status**: cc:TODO | **Owner**: Coding Agent | **Effort**: medium
+- **Depends**: P0-1, P0-2 | **Status**: cc:完了 [fca5665] | **Owner**: Coding Agent | **Effort**: medium
 
 #### P0-4：补齐 GUI 浏览器互斥机制
 - **DoD**：在 `linux_do_gui.py` 中新增可复用的浏览器会话锁与 acquire/release 协议（例如 `Bot._browser_lock`）；watch / brush / like / AI 共享；持锁超时可回收；≥1 条锁竞争单测通过
