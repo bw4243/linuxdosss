@@ -167,11 +167,11 @@
 
 #### P1-1：Collector dispatcher
 - **DoD**：`content_watch/collectors/__init__.py` 定义 `Collector` 协议；`get_collector()` 按源与失败状态选择 API / GUI collector；源级回退只发生一次，不做重复 fallback；≥1 条回退单测通过
-- **Depends**: P0-6, P0-7 | **Status**: cc:TODO | **Owner**: Coding Agent | **Effort**: medium
+- **Depends**: P0-6, P0-7 | **Status**: cc:完了 [f2a1622] | **Owner**: Coding Agent | **Effort**: medium
 
 #### P1-2：源扫描与候选构建
 - **DoD**：`content_watch/scanner.py` 支持从 `MonitorSource` 表达式扫描指定源；先做标题/作者/时间初筛，再进入详情；空结果不抛错；≥3 条单测覆盖命中 / 不命中 / 黑名单
-- **Depends**: P1-1 | **Status**: cc:TODO | **Owner**: Coding Agent | **Effort**: medium
+- **Depends**: P1-1 | **Status**: cc:完了 [08a3630] | **Owner**: Coding Agent | **Effort**: medium
 
 #### P1-3：规则引擎
 - **DoD**：`content_watch/rules.py` 实现关键词 / 正则 / 黑名单 / 权重评分；输出 `score` + `reasons`；纯函数无 IO；≥6 条单测覆盖各分支
@@ -179,15 +179,15 @@
 
 #### P1-4：正文 / 评论二筛流水线
 - **DoD**：候选命中后再抓正文与评论；评论最大加载数受 `WatchSettings` 控制；单帖失败只记 warning，不中断整轮；≥1 条端到端集成测试通过
-- **Depends**: P1-2, P1-3 | **Status**: cc:TODO | **Owner**: Coding Agent | **Effort**: high
+- **Depends**: P1-2, P1-3 | **Status**: cc:完了 [4373ea3] | **Owner**: Coding Agent | **Effort**: high
 
 #### P1-5：规则级去重
 - **DoD**：`content_watch/dedup.py` 实现规则级去重：`source_key + (topic_id or normalized_url) + rule_hash`；同帖同规则重复命中只更新 `last_seen_at`；过冷却窗口可再次通知；≥3 条单测通过
-- **Depends**: P1-3 | **Status**: cc:TODO | **Owner**: Coding Agent | **Effort**: medium
+- **Depends**: P1-3 | **Status**: cc:完了 [bc8636b] | **Owner**: Coding Agent | **Effort**: medium
 
 #### P1-6：命中解释
 - **DoD**：`reasons` 按贡献排序、去重，并保留规则命中原因；日志与 UI 能直接展示；≥1 条单测覆盖顺序与去重
-- **Depends**: P1-3 | **Status**: cc:TODO | **Owner**: Coding Agent | **Effort**: low
+- **Depends**: P1-3 | **Status**: cc:完了 [e5093c8] | **Owner**: Coding Agent | **Effort**: low
 
 **P1 整体验收**：给定源和规则能稳定产出带 `reasons` 的命中列表；同一帖重复扫描不重复入库；规则修改后可重新触发。
 
