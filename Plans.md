@@ -157,7 +157,7 @@
 
 #### P0-7：GUI fallback collector 薄封装
 - **DoD**：新增 `content_watch/collectors/gui_collector.py`，仅在 API 失败时启用；从 GUI helper 读取帖子列表/正文/评论；接口与 API collector 对称；≥1 条 mock Bot 单测通过
-- **Depends**: P0-4, P0-5 | **Status**: cc:TODO | **Owner**: Coding Agent | **Effort**: medium
+- **Depends**: P0-4, P0-5 | **Status**: cc:完了 [b44beb7] | **Owner**: Coding Agent | **Effort**: medium
 
 **P0 整体验收**：watch 模块可独立 import；配置、数据模型、调度、锁、主/降级 collector 全部能跑通最小链路。
 
