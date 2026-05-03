@@ -175,7 +175,7 @@
 
 #### P1-3：规则引擎
 - **DoD**：`content_watch/rules.py` 实现关键词 / 正则 / 黑名单 / 权重评分；输出 `score` + `reasons`；纯函数无 IO；≥6 条单测覆盖各分支
-- **Depends**: P0-2 | **Status**: cc:TODO | **Owner**: Coding Agent | **Effort**: medium
+- **Depends**: P0-2 | **Status**: cc:完了 [8db8f6f] | **Owner**: Coding Agent | **Effort**: medium
 
 #### P1-4：正文 / 评论二筛流水线
 - **DoD**：候选命中后再抓正文与评论；评论最大加载数受 `WatchSettings` 控制；单帖失败只记 warning，不中断整轮；≥1 条端到端集成测试通过
