@@ -143,7 +143,8 @@
 
 #### P0-4：补齐 GUI 浏览器互斥机制
 - **DoD**：在 `linux_do_gui.py` 中新增可复用的浏览器会话锁与 acquire/release 协议（例如 `Bot._browser_lock`）；watch / brush / like / AI 共享；持锁超时可回收；≥1 条锁竞争单测通过
-- **Depends**: P0-3 | **Status**: cc:TODO | **Owner**: Coding Agent | **Effort**: medium
+- **Depends**: P0-3 | **Status**: cc:完了 [449b9cc] | **Owner**: Coding Agent | **Effort**: medium
+- **Notes**: 范围按用户确认（仅机制）— BrowserLock 类 + Bot._browser_lock 实例 + acquired_browser 包装；brush/like/AI 入口未包锁（单 worker 线程不竞争）。共享语义 = 实例共享，待 P0-7 gui_collector 接入后真正生效。
 
 #### P0-5：抽取 GUI 只读采集 helper
 - **DoD**：从 `Bot.get_topics()` / `Bot._collect_current_topic_content()` 中抽出 watch 可用的只读 helper；允许小型、可逆的 GUI 修改；watch collector 只依赖这些 helper，不直接触发浏览/回复流程；≥1 条 mock Bot 单测通过
