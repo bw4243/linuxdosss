@@ -148,7 +148,8 @@
 
 #### P0-5：抽取 GUI 只读采集 helper
 - **DoD**：从 `Bot.get_topics()` / `Bot._collect_current_topic_content()` 中抽出 watch 可用的只读 helper；允许小型、可逆的 GUI 修改；watch collector 只依赖这些 helper，不直接触发浏览/回复流程；≥1 条 mock Bot 单测通过
-- **Depends**: P0-4 | **Status**: cc:TODO | **Owner**: Coding Agent | **Effort**: medium
+- **Depends**: P0-4 | **Status**: cc:完了 [a778a7c] | **Owner**: Coding Agent | **Effort**: medium
+- **Notes**: 实现为 `content_watch/gui_helpers.py` 中的薄 forwarder（read_topics / read_topic_content / read_topic_payload）+ ReadOnlyBot Protocol，linux_do_gui.py 未变（结构性兼容）。"只读"语义 = helper 不调 Bot 写方法（do_like/browse_topic/AI/start/stop），不阻止 Bot 内部驱动浏览器。
 
 #### P0-6：API collector 薄封装
 - **DoD**：新增 `content_watch/collectors/api_collector.py`，对 `LinuxDoAPIClient` 做薄封装；接口返回统一的 watch 数据结构；async 调用通过 watch 专属 loop 派发，禁止裸 `asyncio.run`；≥1 条 mock client 单测通过
