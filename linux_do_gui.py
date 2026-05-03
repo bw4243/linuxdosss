@@ -174,6 +174,14 @@ try:
 except Exception as e:
     _AI_IMPORT_ERROR = e
 
+# BrowserLock is shared infrastructure (depends only on stdlib); keep its
+# import isolated from the AI/lottery import block so a failure in either
+# does not silently disable browser-session coordination.
+try:
+    from ai_comment_core.browser_lock import BrowserLock as _BrowserLock
+except Exception:  # pragma: no cover — defensive; module has no third-party deps
+    _BrowserLock = None  # type: ignore[assignment]
+
 # Merged auto-comment: safe import of full AI reply logic from prior project (LinuxDo/ai_reply_manager)
 try:
     from ai_comment_core.ai_reply_manager import AIReplyManager
@@ -384,6 +392,13 @@ class Bot:
         s.ai_topic_history = {}
         s.ai_reply_manager = None
         s._ai_loop = None  # 常驻事件循环，避免每次 asyncio.run 重建/销毁连接池
+        # BrowserLock — shared mutex coordinating selenium browser session
+        # use across flows. P0-4 only wires the instance; brush/like/AI paths
+        # do not yet acquire (single worker thread, no contention today). The
+        # lock becomes load-bearing once the watch sprint adds its second
+        # thread (P0-7 gui fallback collector), at which point new acquire
+        # call sites land here without changing the surface.
+        s._browser_lock = _BrowserLock(name="gui-bot") if _BrowserLock else None
         s._lottery_detector = None
         s.lottery_monitor_state_path = s.state_root / "lottery_monitor_state.json"
         s.lottery_monitor_seen = {}
@@ -2685,6 +2700,20 @@ class Bot:
         if s._ai_loop is None or s._ai_loop.is_closed():
             s._ai_loop = asyncio.new_event_loop()
         return s._ai_loop.run_until_complete(asyncio.wait_for(coro, timeout=timeout))
+
+    def acquired_browser(s, owner, *, timeout=120.0):
+        """Context manager wrapper for s._browser_lock.acquired_by.
+
+        Future flows that need to coordinate browser-session use (watch
+        gui_collector in P0-7, eventually brush/like/AI when their
+        worker model changes) should call this rather than touching the
+        lock directly. Returns a no-op context if BrowserLock failed to
+        import — keeps backwards compatibility with the unlocked path.
+        """
+        if s._browser_lock is None:
+            from contextlib import nullcontext
+            return nullcontext()
+        return s._browser_lock.acquired_by(owner, timeout=timeout)
 
     def _collect_current_topic_content(s, topic):
         """从当前 GUI 页面提取帖子正文和已有回复，构造成 LinuxDo AI 管线所需结构。"""
