@@ -152,7 +152,7 @@
 
 #### P0-6：API collector 薄封装
 - **DoD**：新增 `content_watch/collectors/api_collector.py`，对 `LinuxDoAPIClient` 做薄封装；接口返回统一的 watch 数据结构；async 调用通过 watch 专属 loop 派发，禁止裸 `asyncio.run`；≥1 条 mock client 单测通过
-- **Depends**: P0-2, P0-3 | **Status**: cc:TODO | **Owner**: Coding Agent | **Effort**: medium
+- **Depends**: P0-2, P0-3 | **Status**: cc:完了 [7977efa] | **Owner**: Coding Agent | **Effort**: medium
 
 #### P0-7：GUI fallback collector 薄封装
 - **DoD**：新增 `content_watch/collectors/gui_collector.py`，仅在 API 失败时启用；从 GUI helper 读取帖子列表/正文/评论；接口与 API collector 对称；≥1 条 mock Bot 单测通过
