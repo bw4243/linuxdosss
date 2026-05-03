@@ -48,6 +48,9 @@ nul
 !.claude/rules/
 !.claude/rules/**
 
+# Trellis plugin skill mirror (regenerated locally per dev; not shared)
+.agents/
+
 # Browser data (for test scripts)
 browser_data/
 dev_data/
