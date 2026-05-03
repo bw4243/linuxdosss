@@ -135,7 +135,7 @@
 
 #### P0-2：定义 watch 数据模型
 - **DoD**：新增 `content_watch/models.py`，包含 `WatchRule` / `WatchItem` / `WatchHit` / `WatchRun` dataclass 与基础校验；`py_compile` + ≥1 条空字段/非法值单测通过
-- **Depends**: P0-1 | **Status**: cc:TODO | **Owner**: Coding Agent | **Effort**: medium
+- **Depends**: P0-1 | **Status**: cc:完了 [e0c36db] | **Owner**: Coding Agent | **Effort**: medium
 
 #### P0-3：建立 watch 专属后台 loop 与生命周期
 - **DoD**：新增 `content_watch/runner.py`，watch 运行在独立后台线程 + 独立 event loop；提供 start/stop/join；**不复用 `_ai_loop`**；关闭时清理 pending tasks；≥1 条线程/loop 生命周期单测通过
