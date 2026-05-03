@@ -1,100 +1,279 @@
 # Plans.md
 
-> Source of truth for active refactor work. Conventions live in
-> [`.claude/rules/project-rules.md`](.claude/rules/project-rules.md);
-> `feature_list.json` tracks feature-level state, this file tracks sprint execution.
-
-## Pre-decisions
-
-PD-1 (产品定位 — 方向 A 刷帖助手) 解决于 2026-04-18（详见 [`Plans.archive.md`](Plans.archive.md)）。
-PD-2 (架构收敛 — 单站 Linux.do + 生产 AI 评论核心提炼) 解决于 2026-05-01。
-
-- **决策**:
-  1. 产品范围正式收敛为 **单站 Linux.do**；`zuanke8` / `xianbao` / 多站点支持不再保留。
-  2. `./LinuxDo` 不再继续作为长期并行子项目扩展；后续仅作为**拆迁来源**。
-  3. 生产主链路只保留：`linux_do_gui.py` + 抽奖监控 + AI 评论 + 草稿预览/发布 + 最小存储/抓取能力。
-  4. 与生产 AI 评论无关的系统（多站点、web/admin、权限/用户、通知/分析、Zuanke8 工具链）进入删除范围。
-  5. 新的运行时代码以 repo 根目录下 **`ai_comment_core/`** 为归拢目标；上层项目不得继续新增 `LinuxDo.linuxdo.*` 依赖。
-
-当前无 open PD。
+> 当前 active sprint：**GUI 原生内容监控模式（watch mode）**
+>
+> 约束：
+> - **不复用 `LinuxDo/linuxdo/` 下的抓取层**
+> - **主采集走 `ai_comment_core/api_scraper.py`**
+> - **GUI 浏览器抓取仅作为 API 不可用时的降级路径**
+> - **监控模式只读：监控、筛选、记录、推送；不自动回复、不自动发帖**
+> - **异步只走 watch 专属后台 loop；不使用裸 `asyncio.run`**
+> - **通知复用现有配置项，发送器按薄适配新增**
+> - **先规则引擎，后可选增强**
 
 ---
 
-## Active Sprint — v8.5 Refactor
+## 1. 目标
 
-### 已完成阶段（摘要，详见 [`Plans.archive.md`](Plans.archive.md)）
-
-- **Phase A** 基础设施收敛 ✅ `0d9e647` / `3a8c358` / `5377b04`
-- **Phase B** use case 抽离 ✅ `81f1fae` / `39bafd5` / `01b21c5` / `dec0ed6` / `e382d2b`
-- **Phase C** dry-run 链路 + 草稿预览 ✅ `7a2a394` / `f0b3cd3`
-- **Phase D** D0 hotfix ✅ `ef31ac3` / `1ef48bb` / `51a82c2` / `8d65aba` / `6a325fd`；D1a scaffolding ✅ `6bb90d6`；D1x-a/b ✅ `2370113` / `310295e`
-- **Phase E** P0 (CF-1/2/3) ✅ `92026cc`；P1 (CF-4~9) ✅ `93ad6a4`
-- **Phase F** F0 `c8a317a` / F1 `bd7b76a` / F2 `0b737e8` / F3 `dbf412d` / F4 `a3be707` ✅
-
-### Phase D — 待办
-
-**D1b 真实样本评估 — 评估实施（User 部分）**
-- **内容**: 用 D1a 的工具以真实数据进行评估:
-  1. `settings.ai_reply.mode=dry_run` 运行 ≥7 天。
-  2. 用 `scripts/sample_drafts_for_review.py --limit 20 --since 7d` 抽取。
-  3. 20 条人工标注（A 套话感 1-5 / B 相关性 1-5 / C 举报风险 低/中/高）。
-     "自然" = A ≤ 2 ∧ B ≥ 4 ∧ C = 低（与 `docs/try-run.md` 凡例一致）。
-  4. 用 `scripts/ai_reply_metrics.py --since 7d` 获取指标。
-  5. 结果填入 `docs/ai_reply_dry_run_report.md` 并提 PR。
-- **DoD**: 20 条中 ≥18 条判定为 "自然" → 允许 `settings.ai_reply.mode=live`。无论结果 `docs/ai_reply_dry_run_report.md` 必须 check-in。
-- **Depends**: D1x-b | **Status**: done | **Owner**: Product (User) | **Effort**: medium
-
-**D2 清理 v8.2 模板残留**
-- **DoD**: `grep -n 'tpl' linux_do_gui.py` = 0（doc 除外）。CHANGELOG 明记模板废止。
-- **Depends**: D1b | **Status**: done | **Owner**: Coding Agent | **Effort**: low
-
-**D3 最终文档**
-- **DoD**: `docs/architecture.md` 可追溯每个步骤对应模块。CHANGELOG v8.5.0 条目完备。
-- **Depends**: D2 | **Status**: done | **Owner**: Coding Agent | **Effort**: low
-
-### Phase E — P2 架构级优化（重构候选，不阻塞主线）
-
-**CF-10 `CloudflareDetector` 抽取到公共模块** — done | medium
-**CF-13 Headers 顺序与 HTTP/2 伪头对齐真实 Chrome** — done | medium
-**CF-14 API → Browser 自动过盾 fallback 桥** — done | high
-CF-11 / CF-12 dropped-by-PD-2（多站点前提已废弃）。
-
-详细 DoD 见 [`Plans.archive.md`](Plans.archive.md)。
+1. 定时监控指定板块/源。
+2. 对标题 / 正文 / 评论 / 作者做规则筛选。
+3. 命中内容落库、去重、可回溯。
+4. 支持定时批量推送与高优先级即时推送。
+5. 在 GUI 中可配置、可启停、可查看结果。
 
 ---
 
-## Milestones
+## 2. 非目标
 
-- M1~M3 ✅ (Phase A/B/C)
-- M4 (Phase D) — D0 hotfix ✅；D1b 真实样本评估 ✅
-- M5 (Phase E) — P0/P1 ✅；P2 保留为后续 minor 版本重构候选
-- M6 (Phase F 提炼) ✅ — `ai_comment_core/` 已存在
-- M7 (Phase F 删除) ✅ — 多站点/zuanke8/web-admin 已删除
-
----
-
-## Risks & mitigations
-
-1. **Gemini 费用失控** → `settings.ai_reply.max_replies_per_run=5`
-2. **L 站风控** → live 上线时 `reply_rate` 默认 0.03；前 3 天人工审一遍
-3. **SQLite 加列回滚不干净** → migration 003 回滚用"建新表+拷贝+rename"
-4. **Solo 疲劳** → 每 Phase 一次 alpha/beta 发布
+- 不接入 `LinuxDo/linuxdo/` 的多源聚合与旧抓取入口。
+- 不做自动回帖 / 自动点赞 / 自动发帖。
+- 首版不做复杂语义模型，不做“主题相似度”聚合。
+- 不做全站爬虫，只监控用户勾选的源。
 
 ---
 
-## Anti-goals
+## 3. 技术方案
 
-- ❌ 不新建 `src/` 目录
-- ❌ 不引入事件源表 / 多站点 / 多 LLM 抽象（YAGNI）
-- ❌ 不做 E2E 真浏览器 + 真 Gemini + 真 linux.do 自动化测试
+| 层 | 职责 | 建议落点 |
+|---|---|---|
+| 采集层（主） | 通过 `LinuxDoAPIClient` 抓帖子列表、正文、评论 | `content_watch/collectors/api_collector.py` |
+| 采集层（降级） | API 不可用时，通过 GUI 浏览器会话抓取 | `content_watch/collectors/gui_collector.py` + `linux_do_gui.py` 小型 helper 抽取 |
+| 规则层 | 关键词 / 正则 / 黑名单 / 权重评分 / 命中解释 | `content_watch/rules.py` |
+| 存储层 | 监控状态、命中记录、去重、推送状态 | `content_watch/store.py` |
+| 通知层 | 复用现有 webhook / wecom_app / email 配置 | `content_watch/notifier.py` |
+| 调度层 | watch 专属后台线程 + 专属 event loop | `content_watch/runner.py` |
+| GUI 层 | 新增内容监控页、状态展示、开关控制 | `linux_do_gui.py` + `linux_do_gui_watch_tab.py` |
 
 ---
 
-## Backlog
-- `linux_do_headless.py` 与单站运行核心收口
-- 多账号并行运行支持（v8.7）
+## 4. 采集策略
+
+### 4.1 主路径
+
+- `LinuxDoAPIClient.fetch_source_topics(source)`：抓帖子列表。
+- `LinuxDoAPIClient.fetch_topic_content(topic_id)`：抓正文 + 评论。
+- `LinuxDoAPIClient.fetch_topic_replies(topic_id)`：抓评论。
+
+### 4.2 降级路径
+
+- 仅在 API 连续失败 / 被 challenge / 明确降级时启用。
+- 复用 GUI 当前浏览器会话抓取能力。
+- 允许从 `linux_do_gui.py` 抽出**小型只读 helper**，但不改现有浏览 / AI 回复语义。
+
+### 4.3 边界原则
+
+- **不要把 API 已有的 fallback 再外包一层。**
+- watch 层只做“源级别”选择；单帖内容抓取优先交给 API collector 自己处理。
+- GUI fallback 只在主采集整轮失效时接管，不和主采集并行重复抓同一源。
 
 ---
 
-## Completed
-Moved to [`Plans.archive.md`](Plans.archive.md). Last updated: 2026-05-01.
+## 5. 数据模型
+
+### 5.1 核心实体
+
+- `WatchSettings`
+  - 扫描间隔
+  - 批量推送间隔
+  - 每帖最大回复加载数
+  - 去重冷却窗口
+  - 评分权重
+  - 降级阈值
+
+- `WatchRule`
+  - 规则名
+  - 启用状态
+  - 源表达式（复用 `MonitorSource` 语法）
+  - 包含关键词 / 排除关键词
+  - 正则表达式
+  - 作者黑名单
+  - 阈值 / 权重
+
+- `WatchItem`
+  - `topic_id`
+  - `source_key`
+  - `title`
+  - `url`
+  - `author`
+  - `created_at`
+  - `excerpt`
+  - `matched_rules`
+  - `score`
+
+- `WatchHit`
+  - `item_id`
+  - `rule_id`
+  - `first_seen_at`
+  - `last_seen_at`
+  - `notified_at`
+  - `status`
+
+- `WatchRun`
+  - `run_at`
+  - `source_key`
+  - `collector`
+  - `fetched_count`
+  - `hit_count`
+  - `notify_count`
+  - `error`
+
+### 5.2 去重键
+
+- 推荐：`source_key + (topic_id or normalized_url) + rule_hash`
+- `rule_hash` 由规则快照生成，不依赖数据库自增 ID。
+- 同帖重复命中只更新 `last_seen_at`。
+
+---
+
+## 6. 迭代计划
+
+### P0 — 运行边界与配置模型
+
+#### P0-1：新增 `WatchSettings` + 配置解析
+- **DoD**：`ai_comment_core/settings.py` 新增 `WatchSettings`；`ai_comment_core/config.py` 支持对应环境变量与默认值；GUI 有稳定默认值；≥1 条配置解析单测通过
+- **Depends**: — | **Status**: cc:TODO | **Owner**: Coding Agent | **Effort**: medium
+
+#### P0-2：定义 watch 数据模型
+- **DoD**：新增 `content_watch/models.py`，包含 `WatchRule` / `WatchItem` / `WatchHit` / `WatchRun` dataclass 与基础校验；`py_compile` + ≥1 条空字段/非法值单测通过
+- **Depends**: P0-1 | **Status**: cc:TODO | **Owner**: Coding Agent | **Effort**: medium
+
+#### P0-3：建立 watch 专属后台 loop 与生命周期
+- **DoD**：新增 `content_watch/runner.py`，watch 运行在独立后台线程 + 独立 event loop；提供 start/stop/join；**不复用 `_ai_loop`**；关闭时清理 pending tasks；≥1 条线程/loop 生命周期单测通过
+- **Depends**: P0-1, P0-2 | **Status**: cc:TODO | **Owner**: Coding Agent | **Effort**: medium
+
+#### P0-4：补齐 GUI 浏览器互斥机制
+- **DoD**：在 `linux_do_gui.py` 中新增可复用的浏览器会话锁与 acquire/release 协议（例如 `Bot._browser_lock`）；watch / brush / like / AI 共享；持锁超时可回收；≥1 条锁竞争单测通过
+- **Depends**: P0-3 | **Status**: cc:TODO | **Owner**: Coding Agent | **Effort**: medium
+
+#### P0-5：抽取 GUI 只读采集 helper
+- **DoD**：从 `Bot.get_topics()` / `Bot._collect_current_topic_content()` 中抽出 watch 可用的只读 helper；允许小型、可逆的 GUI 修改；watch collector 只依赖这些 helper，不直接触发浏览/回复流程；≥1 条 mock Bot 单测通过
+- **Depends**: P0-4 | **Status**: cc:TODO | **Owner**: Coding Agent | **Effort**: medium
+
+#### P0-6：API collector 薄封装
+- **DoD**：新增 `content_watch/collectors/api_collector.py`，对 `LinuxDoAPIClient` 做薄封装；接口返回统一的 watch 数据结构；async 调用通过 watch 专属 loop 派发，禁止裸 `asyncio.run`；≥1 条 mock client 单测通过
+- **Depends**: P0-2, P0-3 | **Status**: cc:TODO | **Owner**: Coding Agent | **Effort**: medium
+
+#### P0-7：GUI fallback collector 薄封装
+- **DoD**：新增 `content_watch/collectors/gui_collector.py`，仅在 API 失败时启用；从 GUI helper 读取帖子列表/正文/评论；接口与 API collector 对称；≥1 条 mock Bot 单测通过
+- **Depends**: P0-4, P0-5 | **Status**: cc:TODO | **Owner**: Coding Agent | **Effort**: medium
+
+**P0 整体验收**：watch 模块可独立 import；配置、数据模型、调度、锁、主/降级 collector 全部能跑通最小链路。
+
+---
+
+### P1 — 采集、筛选、去重
+
+#### P1-1：Collector dispatcher
+- **DoD**：`content_watch/collectors/__init__.py` 定义 `Collector` 协议；`get_collector()` 按源与失败状态选择 API / GUI collector；源级回退只发生一次，不做重复 fallback；≥1 条回退单测通过
+- **Depends**: P0-6, P0-7 | **Status**: cc:TODO | **Owner**: Coding Agent | **Effort**: medium
+
+#### P1-2：源扫描与候选构建
+- **DoD**：`content_watch/scanner.py` 支持从 `MonitorSource` 表达式扫描指定源；先做标题/作者/时间初筛，再进入详情；空结果不抛错；≥3 条单测覆盖命中 / 不命中 / 黑名单
+- **Depends**: P1-1 | **Status**: cc:TODO | **Owner**: Coding Agent | **Effort**: medium
+
+#### P1-3：规则引擎
+- **DoD**：`content_watch/rules.py` 实现关键词 / 正则 / 黑名单 / 权重评分；输出 `score` + `reasons`；纯函数无 IO；≥6 条单测覆盖各分支
+- **Depends**: P0-2 | **Status**: cc:TODO | **Owner**: Coding Agent | **Effort**: medium
+
+#### P1-4：正文 / 评论二筛流水线
+- **DoD**：候选命中后再抓正文与评论；评论最大加载数受 `WatchSettings` 控制；单帖失败只记 warning，不中断整轮；≥1 条端到端集成测试通过
+- **Depends**: P1-2, P1-3 | **Status**: cc:TODO | **Owner**: Coding Agent | **Effort**: high
+
+#### P1-5：规则级去重
+- **DoD**：`content_watch/dedup.py` 实现规则级去重：`source_key + (topic_id or normalized_url) + rule_hash`；同帖同规则重复命中只更新 `last_seen_at`；过冷却窗口可再次通知；≥3 条单测通过
+- **Depends**: P1-3 | **Status**: cc:TODO | **Owner**: Coding Agent | **Effort**: medium
+
+#### P1-6：命中解释
+- **DoD**：`reasons` 按贡献排序、去重，并保留规则命中原因；日志与 UI 能直接展示；≥1 条单测覆盖顺序与去重
+- **Depends**: P1-3 | **Status**: cc:TODO | **Owner**: Coding Agent | **Effort**: low
+
+**P1 整体验收**：给定源和规则能稳定产出带 `reasons` 的命中列表；同一帖重复扫描不重复入库；规则修改后可重新触发。
+
+---
+
+### P2 — 存储与推送
+
+#### P2-1：SQLite schema / migration
+- **DoD**：新增 `watch_rules` / `watch_runs` / `watch_items` / `watch_hits`；提供迁移与初始化；空库可自动创建；≥1 条迁移单测通过
+- **Depends**: P0-2 | **Status**: cc:TODO | **Owner**: Coding Agent | **Effort**: medium
+
+#### P2-2：Repository / facade
+- **DoD**：`content_watch/store.py` 提供增删改查与批量写入；GUI 不直接碰 SQL；≥3 条仓储单测通过
+- **Depends**: P2-1 | **Status**: cc:TODO | **Owner**: Coding Agent | **Effort**: medium
+
+#### P2-3：Notifier adapter
+- **DoD**：`content_watch/notifier.py` 新增 webhook / wecom_app / email 薄适配；复用现有配置项，不重写配置系统；发送失败可重试并落日志；≥3 条单测通过
+- **Depends**: P2-2 | **Status**: cc:TODO | **Owner**: Coding Agent | **Effort**: medium
+
+#### P2-4：批量摘要与即时推送策略
+- **DoD**：支持按批次汇总推送；高分命中可即时推送；推送内容包含标题、源、评分、命中原因、链接；≥1 条集成测试通过
+- **Depends**: P1-6, P2-3 | **Status**: cc:TODO | **Owner**: Coding Agent | **Effort**: medium
+
+**P2 整体验收**：命中可追踪、可查询、可回放；推送不刷屏；批量摘要与即时推送都可工作。
+
+---
+
+### P3 — GUI 与调度
+
+#### P3-1：新增“内容监控”标签页
+- **DoD**：新增 `linux_do_gui_watch_tab.py`；支持源表达式输入、规则编辑、启停、状态查看；GUI 不阻塞主线程；≥1 条 UI smoke test / 快照检查通过
+- **Depends**: P1-3, P2-2 | **Status**: cc:TODO | **Owner**: Coding Agent | **Effort**: high
+
+#### P3-2：watch 启停与状态联动
+- **DoD**：支持 start / stop / restart；托盘与主窗口状态同步；停用后保留历史结果；≥1 条状态联动测试通过
+- **Depends**: P0-3, P3-1 | **Status**: cc:TODO | **Owner**: Coding Agent | **Effort**: medium
+
+#### P3-3：运行状态展示
+- **DoD**：展示当前扫描源、命中数、待推送数、最近运行时间、最近错误；状态刷新不影响扫描；≥1 条 UI 单测通过
+- **Depends**: P2-2, P3-1 | **Status**: cc:TODO | **Owner**: Coding Agent | **Effort**: medium
+
+#### P3-4：定时调度入口
+- **DoD**：支持扫描间隔、推送间隔配置；调度跑在 watch 专属 loop 中；不影响浏览 / 点赞 / AI 现有任务；≥1 条定时触发集成测试通过
+- **Depends**: P0-3, P2-4 | **Status**: cc:TODO | **Owner**: Coding Agent | **Effort**: medium
+
+**P3 整体验收**：用户可在 GUI 内完成配置、启动、停止、查看状态，且不会干扰现有功能。
+
+---
+
+### P4 — 测试、文档与收口
+
+- [ ] 单测覆盖规则解析、评分、去重、批量聚合。
+- [ ] 集成测试覆盖 API 主路径 + GUI 降级路径。
+- [ ] 补充配置示例与使用文档。
+- [ ] 完成后迁入 `Plans.archive.md`。
+
+**验收**
+- 核心路径有稳定测试。
+- 文档能指导首次配置和使用。
+
+---
+
+## 7. 风险与对策
+
+- **API 失效 / 被 challenge** → 连续 3 次失败后切 GUI 降级；每 30 分钟试探一次 API 回切。
+- **浏览器会话与现有任务抢占** → 引入明确的浏览器锁与持锁超时，watch 最低优先级。
+- **异步 loop 混用** → watch 仅使用专属后台 loop，不复用 `_ai_loop`。
+- **规则过多导致复杂** → 首版只保留关键词 / 正则 / 黑名单 / 评分。
+- **推送刷屏** → 批量汇总 + 冷却窗口。
+- **状态膨胀** → 只存必要摘要与快照，不存全量历史正文。
+- **过早语义化** → 主题级相似去重、AI 精筛先放 backlog。
+
+---
+
+## 8. Backlog（不进 MVP）
+
+- 主题级相似去重（同主题不同帖）
+- AI 精筛 / 二元判定
+- 规则自动推荐
+- 多站点扩展
+
+---
+
+## 9. 完成定义（DoD）
+
+- 能定时监控至少 1 个源。
+- 能按规则筛选感兴趣内容。
+- 命中结果可落库、可去重、可推送。
+- GUI 可配置、可启停、可查看状态。
+- 不影响现有浏览 / 点赞 / AI 回复功能。
+
