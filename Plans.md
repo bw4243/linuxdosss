@@ -131,7 +131,7 @@
 
 #### P0-1：新增 `WatchSettings` + 配置解析
 - **DoD**：`ai_comment_core/settings.py` 新增 `WatchSettings`；`ai_comment_core/config.py` 支持对应环境变量与默认值；GUI 有稳定默认值；≥1 条配置解析单测通过
-- **Depends**: — | **Status**: cc:TODO | **Owner**: Coding Agent | **Effort**: medium
+- **Depends**: — | **Status**: cc:完了 [e5e150f] | **Owner**: Coding Agent | **Effort**: medium
 
 #### P0-2：定义 watch 数据模型
 - **DoD**：新增 `content_watch/models.py`，包含 `WatchRule` / `WatchItem` / `WatchHit` / `WatchRun` dataclass 与基础校验；`py_compile` + ≥1 条空字段/非法值单测通过
