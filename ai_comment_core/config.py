@@ -292,6 +292,21 @@ class Config:
     linuxdo_scrape_interval_minutes: int
     linuxdo_max_new_items_per_run: int
 
+    # Watch mode (content_watch sprint, P0-1)
+    # Read-only forum monitoring: scan → rule-filter → dedup → push.
+    # Independent of ai_reply / brush / like flows; runs on its own loop.
+    watch_scan_interval_minutes: int
+    watch_batch_push_interval_minutes: int
+    watch_max_replies_per_topic: int
+    watch_dedup_cooldown_hours: float
+    watch_score_title_weight: float
+    watch_score_body_weight: float
+    watch_score_reply_weight: float
+    watch_score_author_weight: float
+    watch_downgrade_failure_threshold: int
+    watch_downgrade_retry_minutes: int
+    watch_instant_push_score_threshold: float
+
     # Notifications
     wechat_webhook: Optional[str]
     notify_channel: str  # 'webhook' or 'wecom_app'
@@ -572,9 +587,75 @@ class Config:
             )
             
             linuxdo_max_new_items_per_run = _validate_positive_int(
-                _env("LINUXDO_MAX_NEW_ITEMS_PER_RUN", str(max_new_items)), 
-                "LINUXDO_MAX_NEW_ITEMS_PER_RUN", 
+                _env("LINUXDO_MAX_NEW_ITEMS_PER_RUN", str(max_new_items)),
+                "LINUXDO_MAX_NEW_ITEMS_PER_RUN",
                 min_val=1
+            )
+
+            # Watch mode (content_watch sprint, P0-1)
+            # Defaults are conservative: 5-min scan, 30-min batch push,
+            # 50 replies/topic ceiling, 24h dedup cooldown, 3-failure
+            # downgrade gate with 30-min API retry probe (Plans.md §7).
+            watch_scan_interval_minutes = _validate_positive_int(
+                _env("WATCH_SCAN_INTERVAL_MINUTES", "5"),
+                "WATCH_SCAN_INTERVAL_MINUTES",
+                min_val=1,
+            )
+            watch_batch_push_interval_minutes = _validate_positive_int(
+                _env("WATCH_BATCH_PUSH_INTERVAL_MINUTES", "30"),
+                "WATCH_BATCH_PUSH_INTERVAL_MINUTES",
+                min_val=1,
+            )
+            watch_max_replies_per_topic = _validate_positive_int(
+                _env("WATCH_MAX_REPLIES_PER_TOPIC", "50"),
+                "WATCH_MAX_REPLIES_PER_TOPIC",
+                min_val=0,
+            )
+            watch_dedup_cooldown_hours = _validate_float_range(
+                _env("WATCH_DEDUP_COOLDOWN_HOURS", "24.0"),
+                "WATCH_DEDUP_COOLDOWN_HOURS",
+                0.0,
+                24.0 * 30,  # 30 days max
+            )
+            watch_score_title_weight = _validate_float_range(
+                _env("WATCH_SCORE_TITLE_WEIGHT", "3.0"),
+                "WATCH_SCORE_TITLE_WEIGHT",
+                0.0,
+                100.0,
+            )
+            watch_score_body_weight = _validate_float_range(
+                _env("WATCH_SCORE_BODY_WEIGHT", "1.5"),
+                "WATCH_SCORE_BODY_WEIGHT",
+                0.0,
+                100.0,
+            )
+            watch_score_reply_weight = _validate_float_range(
+                _env("WATCH_SCORE_REPLY_WEIGHT", "1.0"),
+                "WATCH_SCORE_REPLY_WEIGHT",
+                0.0,
+                100.0,
+            )
+            watch_score_author_weight = _validate_float_range(
+                _env("WATCH_SCORE_AUTHOR_WEIGHT", "0.5"),
+                "WATCH_SCORE_AUTHOR_WEIGHT",
+                0.0,
+                100.0,
+            )
+            watch_downgrade_failure_threshold = _validate_positive_int(
+                _env("WATCH_DOWNGRADE_FAILURE_THRESHOLD", "3"),
+                "WATCH_DOWNGRADE_FAILURE_THRESHOLD",
+                min_val=1,
+            )
+            watch_downgrade_retry_minutes = _validate_positive_int(
+                _env("WATCH_DOWNGRADE_RETRY_MINUTES", "30"),
+                "WATCH_DOWNGRADE_RETRY_MINUTES",
+                min_val=1,
+            )
+            watch_instant_push_score_threshold = _validate_float_range(
+                _env("WATCH_INSTANT_PUSH_SCORE_THRESHOLD", "5.0"),
+                "WATCH_INSTANT_PUSH_SCORE_THRESHOLD",
+                0.0,
+                1000.0,
             )
 
             # Notifications
@@ -915,6 +996,17 @@ class Config:
                 source_intervals_raw=source_intervals_raw,
                 linuxdo_scrape_interval_minutes=linuxdo_scrape_interval_minutes,
                 linuxdo_max_new_items_per_run=linuxdo_max_new_items_per_run,
+                watch_scan_interval_minutes=watch_scan_interval_minutes,
+                watch_batch_push_interval_minutes=watch_batch_push_interval_minutes,
+                watch_max_replies_per_topic=watch_max_replies_per_topic,
+                watch_dedup_cooldown_hours=watch_dedup_cooldown_hours,
+                watch_score_title_weight=watch_score_title_weight,
+                watch_score_body_weight=watch_score_body_weight,
+                watch_score_reply_weight=watch_score_reply_weight,
+                watch_score_author_weight=watch_score_author_weight,
+                watch_downgrade_failure_threshold=watch_downgrade_failure_threshold,
+                watch_downgrade_retry_minutes=watch_downgrade_retry_minutes,
+                watch_instant_push_score_threshold=watch_instant_push_score_threshold,
                 wechat_webhook=wechat_webhook,
                 notify_channel=notify_channel,
                 wecom_corp_id=wecom_corp_id,

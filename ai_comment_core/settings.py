@@ -247,6 +247,37 @@ class MonitoringSettings:
 
 
 @dataclass(frozen=True)
+class WatchSettings:
+    """Content-watch sprint runtime settings (P0-1).
+
+    Read-only forum monitor: scan → rule-filter → dedup → push.
+    Lives on its own background loop and never reuses ``_ai_loop`` or
+    LinuxDo/linuxdo fetchers (see Plans.md sprint constraints).
+
+    Score weights are surfaced as individual floats rather than a nested
+    mapping so call sites stay explicit and the env-var contract stays
+    flat. The rule engine (P1-3) reads these directly.
+    """
+    # Scheduling
+    scan_interval_minutes: int
+    batch_push_interval_minutes: int
+    # Fetch ceilings
+    max_replies_per_topic: int
+    # Deduplication
+    dedup_cooldown_hours: float
+    # Score weights (consumed by rule engine in P1-3)
+    score_title_weight: float
+    score_body_weight: float
+    score_reply_weight: float
+    score_author_weight: float
+    # Collector downgrade gate (Plans.md §7)
+    downgrade_failure_threshold: int
+    downgrade_retry_minutes: int
+    # High-priority instant push gate (P2-4)
+    instant_push_score_threshold: float
+
+
+@dataclass(frozen=True)
 class LotterySettings:
     run_mode: LotteryRunMode
     topics: int
@@ -276,6 +307,7 @@ class AppSettings:
     gui: GuiSettings
     monitoring: MonitoringSettings
     lottery: LotterySettings
+    watch: WatchSettings
     raw: Config  # escape hatch for the long-tail fields still living on Config
 
 
@@ -448,6 +480,19 @@ def _build(cfg: Config) -> AppSettings:
         linuxdo_max_new_items_per_run=cfg.linuxdo_max_new_items_per_run,
     )
     lottery = _default_lottery_settings(cfg)
+    watch = WatchSettings(
+        scan_interval_minutes=cfg.watch_scan_interval_minutes,
+        batch_push_interval_minutes=cfg.watch_batch_push_interval_minutes,
+        max_replies_per_topic=cfg.watch_max_replies_per_topic,
+        dedup_cooldown_hours=cfg.watch_dedup_cooldown_hours,
+        score_title_weight=cfg.watch_score_title_weight,
+        score_body_weight=cfg.watch_score_body_weight,
+        score_reply_weight=cfg.watch_score_reply_weight,
+        score_author_weight=cfg.watch_score_author_weight,
+        downgrade_failure_threshold=cfg.watch_downgrade_failure_threshold,
+        downgrade_retry_minutes=cfg.watch_downgrade_retry_minutes,
+        instant_push_score_threshold=cfg.watch_instant_push_score_threshold,
+    )
     return AppSettings(
         environment=cfg.environment,
         scraper=scraper,
@@ -456,6 +501,7 @@ def _build(cfg: Config) -> AppSettings:
         gui=gui,
         monitoring=monitoring,
         lottery=lottery,
+        watch=watch,
         raw=cfg,
     )
 
