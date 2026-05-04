@@ -19,6 +19,7 @@ import sys
 import unittest
 from dataclasses import replace
 from typing import Any, Dict, List, Tuple
+from unittest.mock import Mock, patch
 
 _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 if _REPO_ROOT not in sys.path:
@@ -407,6 +408,38 @@ class TestBuildChannelsFromSettings(unittest.TestCase):
         names = [c.name for c in channels]
         self.assertEqual(names, ["wecom_app", "email"])
         self.assertTrue(channels[0].is_available())
+
+    def test_wecom_app_channel_uses_default_transport_when_selected(self) -> None:
+        settings = _make_publisher(
+            notify_channel="wecom_app",
+            wecom_corp_id="corp",
+            wecom_corp_secret="secret",
+            wecom_agent_id=42,
+            wecom_to_user="user-a",
+        )
+        token_response = Mock(status_code=200)
+        token_response.json.return_value = {
+            "errcode": 0,
+            "errmsg": "ok",
+            "access_token": "token-123",
+        }
+        send_response = Mock(status_code=200)
+        send_response.json.return_value = {"errcode": 0, "errmsg": "ok"}
+
+        with patch("requests.get", return_value=token_response) as mock_get, patch(
+            "requests.post", return_value=send_response
+        ) as mock_post:
+            channels = build_channels_from_settings(settings)
+            wecom = channels[0]
+            self.assertTrue(wecom.is_available())
+            wecom.send(render_instant_payload(_hit()))
+
+        mock_get.assert_called_once()
+        mock_post.assert_called_once()
+        self.assertIn(
+            "access_token=token-123",
+            mock_post.call_args.args[0],
+        )
 
     def test_email_channel_uses_provided_to_addrs(self) -> None:
         settings = _make_publisher(

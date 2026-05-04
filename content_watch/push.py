@@ -47,6 +47,8 @@ from content_watch.store import WatchStore
 
 logger = logging.getLogger(__name__)
 
+_BATCH_BODY_CHAR_LIMIT = 1800
+
 
 @dataclass
 class DispatchOutcome:
@@ -127,19 +129,19 @@ class PushStrategy:
 
         # 2) Batch summary — one notification covering the rest.
         if batch:
-            summaries = [self._to_summary(ph) for ph in batch]
-            payload = render_batch_payload(summaries)
-            result = self._notifier.notify(payload)
-            if result.delivered_count > 0:
-                outcome.batch_pushed = len(batch)
-                for ph in batch:
-                    self._mark_notified(ph.hit_id, outcome)
-            else:
-                outcome.batch_failed = len(batch)
-                logger.warning(
-                    "PushStrategy: batch push failed for %d hits",
-                    len(batch),
-                )
+            for chunk in self._chunk_pending_hits(batch):
+                payload = render_batch_payload([self._to_summary(ph) for ph in chunk])
+                result = self._notifier.notify(payload)
+                if result.delivered_count > 0:
+                    outcome.batch_pushed += len(chunk)
+                    for ph in chunk:
+                        self._mark_notified(ph.hit_id, outcome)
+                else:
+                    outcome.batch_failed += len(chunk)
+                    logger.warning(
+                        "PushStrategy: batch push failed for %d hits",
+                        len(chunk),
+                    )
 
         return outcome
 
@@ -215,6 +217,28 @@ class PushStrategy:
             score=ph.score,
             reasons=ph.reasons,
         )
+
+    def _chunk_pending_hits(
+        self, pending: Sequence[_PendingHit]
+    ) -> List[List[_PendingHit]]:
+        chunks: List[List[_PendingHit]] = []
+        current: List[_PendingHit] = []
+        for ph in pending:
+            if not current:
+                current = [ph]
+                continue
+            candidate = current + [ph]
+            candidate_payload = render_batch_payload(
+                [self._to_summary(item) for item in candidate]
+            )
+            if len(candidate_payload.body) <= _BATCH_BODY_CHAR_LIMIT:
+                current = candidate
+            else:
+                chunks.append(current)
+                current = [ph]
+        if current:
+            chunks.append(current)
+        return chunks
 
     def _mark_notified(self, hit_id: int, outcome: DispatchOutcome) -> None:
         when = self._clock()

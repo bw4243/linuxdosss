@@ -207,6 +207,26 @@ class TestDispatchPending(_PushCase):
         self.assertIn("meh-2", batch.body)
         self.assertIn("ok-3", batch.body)
 
+    def test_large_batch_is_split_to_stay_under_message_limit(self) -> None:
+        for tid in range(1, 21):
+            self._seed_hit(
+                _make_item(
+                    tid,
+                    score=1.0,
+                    title="x" * 80,
+                ),
+                score=1.0,
+                reasons=("reason-" + ("y" * 80), "reason2-" + ("z" * 80), "reason3-" + ("w" * 80)),
+            )
+
+        outcome = self.strategy.dispatch_pending()
+
+        self.assertEqual(outcome.batch_pushed, 20)
+        self.assertGreater(len(self.channel.payloads), 1)
+        self.assertTrue(all(p.is_batch for p in self.channel.payloads))
+        self.assertTrue(all(len(p.body) <= 2000 for p in self.channel.payloads))
+        self.assertEqual(self.store.list_pending_hits(), [])
+
     def test_successful_push_marks_hits_notified(self) -> None:
         hit_id = self._seed_hit(_make_item(1, score=7.0), score=7.0)
         self.strategy.dispatch_pending()

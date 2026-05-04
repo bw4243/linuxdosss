@@ -35,6 +35,14 @@ from ai_comment_core.settings import PublisherSettings
 
 logger = logging.getLogger(__name__)
 
+_WECOM_TOKEN_URL = "https://qyapi.weixin.qq.com/cgi-bin/gettoken"
+_WECOM_SEND_URL = "https://qyapi.weixin.qq.com/cgi-bin/message/send"
+
+_BATCH_TITLE_LIMIT = 80
+_BATCH_REASON_LIMIT = 160
+_INSTANT_TITLE_LIMIT = 120
+_INSTANT_REASON_LIMIT = 180
+
 
 # ---------------------------------------------------------------------------
 # Payload / rendering
@@ -82,15 +90,19 @@ def render_instant_payload(hit: HitSummary) -> NotifyPayload:
           - reason1
           - reason2
     """
-    reason_lines = "\n".join(f"  - {r}" for r in hit.reasons) or "  - (无说明)"
+    title = _truncate_text(hit.title, _INSTANT_TITLE_LIMIT)
+    reason_lines = "\n".join(
+        f"  - {_truncate_text(r, _INSTANT_REASON_LIMIT)}"
+        for r in hit.reasons[:5]
+    ) or "  - (无说明)"
     body = (
-        f"🔥 [{hit.title}]({hit.url})\n"
+        f"🔥 [{title}]({hit.url})\n"
         f"来源: {hit.source_key}\n"
         f"评分: {hit.score:.2f}\n"
         f"命中原因:\n{reason_lines}"
     )
     return NotifyPayload(
-        title=f"[watch] {hit.title}",
+        title=_truncate_text(f"[watch] {title}", _INSTANT_TITLE_LIMIT),
         body=body,
         url=hit.url,
         score=hit.score,
@@ -112,9 +124,11 @@ def render_batch_payload(hits: Sequence[HitSummary]) -> NotifyPayload:
 
     lines: List[str] = [f"📨 命中 {len(hits)} 条 (watch 批量推送)"]
     for hit in hits:
+        title = _truncate_text(hit.title, _BATCH_TITLE_LIMIT)
         reason_excerpt = ", ".join(hit.reasons[:3]) if hit.reasons else "无说明"
+        reason_excerpt = _truncate_text(reason_excerpt, _BATCH_REASON_LIMIT)
         lines.append(
-            f"- [{hit.title}]({hit.url}) "
+            f"- [{title}]({hit.url}) "
             f"[源={hit.source_key}, 分={hit.score:.2f}] {reason_excerpt}"
         )
     body = "\n".join(lines)
@@ -147,6 +161,17 @@ class NotifyChannel:
 
 WebhookTransport = Callable[[str, Dict[str, Any], Dict[str, str]], int]
 """Signature: (url, json_body, headers) -> http_status."""
+
+
+def _truncate_text(value: str, limit: int) -> str:
+    value = (value or "").strip()
+    if limit <= 0:
+        return ""
+    if len(value) <= limit:
+        return value
+    if limit == 1:
+        return "…"
+    return value[: limit - 1].rstrip() + "…"
 
 
 def _default_webhook_transport(url: str, body: Dict[str, Any], headers: Dict[str, str]) -> int:
@@ -197,6 +222,44 @@ def _default_wecom_app_transport(
 
     response = requests.post(url, json=body, headers=headers, timeout=10)
     return int(response.status_code)
+
+
+def _fetch_wecom_access_token(corp_id: str, corp_secret: str) -> str:
+    import requests  # type: ignore
+
+    response = requests.get(
+        _WECOM_TOKEN_URL,
+        params={"corpid": corp_id, "corpsecret": corp_secret},
+        timeout=10,
+    )
+    if response.status_code >= 400:
+        raise NotifierTransportError(f"wecom_app token HTTP {response.status_code}")
+    try:
+        data = response.json()
+    except Exception as exc:  # noqa: BLE001 - defensive: upstream body is untrusted
+        raise NotifierTransportError(f"wecom_app token response is not JSON: {exc}") from exc
+    if not isinstance(data, dict):
+        raise NotifierTransportError("wecom_app token response is not an object")
+    if int(data.get("errcode", 0) or 0) != 0:
+        raise NotifierTransportError(
+            f"wecom_app token error {data.get('errcode')}: {data.get('errmsg')}"
+        )
+    token = str(data.get("access_token") or "").strip()
+    if not token:
+        raise NotifierTransportError("wecom_app token response missing access_token")
+    return token
+
+
+def _build_wecom_app_transport(corp_id: str, corp_secret: str) -> WecomAppTransport:
+    def _transport(_url: str, body: Dict[str, Any], headers: Dict[str, str]) -> int:
+        access_token = _fetch_wecom_access_token(corp_id, corp_secret)
+        send_url = f"{_WECOM_SEND_URL}?access_token={access_token}"
+        status = _default_wecom_app_transport(send_url, body, headers)
+        if status >= 400:
+            raise NotifierTransportError(f"wecom_app HTTP {status}")
+        return status
+
+    return _transport
 
 
 class WecomAppChannel(NotifyChannel):
@@ -513,6 +576,14 @@ def build_channels_from_settings(
     channels: List[NotifyChannel] = []
 
     if publisher.notify_channel == "wecom_app":
+        wecom_transport = wecom_transport or (
+            _build_wecom_app_transport(
+                publisher.wecom_corp_id or "",
+                publisher.wecom_corp_secret or "",
+            )
+            if publisher.wecom_corp_id and publisher.wecom_corp_secret
+            else None
+        )
         channels.append(
             WecomAppChannel(
                 corp_id=publisher.wecom_corp_id,
