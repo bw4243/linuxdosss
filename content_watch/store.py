@@ -1,0 +1,832 @@
+"""Watch-mode SQLite repository / facade (P2-2).
+
+Single-source-of-truth wrapper for the four tables created by
+``006_add_watch_tables.sql`` (see P2-1):
+
+- ``watch_rules``  — user-authored filters
+- ``watch_runs``   — per-run telemetry
+- ``watch_items``  — candidate topics
+- ``watch_hits``   — (item, rule) pairs that crossed the threshold
+
+Why a facade instead of raw SQL at call sites?
+
+1. The GUI watch tab (P3-1) MUST NOT carry SQL strings — it just calls
+   ``store.list_pending_hits()`` and renders.
+2. Tuple-typed dataclass fields (include_keywords, regex_patterns, ...)
+   need consistent JSON serde. Doing it in one place avoids drift.
+3. Dedup verdicts produce upserts keyed on ``dedup_key`` — only the
+   repo knows whether to INSERT or UPDATE based on conflict.
+4. Tests want a "spin a fresh DB and assert behaviour" entry point;
+   ``WatchStore(":memory:")`` should just work.
+
+Concurrency:
+    The watch runner uses a single dedicated background loop (P0-3),
+    so the repository takes a per-instance ``threading.Lock`` around
+    every connection use. No connection pool — the watch DB sees
+    low-throughput writes and the simple model removes a class of
+    "which thread holds the connection?" bugs from later phases.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import os
+import sqlite3
+import threading
+from contextlib import contextmanager
+from dataclasses import replace as dataclass_replace
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Iterable, Iterator, List, Optional, Sequence, Tuple
+
+from ai_comment_core.db_migrate import DatabaseMigrator
+
+from content_watch.dedup import (
+    DedupAction,
+    DedupVerdict,
+    compute_dedup_key,
+    compute_rule_hash,
+    normalize_url,
+)
+from content_watch.models import (
+    WatchCollectorKind,
+    WatchHit,
+    WatchHitStatus,
+    WatchItem,
+    WatchRule,
+    WatchRun,
+)
+
+logger = logging.getLogger(__name__)
+
+
+# ---------------------------------------------------------------------------
+# Errors
+# ---------------------------------------------------------------------------
+
+
+class WatchStoreError(RuntimeError):
+    """Raised for unrecoverable repository failures."""
+
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+
+def _iso(dt: datetime) -> str:
+    """Serialize a datetime to ISO-8601 TEXT.
+
+    Naive timestamps are coerced to UTC — the dataclass layer already
+    rejects naive timestamps in some paths, but we belt-and-suspender
+    here to keep the column contract uniform.
+    """
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.isoformat()
+
+
+def _parse_iso(value: Optional[str]) -> Optional[datetime]:
+    if value is None:
+        return None
+    # ``fromisoformat`` accepts the ``+00:00`` produced by ``_iso``;
+    # the few rows written via SQL DEFAULT CURRENT_TIMESTAMP are naive,
+    # so reattach UTC for downstream callers that expect tz-aware values.
+    parsed = datetime.fromisoformat(value)
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed
+
+
+def _parse_iso_required(value: str) -> datetime:
+    parsed = _parse_iso(value)
+    if parsed is None:
+        raise WatchStoreError(f"Expected non-null timestamp, got NULL: {value!r}")
+    return parsed
+
+
+def _json_list(values: Sequence[str]) -> str:
+    return json.dumps(list(values), ensure_ascii=False)
+
+
+def _from_json_list(value: str) -> Tuple[str, ...]:
+    if not value:
+        return ()
+    try:
+        loaded = json.loads(value)
+    except json.JSONDecodeError as exc:
+        raise WatchStoreError(f"Corrupt JSON list in DB: {value!r}") from exc
+    if not isinstance(loaded, list):
+        raise WatchStoreError(f"Expected JSON list, got {type(loaded).__name__}")
+    return tuple(str(item) for item in loaded)
+
+
+# ---------------------------------------------------------------------------
+# Repository
+# ---------------------------------------------------------------------------
+
+
+class WatchStore:
+    """Repository / facade over the watch tables.
+
+    Construct with a SQLite path or ``":memory:"``. ``ensure_schema``
+    runs the migrator so the four tables exist before any call lands.
+    Tests typically pass ``ensure_schema=False`` and apply migrations
+    themselves.
+    """
+
+    # ----- construction / lifecycle ------------------------------------
+
+    def __init__(
+        self,
+        db_path: str,
+        *,
+        ensure_schema: bool = True,
+        migrations_dir: Optional[str] = None,
+    ) -> None:
+        if not db_path:
+            raise WatchStoreError("WatchStore requires a non-empty db_path")
+        self._db_path = db_path
+        self._lock = threading.Lock()
+
+        if db_path != ":memory:":
+            Path(os.path.dirname(db_path) or ".").mkdir(parents=True, exist_ok=True)
+
+        # Single shared connection; the lock serialises threads. Keep
+        # ``check_same_thread=False`` so the watch runner can hand the
+        # repo to a worker without re-opening.
+        self._conn = sqlite3.connect(db_path, check_same_thread=False)
+        self._conn.row_factory = sqlite3.Row
+        self._conn.execute("PRAGMA foreign_keys = ON")
+
+        if ensure_schema:
+            self._run_migrations(migrations_dir)
+
+    def close(self) -> None:
+        with self._lock:
+            try:
+                self._conn.close()
+            except sqlite3.Error:
+                logger.exception("WatchStore.close: ignoring sqlite error")
+
+    def __enter__(self) -> "WatchStore":
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> None:
+        self.close()
+
+    @property
+    def db_path(self) -> str:
+        return self._db_path
+
+    # ----- migration plumbing ------------------------------------------
+
+    def _run_migrations(self, migrations_dir: Optional[str]) -> None:
+        if self._db_path == ":memory:":
+            # The migrator opens its own connection by path, so it
+            # cannot share an in-memory DB with us. For ``:memory:``
+            # callers must apply migrations against this same connection
+            # directly. We do a minimal bootstrap here so the four
+            # watch tables exist; the rest of the migration history is
+            # only relevant for on-disk databases.
+            self._bootstrap_in_memory()
+            return
+        migrator = DatabaseMigrator(
+            db_path=self._db_path, migrations_dir=migrations_dir
+        )
+        result = migrator.migrate()
+        if result["status"] != "success":
+            raise WatchStoreError(
+                f"WatchStore migration failed: {result.get('message')!r}"
+            )
+
+    def _bootstrap_in_memory(self) -> None:
+        # Mirrors 006_add_watch_tables.sql verbatim. Kept as a single
+        # script so an in-memory store has the same shape as on-disk.
+        ddl = """
+            CREATE TABLE IF NOT EXISTS watch_rules (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              name TEXT NOT NULL UNIQUE,
+              enabled INTEGER NOT NULL DEFAULT 1,
+              source_expr TEXT NOT NULL,
+              include_keywords TEXT NOT NULL DEFAULT '[]',
+              exclude_keywords TEXT NOT NULL DEFAULT '[]',
+              regex_patterns TEXT NOT NULL DEFAULT '[]',
+              author_blacklist TEXT NOT NULL DEFAULT '[]',
+              threshold REAL NOT NULL DEFAULT 1.0,
+              weight REAL NOT NULL DEFAULT 1.0,
+              rule_hash TEXT NOT NULL,
+              created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+              updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            );
+            CREATE INDEX IF NOT EXISTS idx_watch_rules_enabled
+              ON watch_rules(enabled) WHERE enabled = 1;
+            CREATE INDEX IF NOT EXISTS idx_watch_rules_rule_hash
+              ON watch_rules(rule_hash);
+
+            CREATE TABLE IF NOT EXISTS watch_runs (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              run_at TEXT NOT NULL,
+              source_key TEXT NOT NULL,
+              collector TEXT NOT NULL CHECK (collector IN ('api', 'gui')),
+              fetched_count INTEGER NOT NULL DEFAULT 0,
+              hit_count INTEGER NOT NULL DEFAULT 0,
+              notify_count INTEGER NOT NULL DEFAULT 0,
+              error TEXT
+            );
+            CREATE INDEX IF NOT EXISTS idx_watch_runs_source_run_at
+              ON watch_runs(source_key, run_at DESC);
+            CREATE INDEX IF NOT EXISTS idx_watch_runs_run_at
+              ON watch_runs(run_at DESC);
+
+            CREATE TABLE IF NOT EXISTS watch_items (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              topic_id INTEGER NOT NULL,
+              source_key TEXT NOT NULL,
+              title TEXT NOT NULL,
+              url TEXT NOT NULL,
+              url_normalized TEXT NOT NULL,
+              author TEXT NOT NULL DEFAULT '',
+              created_at TEXT NOT NULL,
+              excerpt TEXT NOT NULL DEFAULT '',
+              matched_rules TEXT NOT NULL DEFAULT '[]',
+              score REAL NOT NULL DEFAULT 0.0,
+              first_seen_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+              last_seen_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+              UNIQUE (source_key, topic_id, url_normalized)
+            );
+            CREATE INDEX IF NOT EXISTS idx_watch_items_source_topic
+              ON watch_items(source_key, topic_id);
+            CREATE INDEX IF NOT EXISTS idx_watch_items_last_seen
+              ON watch_items(last_seen_at DESC);
+
+            CREATE TABLE IF NOT EXISTS watch_hits (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              item_id INTEGER NOT NULL,
+              rule_id TEXT NOT NULL,
+              dedup_key TEXT NOT NULL UNIQUE,
+              first_seen_at TEXT NOT NULL,
+              last_seen_at TEXT NOT NULL,
+              status TEXT NOT NULL DEFAULT 'pending'
+                CHECK (status IN ('pending', 'notified', 'skipped')),
+              notified_at TEXT,
+              score REAL NOT NULL DEFAULT 0.0,
+              reasons TEXT NOT NULL DEFAULT '[]',
+              FOREIGN KEY (item_id) REFERENCES watch_items(id) ON DELETE CASCADE
+            );
+            CREATE INDEX IF NOT EXISTS idx_watch_hits_status_pending
+              ON watch_hits(status) WHERE status = 'pending';
+            CREATE INDEX IF NOT EXISTS idx_watch_hits_item ON watch_hits(item_id);
+            CREATE INDEX IF NOT EXISTS idx_watch_hits_rule ON watch_hits(rule_id);
+            CREATE INDEX IF NOT EXISTS idx_watch_hits_last_seen
+              ON watch_hits(last_seen_at DESC);
+        """
+        with self._lock:
+            self._conn.executescript(ddl)
+            self._conn.commit()
+
+    @contextmanager
+    def _txn(self) -> Iterator[sqlite3.Connection]:
+        with self._lock:
+            try:
+                yield self._conn
+                self._conn.commit()
+            except Exception:
+                self._conn.rollback()
+                raise
+
+    # ----- rules -------------------------------------------------------
+
+    def upsert_rule(self, rule: WatchRule) -> int:
+        """Insert a rule or update its body if ``name`` already exists.
+
+        Returns the surrogate ``watch_rules.id``. ``rule_hash`` is
+        recomputed on every write so a rule editing pass naturally
+        invalidates the dedup cache for that rule.
+        """
+        rule_hash = compute_rule_hash(rule)
+        now = _iso(datetime.now(tz=timezone.utc))
+        with self._txn() as conn:
+            cursor = conn.execute(
+                """
+                INSERT INTO watch_rules
+                  (name, enabled, source_expr, include_keywords, exclude_keywords,
+                   regex_patterns, author_blacklist, threshold, weight, rule_hash,
+                   created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(name) DO UPDATE SET
+                    enabled=excluded.enabled,
+                    source_expr=excluded.source_expr,
+                    include_keywords=excluded.include_keywords,
+                    exclude_keywords=excluded.exclude_keywords,
+                    regex_patterns=excluded.regex_patterns,
+                    author_blacklist=excluded.author_blacklist,
+                    threshold=excluded.threshold,
+                    weight=excluded.weight,
+                    rule_hash=excluded.rule_hash,
+                    updated_at=excluded.updated_at
+                """,
+                (
+                    rule.name,
+                    1 if rule.enabled else 0,
+                    rule.source_expr,
+                    _json_list(rule.include_keywords),
+                    _json_list(rule.exclude_keywords),
+                    _json_list(rule.regex_patterns),
+                    _json_list(rule.author_blacklist),
+                    rule.threshold,
+                    rule.weight,
+                    rule_hash,
+                    now,
+                    now,
+                ),
+            )
+            if cursor.lastrowid:
+                return int(cursor.lastrowid)
+            row = conn.execute(
+                "SELECT id FROM watch_rules WHERE name = ?", (rule.name,)
+            ).fetchone()
+            if row is None:
+                raise WatchStoreError(
+                    f"upsert_rule: failed to resolve id for {rule.name!r}"
+                )
+            return int(row[0])
+
+    def list_rules(self, *, enabled_only: bool = False) -> List[WatchRule]:
+        sql = "SELECT * FROM watch_rules"
+        params: Tuple = ()
+        if enabled_only:
+            sql += " WHERE enabled = 1"
+        sql += " ORDER BY id ASC"
+        with self._lock:
+            rows = self._conn.execute(sql, params).fetchall()
+        return [self._row_to_rule(r) for r in rows]
+
+    def get_rule_by_name(self, name: str) -> Optional[WatchRule]:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM watch_rules WHERE name = ?", (name,)
+            ).fetchone()
+        return self._row_to_rule(row) if row else None
+
+    def delete_rule(self, name: str) -> bool:
+        with self._txn() as conn:
+            cursor = conn.execute(
+                "DELETE FROM watch_rules WHERE name = ?", (name,)
+            )
+        return cursor.rowcount > 0
+
+    @staticmethod
+    def _row_to_rule(row: sqlite3.Row) -> WatchRule:
+        return WatchRule(
+            name=row["name"],
+            enabled=bool(row["enabled"]),
+            source_expr=row["source_expr"],
+            include_keywords=_from_json_list(row["include_keywords"]),
+            exclude_keywords=_from_json_list(row["exclude_keywords"]),
+            regex_patterns=_from_json_list(row["regex_patterns"]),
+            author_blacklist=_from_json_list(row["author_blacklist"]),
+            threshold=float(row["threshold"]),
+            weight=float(row["weight"]),
+        )
+
+    # ----- runs --------------------------------------------------------
+
+    def record_run(self, run: WatchRun) -> int:
+        with self._txn() as conn:
+            cursor = conn.execute(
+                """
+                INSERT INTO watch_runs
+                    (run_at, source_key, collector, fetched_count, hit_count,
+                     notify_count, error)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    _iso(run.run_at),
+                    run.source_key,
+                    run.collector,
+                    run.fetched_count,
+                    run.hit_count,
+                    run.notify_count,
+                    run.error,
+                ),
+            )
+        return int(cursor.lastrowid)
+
+    def list_recent_runs(
+        self,
+        *,
+        source_key: Optional[str] = None,
+        limit: int = 50,
+    ) -> List[WatchRun]:
+        sql = "SELECT * FROM watch_runs"
+        params: List = []
+        if source_key:
+            sql += " WHERE source_key = ?"
+            params.append(source_key)
+        sql += " ORDER BY run_at DESC LIMIT ?"
+        params.append(int(limit))
+        with self._lock:
+            rows = self._conn.execute(sql, tuple(params)).fetchall()
+        return [self._row_to_run(r) for r in rows]
+
+    @staticmethod
+    def _row_to_run(row: sqlite3.Row) -> WatchRun:
+        collector = row["collector"]
+        if collector not in ("api", "gui"):
+            raise WatchStoreError(f"Unexpected collector value: {collector!r}")
+        return WatchRun(
+            run_at=_parse_iso_required(row["run_at"]),
+            source_key=row["source_key"],
+            collector=collector,  # type: ignore[arg-type]
+            fetched_count=int(row["fetched_count"]),
+            hit_count=int(row["hit_count"]),
+            notify_count=int(row["notify_count"]),
+            error=row["error"],
+        )
+
+    # ----- items -------------------------------------------------------
+
+    def upsert_item(self, item: WatchItem) -> int:
+        """Insert or refresh a candidate topic.
+
+        Existing rows (matched on ``(source_key, topic_id, url_normalized)``)
+        get their last_seen_at, score, matched_rules, title, excerpt
+        and author updated; first_seen_at is preserved.
+        """
+        ids = self.bulk_upsert_items((item,))
+        return ids[0]
+
+    def bulk_upsert_items(self, items: Iterable[WatchItem]) -> List[int]:
+        ids: List[int] = []
+        now = _iso(datetime.now(tz=timezone.utc))
+        with self._txn() as conn:
+            for item in items:
+                url_norm = normalize_url(item.url)
+                conn.execute(
+                    """
+                    INSERT INTO watch_items
+                      (topic_id, source_key, title, url, url_normalized,
+                       author, created_at, excerpt, matched_rules, score,
+                       first_seen_at, last_seen_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(source_key, topic_id, url_normalized) DO UPDATE SET
+                        title=excluded.title,
+                        author=excluded.author,
+                        excerpt=excluded.excerpt,
+                        matched_rules=excluded.matched_rules,
+                        score=excluded.score,
+                        last_seen_at=excluded.last_seen_at
+                    """,
+                    (
+                        item.topic_id,
+                        item.source_key,
+                        item.title,
+                        item.url,
+                        url_norm,
+                        item.author,
+                        _iso(item.created_at),
+                        item.excerpt,
+                        _json_list(item.matched_rules),
+                        item.score,
+                        now,
+                        now,
+                    ),
+                )
+                row = conn.execute(
+                    """
+                    SELECT id FROM watch_items
+                    WHERE source_key = ? AND topic_id = ? AND url_normalized = ?
+                    """,
+                    (item.source_key, item.topic_id, url_norm),
+                ).fetchone()
+                if row is None:
+                    raise WatchStoreError(
+                        "bulk_upsert_items: failed to resolve id after insert"
+                    )
+                ids.append(int(row[0]))
+        return ids
+
+    def get_item(self, item_id: int) -> Optional[WatchItem]:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM watch_items WHERE id = ?", (item_id,)
+            ).fetchone()
+        return self._row_to_item(row) if row else None
+
+    def list_items_for_source(
+        self,
+        source_key: str,
+        *,
+        limit: int = 100,
+    ) -> List[WatchItem]:
+        with self._lock:
+            rows = self._conn.execute(
+                """
+                SELECT * FROM watch_items
+                WHERE source_key = ?
+                ORDER BY last_seen_at DESC
+                LIMIT ?
+                """,
+                (source_key, int(limit)),
+            ).fetchall()
+        return [self._row_to_item(r) for r in rows]
+
+    @staticmethod
+    def _row_to_item(row: sqlite3.Row) -> WatchItem:
+        return WatchItem(
+            topic_id=int(row["topic_id"]),
+            source_key=row["source_key"],
+            title=row["title"],
+            url=row["url"],
+            author=row["author"] or "",
+            created_at=_parse_iso_required(row["created_at"]),
+            excerpt=row["excerpt"] or "",
+            matched_rules=_from_json_list(row["matched_rules"]),
+            score=float(row["score"]),
+        )
+
+    # ----- hits --------------------------------------------------------
+
+    def record_hit(
+        self,
+        verdict: DedupVerdict,
+        *,
+        item_id: int,
+        score: float = 0.0,
+        reasons: Sequence[str] = (),
+        status: WatchHitStatus = "pending",
+        notified_at: Optional[datetime] = None,
+    ) -> int:
+        """Persist a dedup verdict as a (possibly upserted) hit row.
+
+        - ``DedupAction.NEW``      → INSERT a fresh row.
+        - ``DedupAction.REFRESH``  → UPDATE last_seen_at + status reset
+                                     to ``pending`` so the next batch
+                                     push can pick it up again.
+        - ``DedupAction.SUPPRESS`` → still UPSERT last_seen_at so the
+                                     row reflects the latest sighting,
+                                     but caller should not push.
+        """
+        rows = self.bulk_record_hits(
+            [(verdict, item_id, score, tuple(reasons), status, notified_at)]
+        )
+        return rows[0]
+
+    def bulk_record_hits(
+        self,
+        rows: Iterable[
+            Tuple[
+                DedupVerdict,
+                int,
+                float,
+                Tuple[str, ...],
+                WatchHitStatus,
+                Optional[datetime],
+            ]
+        ],
+    ) -> List[int]:
+        ids: List[int] = []
+        with self._txn() as conn:
+            for verdict, item_id, score, reasons, status, notified_at in rows:
+                if status not in ("pending", "notified", "skipped"):
+                    raise WatchStoreError(f"invalid hit status: {status!r}")
+                # On NEW we insert; otherwise we upsert (REFRESH /
+                # SUPPRESS both update last_seen_at).
+                if verdict.action == DedupAction.NEW:
+                    cursor = conn.execute(
+                        """
+                        INSERT INTO watch_hits
+                          (item_id, rule_id, dedup_key, first_seen_at,
+                           last_seen_at, status, notified_at, score, reasons)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        ON CONFLICT(dedup_key) DO UPDATE SET
+                            last_seen_at=excluded.last_seen_at,
+                            status='pending',
+                            score=excluded.score,
+                            reasons=excluded.reasons
+                        """,
+                        (
+                            item_id,
+                            verdict.rule_hash,
+                            verdict.dedup_key,
+                            _iso(verdict.first_seen_at),
+                            _iso(verdict.last_seen_at),
+                            status,
+                            _iso(notified_at) if notified_at else None,
+                            score,
+                            _json_list(reasons),
+                        ),
+                    )
+                else:
+                    # REFRESH or SUPPRESS — keep first_seen_at, refresh
+                    # last_seen_at + score + reasons. REFRESH resets
+                    # the status to 'pending' so the batch push picks
+                    # it up; SUPPRESS leaves status alone.
+                    if verdict.action == DedupAction.REFRESH:
+                        conn.execute(
+                            """
+                            UPDATE watch_hits
+                               SET last_seen_at = ?,
+                                   status = 'pending',
+                                   score = ?,
+                                   reasons = ?
+                             WHERE dedup_key = ?
+                            """,
+                            (
+                                _iso(verdict.last_seen_at),
+                                score,
+                                _json_list(reasons),
+                                verdict.dedup_key,
+                            ),
+                        )
+                    else:
+                        conn.execute(
+                            """
+                            UPDATE watch_hits
+                               SET last_seen_at = ?,
+                                   score = ?,
+                                   reasons = ?
+                             WHERE dedup_key = ?
+                            """,
+                            (
+                                _iso(verdict.last_seen_at),
+                                score,
+                                _json_list(reasons),
+                                verdict.dedup_key,
+                            ),
+                        )
+                    cursor = conn.execute(
+                        "SELECT id FROM watch_hits WHERE dedup_key = ?",
+                        (verdict.dedup_key,),
+                    )
+                    fetched = cursor.fetchone()
+                    if fetched is None:
+                        # First-ever sighting for SUPPRESS / REFRESH (rare
+                        # but possible if the in-memory dedup state is
+                        # rehydrated from somewhere lossy).
+                        cursor = conn.execute(
+                            """
+                            INSERT INTO watch_hits
+                              (item_id, rule_id, dedup_key, first_seen_at,
+                               last_seen_at, status, notified_at, score, reasons)
+                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            """,
+                            (
+                                item_id,
+                                verdict.rule_hash,
+                                verdict.dedup_key,
+                                _iso(verdict.first_seen_at),
+                                _iso(verdict.last_seen_at),
+                                status,
+                                _iso(notified_at) if notified_at else None,
+                                score,
+                                _json_list(reasons),
+                            ),
+                        )
+
+                row = conn.execute(
+                    "SELECT id FROM watch_hits WHERE dedup_key = ?",
+                    (verdict.dedup_key,),
+                ).fetchone()
+                if row is None:
+                    raise WatchStoreError(
+                        f"bulk_record_hits: missing row for {verdict.dedup_key!r}"
+                    )
+                ids.append(int(row[0]))
+        return ids
+
+    def list_pending_hits(self, *, limit: int = 100) -> List[Tuple[WatchHit, WatchItem]]:
+        """Return pending hits paired with their item, oldest first.
+
+        ``WatchHit.item_id`` is the surrogate watch_items.id (not
+        topic_id); the runner / notifier uses the paired item to
+        render push payloads.
+        """
+        rows = self._fetch_pending_rows(limit=limit)
+        return [(hit, item) for _hit_id, hit, item, _score, _reasons in rows]
+
+    def list_pending_hit_dispatch_rows(
+        self, *, limit: int = 100
+    ) -> List[Tuple[int, WatchHit, WatchItem, float, Tuple[str, ...]]]:
+        """Return pending hits with their surrogate id + score + reasons.
+
+        Public dispatch-friendly view for the push strategy (P2-4):
+        every tuple is ``(hit_id, hit, item, score, reasons)``. We expose
+        ``hit_id`` here because ``WatchHit`` does not carry it (the
+        dataclass mirrors the in-memory contract from P0-2 / P1-5).
+        Callers feed ``hit_id`` straight to ``mark_hit_notified``.
+        """
+        return self._fetch_pending_rows(limit=limit)
+
+    def _fetch_pending_rows(
+        self, *, limit: int
+    ) -> List[Tuple[int, WatchHit, WatchItem, float, Tuple[str, ...]]]:
+        with self._lock:
+            rows = self._conn.execute(
+                """
+                SELECT h.id            AS h_id,
+                       h.item_id       AS h_item_id,
+                       h.rule_id       AS h_rule_id,
+                       h.first_seen_at AS h_first_seen_at,
+                       h.last_seen_at  AS h_last_seen_at,
+                       h.status        AS h_status,
+                       h.notified_at   AS h_notified_at,
+                       h.score         AS h_score,
+                       h.reasons       AS h_reasons,
+                       i.topic_id      AS i_topic_id,
+                       i.source_key    AS i_source_key,
+                       i.title         AS i_title,
+                       i.url           AS i_url,
+                       i.author        AS i_author,
+                       i.created_at    AS i_created_at,
+                       i.excerpt       AS i_excerpt,
+                       i.matched_rules AS i_matched_rules,
+                       i.score         AS i_score
+                  FROM watch_hits h
+                  JOIN watch_items i ON i.id = h.item_id
+                 WHERE h.status = 'pending'
+                 ORDER BY h.last_seen_at ASC
+                 LIMIT ?
+                """,
+                (int(limit),),
+            ).fetchall()
+        out: List[Tuple[int, WatchHit, WatchItem, float, Tuple[str, ...]]] = []
+        for row in rows:
+            hit = WatchHit(
+                item_id=int(row["h_item_id"]),
+                rule_id=row["h_rule_id"],
+                first_seen_at=_parse_iso_required(row["h_first_seen_at"]),
+                last_seen_at=_parse_iso_required(row["h_last_seen_at"]),
+                status=row["h_status"],  # type: ignore[arg-type]
+                notified_at=_parse_iso(row["h_notified_at"]),
+            )
+            item = WatchItem(
+                topic_id=int(row["i_topic_id"]),
+                source_key=row["i_source_key"],
+                title=row["i_title"],
+                url=row["i_url"],
+                author=row["i_author"] or "",
+                created_at=_parse_iso_required(row["i_created_at"]),
+                excerpt=row["i_excerpt"] or "",
+                matched_rules=_from_json_list(row["i_matched_rules"]),
+                score=float(row["i_score"]),
+            )
+            out.append((
+                int(row["h_id"]),
+                hit,
+                item,
+                float(row["h_score"]),
+                _from_json_list(row["h_reasons"]),
+            ))
+        return out
+
+    def mark_hit_notified(
+        self,
+        hit_id: int,
+        *,
+        notified_at: Optional[datetime] = None,
+    ) -> bool:
+        when = notified_at or datetime.now(tz=timezone.utc)
+        with self._txn() as conn:
+            cursor = conn.execute(
+                """
+                UPDATE watch_hits
+                   SET status = 'notified',
+                       notified_at = ?
+                 WHERE id = ?
+                """,
+                (_iso(when), hit_id),
+            )
+        return cursor.rowcount > 0
+
+    def mark_hit_skipped(self, hit_id: int) -> bool:
+        with self._txn() as conn:
+            cursor = conn.execute(
+                "UPDATE watch_hits SET status = 'skipped' WHERE id = ?",
+                (hit_id,),
+            )
+        return cursor.rowcount > 0
+
+    def get_hit_by_dedup_key(self, dedup_key: str) -> Optional[WatchHit]:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM watch_hits WHERE dedup_key = ?", (dedup_key,)
+            ).fetchone()
+        if row is None:
+            return None
+        return WatchHit(
+            item_id=int(row["item_id"]),
+            rule_id=row["rule_id"],
+            first_seen_at=_parse_iso_required(row["first_seen_at"]),
+            last_seen_at=_parse_iso_required(row["last_seen_at"]),
+            status=row["status"],  # type: ignore[arg-type]
+            notified_at=_parse_iso(row["notified_at"]),
+        )
+
+
+__all__ = [
+    "WatchStore",
+    "WatchStoreError",
+]
