@@ -1,0 +1,570 @@
+"""Watch-mode notifier adapter (P2-3).
+
+Thin presentation/transport layer over the existing notify config:
+
+- ``WECHAT_WEBHOOK`` — generic HTTP webhook (企业微信 markdown / 自建 webhook)
+- ``NOTIFY_CHANNEL=wecom_app`` — 企业微信自建应用 (corp/agent push)
+- ``EMAIL_ENABLED=true``      — SMTP
+
+Design constraints from Plans.md §3 / §6 / P2-3 DoD:
+
+- **薄适配，不重写配置**: read ``PublisherSettings`` and dispatch. The
+  watch path never adds new env vars beyond what the publisher already
+  knows about.
+- **失败可重试**: exponential backoff, capped retries per channel,
+  failures land in the structured log so the operator can debug.
+- **解耦传输**: each channel takes a ``transport`` callable so tests
+  can pass an in-memory stub. Production constructs the default
+  HTTP / SMTP transports at module import time.
+- **无侧效IO**: rendering ``NotifyPayload`` is pure; channels do IO.
+
+The notifier is *not* a GUI dependency. The runner / batch-push layer
+(P2-4) calls ``Notifier.notify(payload)`` and pairs the boolean result
+with ``WatchStore.mark_hit_notified`` for state-machine bookkeeping.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import time
+from dataclasses import dataclass, field
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+
+from ai_comment_core.settings import PublisherSettings
+
+logger = logging.getLogger(__name__)
+
+
+# ---------------------------------------------------------------------------
+# Payload / rendering
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class NotifyPayload:
+    """Channel-agnostic content for one notification.
+
+    A single payload can carry one hit (instant push) or a list of
+    hits (batch summary); the renderer decides which template to use
+    based on whether ``hits`` has more than one entry.
+    """
+
+    title: str
+    body: str
+    url: Optional[str] = None
+    score: Optional[float] = None
+    source_key: Optional[str] = None
+    reasons: Sequence[str] = ()
+    is_batch: bool = False
+
+
+@dataclass(frozen=True)
+class HitSummary:
+    """Lightweight hit shape for the batch-summary path (P2-4)."""
+
+    title: str
+    url: str
+    source_key: str
+    score: float
+    reasons: Tuple[str, ...] = ()
+
+
+def render_instant_payload(hit: HitSummary) -> NotifyPayload:
+    """Render a single hit as an instant-push payload.
+
+    Push body layout (markdown-friendly, also works in plain-text fallbacks):
+
+        🔥 [title](url)
+        来源: <source_key>
+        评分: <score>
+        命中原因:
+          - reason1
+          - reason2
+    """
+    reason_lines = "\n".join(f"  - {r}" for r in hit.reasons) or "  - (无说明)"
+    body = (
+        f"🔥 [{hit.title}]({hit.url})\n"
+        f"来源: {hit.source_key}\n"
+        f"评分: {hit.score:.2f}\n"
+        f"命中原因:\n{reason_lines}"
+    )
+    return NotifyPayload(
+        title=f"[watch] {hit.title}",
+        body=body,
+        url=hit.url,
+        score=hit.score,
+        source_key=hit.source_key,
+        reasons=hit.reasons,
+        is_batch=False,
+    )
+
+
+def render_batch_payload(hits: Sequence[HitSummary]) -> NotifyPayload:
+    """Render multiple hits as a batch summary.
+
+    Layout: a header line plus one bullet per hit, each bullet showing
+    title link + score + (truncated) reasons. Designed to stay below the
+    typical Webhook / WeCom message length cap (~2KB).
+    """
+    if not hits:
+        raise ValueError("render_batch_payload requires at least one hit")
+
+    lines: List[str] = [f"📨 命中 {len(hits)} 条 (watch 批量推送)"]
+    for hit in hits:
+        reason_excerpt = ", ".join(hit.reasons[:3]) if hit.reasons else "无说明"
+        lines.append(
+            f"- [{hit.title}]({hit.url}) "
+            f"[源={hit.source_key}, 分={hit.score:.2f}] {reason_excerpt}"
+        )
+    body = "\n".join(lines)
+    return NotifyPayload(
+        title=f"[watch] {len(hits)} new hits",
+        body=body,
+        is_batch=True,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Channels
+# ---------------------------------------------------------------------------
+
+
+class NotifyChannel:
+    """Base class — child classes own (a) availability check + (b) send."""
+
+    name: str = "abstract"
+
+    def is_available(self) -> bool:
+        return False
+
+    def send(self, payload: NotifyPayload) -> None:  # pragma: no cover - abstract
+        raise NotImplementedError
+
+
+# Default HTTP/SMTP transports are imported lazily so tests don't need
+# the network packages installed.
+
+WebhookTransport = Callable[[str, Dict[str, Any], Dict[str, str]], int]
+"""Signature: (url, json_body, headers) -> http_status."""
+
+
+def _default_webhook_transport(url: str, body: Dict[str, Any], headers: Dict[str, str]) -> int:
+    import requests  # type: ignore
+
+    response = requests.post(url, json=body, headers=headers, timeout=10)
+    return int(response.status_code)
+
+
+class WebhookChannel(NotifyChannel):
+    """Generic JSON webhook (works with 企业微信群机器人 markdown messages)."""
+
+    name = "webhook"
+
+    def __init__(
+        self,
+        url: Optional[str],
+        *,
+        transport: Optional[WebhookTransport] = None,
+        message_type: str = "markdown",
+    ) -> None:
+        self._url = (url or "").strip() or None
+        self._transport = transport or _default_webhook_transport
+        self._message_type = message_type if message_type in ("markdown", "text") else "markdown"
+
+    def is_available(self) -> bool:
+        return self._url is not None
+
+    def send(self, payload: NotifyPayload) -> None:
+        if not self._url:
+            raise NotifierTransportError("webhook url is not configured")
+        if self._message_type == "markdown":
+            body = {"msgtype": "markdown", "markdown": {"content": f"**{payload.title}**\n\n{payload.body}"}}
+        else:
+            body = {"msgtype": "text", "text": {"content": f"{payload.title}\n\n{payload.body}"}}
+        status = self._transport(self._url, body, {"Content-Type": "application/json"})
+        if status >= 400:
+            raise NotifierTransportError(f"webhook HTTP {status}")
+
+
+WecomAppTransport = Callable[[str, Dict[str, Any], Dict[str, str]], int]
+
+
+def _default_wecom_app_transport(
+    url: str, body: Dict[str, Any], headers: Dict[str, str]
+) -> int:
+    import requests  # type: ignore
+
+    response = requests.post(url, json=body, headers=headers, timeout=10)
+    return int(response.status_code)
+
+
+class WecomAppChannel(NotifyChannel):
+    """企业微信自建应用 push.
+
+    Requires ``corp_id`` / ``corp_secret`` / ``agent_id`` plus at least
+    one of ``to_user`` / ``to_party`` / ``to_tag``. Token acquisition is
+    delegated to the transport so tests can stub it; production injects
+    a transport that obtains an access token first and POSTs the message
+    afterwards.
+    """
+
+    name = "wecom_app"
+
+    def __init__(
+        self,
+        *,
+        corp_id: Optional[str],
+        corp_secret: Optional[str],
+        agent_id: Optional[int],
+        to_user: Optional[str] = None,
+        to_party: Optional[str] = None,
+        to_tag: Optional[str] = None,
+        message_type: str = "markdown",
+        transport: Optional[WecomAppTransport] = None,
+    ) -> None:
+        self._corp_id = (corp_id or "").strip() or None
+        self._corp_secret = (corp_secret or "").strip() or None
+        self._agent_id = agent_id
+        self._to_user = (to_user or "").strip() or None
+        self._to_party = (to_party or "").strip() or None
+        self._to_tag = (to_tag or "").strip() or None
+        self._message_type = message_type if message_type in ("markdown", "text") else "markdown"
+        self._transport = transport
+
+    def is_available(self) -> bool:
+        return bool(
+            self._corp_id
+            and self._corp_secret
+            and self._agent_id is not None
+            and (self._to_user or self._to_party or self._to_tag)
+        )
+
+    def send(self, payload: NotifyPayload) -> None:
+        if not self.is_available():
+            raise NotifierTransportError("wecom_app channel not fully configured")
+        if self._transport is None:
+            raise NotifierTransportError(
+                "wecom_app channel needs a transport (production wires one in default_notifier_from_settings)"
+            )
+        body: Dict[str, Any] = {
+            "agentid": self._agent_id,
+            "msgtype": self._message_type,
+        }
+        if self._to_user:
+            body["touser"] = self._to_user
+        if self._to_party:
+            body["toparty"] = self._to_party
+        if self._to_tag:
+            body["totag"] = self._to_tag
+        if self._message_type == "markdown":
+            body["markdown"] = {"content": f"**{payload.title}**\n\n{payload.body}"}
+        else:
+            body["text"] = {"content": f"{payload.title}\n\n{payload.body}"}
+
+        # The transport handles access-token acquisition + the actual POST;
+        # we only care about the final HTTP-style status.
+        status = self._transport(
+            f"wecom://{self._corp_id}/{self._agent_id}",  # informational target
+            body,
+            {"Content-Type": "application/json"},
+        )
+        if status >= 400:
+            raise NotifierTransportError(f"wecom_app HTTP {status}")
+
+
+EmailTransport = Callable[[Dict[str, Any]], None]
+"""Signature: (envelope) -> None. Raises NotifierTransportError on failure."""
+
+
+def _default_email_transport(envelope: Dict[str, Any]) -> None:  # pragma: no cover
+    import smtplib
+    from email.message import EmailMessage
+
+    msg = EmailMessage()
+    msg["Subject"] = envelope["subject"]
+    msg["From"] = envelope["from_addr"]
+    msg["To"] = envelope["to_addrs"]
+    msg.set_content(envelope["body"])
+
+    if envelope.get("use_ssl"):
+        smtp_cls = smtplib.SMTP_SSL
+    else:
+        smtp_cls = smtplib.SMTP
+    with smtp_cls(envelope["host"], envelope["port"], timeout=15) as smtp:
+        if envelope.get("use_tls") and not envelope.get("use_ssl"):
+            smtp.starttls()
+        if envelope.get("username"):
+            smtp.login(envelope["username"], envelope["password"] or "")
+        smtp.send_message(msg)
+
+
+class EmailChannel(NotifyChannel):
+    """SMTP push via the existing email config block."""
+
+    name = "email"
+
+    def __init__(
+        self,
+        *,
+        enabled: bool,
+        host: Optional[str],
+        port: int,
+        username: Optional[str],
+        password: Optional[str],
+        use_tls: bool,
+        use_ssl: bool,
+        from_address: Optional[str],
+        from_name: str,
+        to_addrs: Sequence[str] = (),
+        transport: Optional[EmailTransport] = None,
+    ) -> None:
+        self._enabled = enabled
+        self._host = (host or "").strip() or None
+        self._port = port
+        self._username = username
+        self._password = password
+        self._use_tls = use_tls
+        self._use_ssl = use_ssl
+        self._from_address = (from_address or "").strip() or None
+        self._from_name = from_name or "watch"
+        self._to_addrs = tuple(addr for addr in to_addrs if addr)
+        self._transport = transport or _default_email_transport
+
+    def is_available(self) -> bool:
+        return bool(
+            self._enabled
+            and self._host
+            and self._from_address
+            and self._to_addrs
+        )
+
+    def send(self, payload: NotifyPayload) -> None:
+        if not self.is_available():
+            raise NotifierTransportError("email channel not fully configured")
+        envelope = {
+            "subject": payload.title,
+            "from_addr": f"{self._from_name} <{self._from_address}>",
+            "to_addrs": ", ".join(self._to_addrs),
+            "body": payload.body,
+            "host": self._host,
+            "port": self._port,
+            "username": self._username,
+            "password": self._password,
+            "use_tls": self._use_tls,
+            "use_ssl": self._use_ssl,
+        }
+        try:
+            self._transport(envelope)
+        except NotifierTransportError:
+            raise
+        except Exception as exc:  # pragma: no cover - defensive
+            raise NotifierTransportError(f"email transport failed: {exc}") from exc
+
+
+# ---------------------------------------------------------------------------
+# Errors / orchestration
+# ---------------------------------------------------------------------------
+
+
+class NotifierTransportError(RuntimeError):
+    """Raised by a channel when its transport fails (HTTP error, SMTP, ...)."""
+
+
+@dataclass
+class ChannelOutcome:
+    name: str
+    delivered: bool
+    attempts: int
+    error: Optional[str] = None
+
+
+@dataclass
+class NotifyResult:
+    outcomes: List[ChannelOutcome] = field(default_factory=list)
+
+    @property
+    def delivered_count(self) -> int:
+        return sum(1 for o in self.outcomes if o.delivered)
+
+    @property
+    def attempted_count(self) -> int:
+        return len(self.outcomes)
+
+    @property
+    def all_delivered(self) -> bool:
+        return self.outcomes != [] and all(o.delivered for o in self.outcomes)
+
+
+# Defaults: 3 attempts, 0.2s base backoff (exp). Production keeps this
+# bounded — the runner already has its own scan cadence so a missed push
+# is recoverable on the next batch.
+_DEFAULT_MAX_ATTEMPTS = 3
+_DEFAULT_BASE_BACKOFF_SECONDS = 0.2
+
+
+class Notifier:
+    """Orchestrates a list of channels with per-channel retry + logging."""
+
+    def __init__(
+        self,
+        channels: Sequence[NotifyChannel],
+        *,
+        max_attempts: int = _DEFAULT_MAX_ATTEMPTS,
+        base_backoff_seconds: float = _DEFAULT_BASE_BACKOFF_SECONDS,
+        sleep: Callable[[float], None] = time.sleep,
+    ) -> None:
+        if max_attempts < 1:
+            raise ValueError("max_attempts must be >= 1")
+        self._channels = list(channels)
+        self._max_attempts = max_attempts
+        self._base_backoff = base_backoff_seconds
+        self._sleep = sleep
+
+    @property
+    def channels(self) -> List[NotifyChannel]:
+        return list(self._channels)
+
+    def notify(self, payload: NotifyPayload) -> NotifyResult:
+        result = NotifyResult()
+        for channel in self._channels:
+            outcome = self._send_one(channel, payload)
+            result.outcomes.append(outcome)
+        if result.attempted_count and not result.delivered_count:
+            logger.warning(
+                "Notifier: payload %r failed across all %d channel(s)",
+                payload.title,
+                result.attempted_count,
+            )
+        return result
+
+    def _send_one(
+        self, channel: NotifyChannel, payload: NotifyPayload
+    ) -> ChannelOutcome:
+        if not channel.is_available():
+            logger.debug("Notifier: channel %r not available, skipping", channel.name)
+            return ChannelOutcome(
+                name=channel.name,
+                delivered=False,
+                attempts=0,
+                error="channel not available",
+            )
+
+        last_error: Optional[str] = None
+        for attempt in range(1, self._max_attempts + 1):
+            try:
+                channel.send(payload)
+                logger.info(
+                    "Notifier: %s delivered on attempt %d (title=%r)",
+                    channel.name,
+                    attempt,
+                    payload.title,
+                )
+                return ChannelOutcome(
+                    name=channel.name, delivered=True, attempts=attempt
+                )
+            except NotifierTransportError as exc:
+                last_error = str(exc)
+                logger.warning(
+                    "Notifier: %s attempt %d/%d failed: %s",
+                    channel.name,
+                    attempt,
+                    self._max_attempts,
+                    exc,
+                )
+            except Exception as exc:  # noqa: BLE001 - defensive: unexpected error
+                last_error = f"{type(exc).__name__}: {exc}"
+                logger.exception(
+                    "Notifier: %s attempt %d/%d raised unexpectedly",
+                    channel.name,
+                    attempt,
+                    self._max_attempts,
+                )
+            if attempt < self._max_attempts:
+                self._sleep(self._base_backoff * (2 ** (attempt - 1)))
+
+        return ChannelOutcome(
+            name=channel.name,
+            delivered=False,
+            attempts=self._max_attempts,
+            error=last_error,
+        )
+
+
+# ---------------------------------------------------------------------------
+# Settings glue
+# ---------------------------------------------------------------------------
+
+
+def build_channels_from_settings(
+    publisher: PublisherSettings,
+    *,
+    email_to_addrs: Sequence[str] = (),
+    webhook_transport: Optional[WebhookTransport] = None,
+    wecom_transport: Optional[WecomAppTransport] = None,
+    email_transport: Optional[EmailTransport] = None,
+) -> List[NotifyChannel]:
+    """Materialize channel instances from existing publisher config.
+
+    Each channel auto-skips itself via ``is_available`` if its config
+    block is incomplete — caller is expected to keep the full list and
+    pass it to :class:`Notifier`.
+    """
+    channels: List[NotifyChannel] = []
+
+    if publisher.notify_channel == "wecom_app":
+        channels.append(
+            WecomAppChannel(
+                corp_id=publisher.wecom_corp_id,
+                corp_secret=publisher.wecom_corp_secret,
+                agent_id=publisher.wecom_agent_id,
+                to_user=publisher.wecom_to_user,
+                to_party=publisher.wecom_to_party,
+                to_tag=publisher.wecom_to_tag,
+                message_type=publisher.wecom_message_type,
+                transport=wecom_transport,
+            )
+        )
+    else:
+        channels.append(
+            WebhookChannel(
+                url=publisher.wechat_webhook,
+                transport=webhook_transport,
+                message_type=publisher.wecom_message_type,
+            )
+        )
+
+    channels.append(
+        EmailChannel(
+            enabled=publisher.email_enabled,
+            host=publisher.smtp_host,
+            port=publisher.smtp_port,
+            username=publisher.smtp_username,
+            password=publisher.smtp_password,
+            use_tls=publisher.smtp_use_tls,
+            use_ssl=publisher.smtp_use_ssl,
+            from_address=publisher.email_from_address,
+            from_name=publisher.email_from_name,
+            to_addrs=email_to_addrs,
+            transport=email_transport,
+        )
+    )
+
+    return channels
+
+
+__all__ = [
+    "ChannelOutcome",
+    "EmailChannel",
+    "HitSummary",
+    "Notifier",
+    "NotifierTransportError",
+    "NotifyChannel",
+    "NotifyPayload",
+    "NotifyResult",
+    "WebhookChannel",
+    "WecomAppChannel",
+    "build_channels_from_settings",
+    "render_batch_payload",
+    "render_instant_payload",
+]
