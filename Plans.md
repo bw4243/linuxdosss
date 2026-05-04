@@ -172,6 +172,7 @@
 #### P1-2：源扫描与候选构建
 - **DoD**：`content_watch/scanner.py` 支持从 `MonitorSource` 表达式扫描指定源；先做标题/作者/时间初筛，再进入详情；空结果不抛错；≥3 条单测覆盖命中 / 不命中 / 黑名单
 - **Depends**: P1-1 | **Status**: cc:完了 [08a3630] | **Owner**: Coding Agent | **Effort**: medium
+- **Notes**: review 后补修规则 `source_expr` 与当前扫描源的匹配过滤；dispatcher/GUI 失败时 `collector_kind` 遥测改为记录最后实际失败的 collector，避免状态面板误报为 API。
 
 #### P1-3：规则引擎
 - **DoD**：`content_watch/rules.py` 实现关键词 / 正则 / 黑名单 / 权重评分；输出 `score` + `reasons`；纯函数无 IO；≥6 条单测覆盖各分支
@@ -180,6 +181,7 @@
 #### P1-4：正文 / 评论二筛流水线
 - **DoD**：候选命中后再抓正文与评论；评论最大加载数受 `WatchSettings` 控制；单帖失败只记 warning，不中断整轮；≥1 条端到端集成测试通过
 - **Depends**: P1-2, P1-3 | **Status**: cc:完了 [4373ea3] | **Owner**: Coding Agent | **Effort**: high
+- **Notes**: review 后补修 `max_replies_per_topic=0` 语义，现明确表示“跳过评论”；正文保留、回复列表清空，再进入二筛评分。
 
 #### P1-5：规则级去重
 - **DoD**：`content_watch/dedup.py` 实现规则级去重：`source_key + (topic_id or normalized_url) + rule_hash`；同帖同规则重复命中只更新 `last_seen_at`；过冷却窗口可再次通知；≥3 条单测通过
@@ -189,7 +191,7 @@
 - **DoD**：`reasons` 按贡献排序、去重，并保留规则命中原因；日志与 UI 能直接展示；≥1 条单测覆盖顺序与去重
 - **Depends**: P1-3 | **Status**: cc:完了 [e5093c8] | **Owner**: Coding Agent | **Effort**: low
 
-**P1 整体验收**：给定源和规则能稳定产出带 `reasons` 的命中列表；同一帖重复扫描不重复入库；规则修改后可重新触发。
+**P1 整体验收**：给定源和规则能稳定产出带 `reasons` 的命中列表；同一帖重复扫描不重复入库；规则修改后可重新触发。当前 `content_watch/tests` 回归为 **170 passed**（含 P1 review 后补回归）。
 
 ---
 
@@ -197,21 +199,21 @@
 
 #### P2-1：SQLite schema / migration
 - **DoD**：新增 `watch_rules` / `watch_runs` / `watch_items` / `watch_hits`；提供迁移与初始化；空库可自动创建；≥1 条迁移单测通过
-- **Depends**: P0-2 | **Status**: cc:TODO | **Owner**: Coding Agent | **Effort**: medium
+- **Depends**: P0-2 | **Status**: cc:完了 [857358e] | **Owner**: Coding Agent | **Effort**: medium
 
 #### P2-2：Repository / facade
 - **DoD**：`content_watch/store.py` 提供增删改查与批量写入；GUI 不直接碰 SQL；≥3 条仓储单测通过
-- **Depends**: P2-1 | **Status**: cc:TODO | **Owner**: Coding Agent | **Effort**: medium
+- **Depends**: P2-1 | **Status**: cc:完了 [6137552] | **Owner**: Coding Agent | **Effort**: medium
 
 #### P2-3：Notifier adapter
 - **DoD**：`content_watch/notifier.py` 新增 webhook / wecom_app / email 薄适配；复用现有配置项，不重写配置系统；发送失败可重试并落日志；≥3 条单测通过
-- **Depends**: P2-2 | **Status**: cc:TODO | **Owner**: Coding Agent | **Effort**: medium
+- **Depends**: P2-2 | **Status**: cc:完了 [cfb56de] | **Owner**: Coding Agent | **Effort**: medium
 
 #### P2-4：批量摘要与即时推送策略
 - **DoD**：支持按批次汇总推送；高分命中可即时推送；推送内容包含标题、源、评分、命中原因、链接；≥1 条集成测试通过
-- **Depends**: P1-6, P2-3 | **Status**: cc:TODO | **Owner**: Coding Agent | **Effort**: medium
+- **Depends**: P1-6, P2-3 | **Status**: cc:完了 [b47f1ff] | **Owner**: Coding Agent | **Effort**: medium
 
-**P2 整体验收**：命中可追踪、可查询、可回放；推送不刷屏；批量摘要与即时推送都可工作。
+**P2 整体验收**：命中可追踪、可查询、可回放；推送不刷屏；批量摘要与即时推送都可工作。当前 `content_watch/tests` 回归 = **232 passed**（含 P2-1~P2-4 共 62 条新增测试：迁移 14 / 仓储 15 / 通知器 25 / 推送策略 8）。
 
 ---
 
@@ -278,4 +280,3 @@
 - 命中结果可落库、可去重、可推送。
 - GUI 可配置、可启停、可查看状态。
 - 不影响现有浏览 / 点赞 / AI 回复功能。
-
