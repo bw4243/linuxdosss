@@ -6,6 +6,7 @@ lock the failure-isolation and reply-cap contracts in.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import datetime, timezone
 from typing import List, Optional, Tuple
 
@@ -284,3 +285,42 @@ class TestReplyCap:
         assert capped_content is not None
         assert len(capped_content.replies) == weights.max_replies_per_topic
         assert capped_content.reply_count == weights.max_replies_per_topic
+
+    def test_max_replies_per_topic_zero_skips_replies(self, weights) -> None:
+        zero_reply_weights = replace(weights, max_replies_per_topic=0)
+        items = [_item(51, "VPS deal")]
+        replies = [
+            Reply(
+                user_id=1,
+                username="u1",
+                content="reply 1",
+                created_at="2026-01-01T00:00:00Z",
+            ),
+            Reply(
+                user_id=2,
+                username="u2",
+                content="reply 2",
+                created_at="2026-01-02T00:00:00Z",
+            ),
+        ]
+        contents = {51: _content(51, body="cheap VPS", replies=replies)}
+        collector = _FakeCollector(items, contents=contents)
+        dispatcher = CollectorDispatcher(collector)
+
+        rule = WatchRule(
+            name="vps",
+            enabled=True,
+            source_expr="latest",
+            include_keywords=("vps",),
+            threshold=0.5,
+        )
+        scanner = Scanner(dispatcher, zero_reply_weights)
+        scan = _run(scanner.scan(SOURCE, [rule], now=NOW))
+        pipeline = EnrichmentPipeline(dispatcher, zero_reply_weights)
+        result = _run(pipeline.enrich(scan.candidates, [rule]))
+
+        assert len(result.hits) == 1
+        capped_content = result.hits[0].content
+        assert capped_content is not None
+        assert capped_content.replies == []
+        assert capped_content.reply_count == 0

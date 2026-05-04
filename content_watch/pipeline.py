@@ -206,10 +206,14 @@ class EnrichmentPipeline:
         if content is None:
             return None
         cap = self._weights.max_replies_per_topic
-        # max_replies_per_topic is validated >= 1 in WatchSettings, so
-        # a cap of 0 is impossible. We still guard for safety so a
-        # custom-built WatchSettings in tests can't cause OOB slicing.
-        if cap <= 0 or len(content.replies) <= cap:
+        # ``0`` is an allowed config value meaning "skip replies" — keep
+        # the OP body but clear the reply list before second-pass rule
+        # evaluation. Positive values cap the loaded replies.
+        if cap <= 0:
+            content.replies = []
+            content.reply_count = 0
+            return content
+        if len(content.replies) <= cap:
             return content
         # Mutate in place — TopicContent is a regular @dataclass (not
         # frozen) so we slice the list directly and update reply_count
