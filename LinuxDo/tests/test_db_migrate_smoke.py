@@ -32,7 +32,12 @@ _MIGRATIONS_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(o
                                "ai_comment_core", "migrations")
 
 # Migration files that must remain after pruning.
-EXPECTED_MIGRATIONS = {"005_add_reply_decision.sql"}
+# 005: AI reply decision columns (F4-B).
+# 006: Watch-mode storage tables (P2-1).
+EXPECTED_MIGRATIONS = {
+    "005_add_reply_decision.sql",
+    "006_add_watch_tables.sql",
+}
 
 # Migration names that were removed in F4-B (must NOT be applied).
 DEAD_MIGRATIONS = {
