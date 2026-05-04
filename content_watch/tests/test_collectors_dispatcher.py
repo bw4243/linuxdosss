@@ -12,6 +12,7 @@ from ai_comment_core.monitor_source_parser import MonitorSource
 from content_watch.collectors import (
     Collector,
     CollectorDispatcher,
+    CollectorFetchError,
     get_collector,
 )
 from content_watch.models import WatchItem
@@ -167,6 +168,14 @@ class TestOneShotFallback:
         d = CollectorDispatcher(api, None)
         with pytest.raises(RuntimeError, match="api fetch failed"):
             _run(runner, d.fetch_topics(SOURCE))
+
+    def test_fallback_failure_carries_final_collector_kind(self, runner) -> None:
+        api = _FakeCollector("api", raise_on_topics=True)
+        gui = _FakeCollector("gui", raise_on_topics=True)
+        d = CollectorDispatcher(api, gui)
+        with pytest.raises(CollectorFetchError, match="gui fetch failed") as exc:
+            _run(runner, d.fetch_topics(SOURCE))
+        assert exc.value.collector_kind == "gui"
 
     def test_no_gui_failed_marker_returns_failed_method(self, runner) -> None:
         # Without a GUI fallback configured, a "failed" method has to

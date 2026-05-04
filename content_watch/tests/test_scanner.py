@@ -18,6 +18,9 @@ from content_watch.scanner import Scanner
 
 
 SOURCE = MonitorSource(key="latest", type="latest", value=None, interval_minutes=10)
+SOURCE_TAG = MonitorSource(
+    key="tag:deals", type="tag", value="deals", interval_minutes=10
+)
 NOW = datetime(2026, 5, 3, 12, 0, tzinfo=timezone.utc)
 
 
@@ -158,6 +161,47 @@ class TestScanFiltering:
         assert result.candidates == ()
         assert result.blocked_count == 1
 
+    def test_source_expr_mismatch_does_not_promote(self, weights) -> None:
+        items = [_item(topic_id=4, title="VPS deal")]
+        rule = WatchRule(
+            name="tag-only",
+            enabled=True,
+            source_expr="tag:deals",
+            include_keywords=("vps",),
+            threshold=0.5,
+        )
+        dispatcher = _dispatcher(items)
+        scanner = Scanner(dispatcher, weights)
+        result = _run(scanner.scan(SOURCE, [rule], now=NOW))
+
+        assert result.candidates == ()
+        assert result.blocked_count == 0
+
+    def test_multi_source_expr_matches_when_source_in_set(self, weights) -> None:
+        items = [
+            WatchItem(
+                topic_id=5,
+                source_key=SOURCE_TAG.key,
+                title="VPS deal",
+                url="https://linux.do/tag/deals/5",
+                author="alice",
+                created_at=NOW,
+            )
+        ]
+        rule = WatchRule(
+            name="multi",
+            enabled=True,
+            source_expr="latest,tag:deals",
+            include_keywords=("vps",),
+            threshold=0.5,
+        )
+        dispatcher = _dispatcher(items)
+        scanner = Scanner(dispatcher, weights)
+        result = _run(scanner.scan(SOURCE_TAG, [rule], now=NOW))
+
+        assert len(result.candidates) == 1
+        assert result.candidates[0].item.topic_id == 5
+
 
 class TestScanEdgeCases:
     def test_empty_collector_response_is_not_error(self, weights) -> None:
@@ -179,6 +223,21 @@ class TestScanEdgeCases:
 
         assert result.error == "network gone"
         assert result.method == "failed"
+        assert result.fetched == ()
+
+    def test_downgraded_gui_failure_records_gui_collector_kind(self, weights) -> None:
+        api = _FakeCollector([], raise_exc=RuntimeError("api down"))
+        gui = _FakeCollector([], raise_exc=RuntimeError("gui down"))
+        gui.KIND = "gui"
+        dispatcher = CollectorDispatcher(api, gui, failure_threshold=1, retry_minutes=30)
+        scanner = Scanner(dispatcher, weights)
+
+        # First scan: API fails, dispatcher falls back to GUI which also fails.
+        result = _run(scanner.scan(SOURCE, [], now=NOW))
+
+        assert result.error == "gui down"
+        assert result.method == "failed"
+        assert result.collector_kind == "gui"
         assert result.fetched == ()
 
     def test_old_items_dropped_by_time_prefilter(self, weights) -> None:

@@ -36,10 +36,10 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import List, Optional, Sequence, Tuple
 
-from ai_comment_core.monitor_source_parser import MonitorSource
+from ai_comment_core.monitor_source_parser import MonitorSource, parse_sources
 from ai_comment_core.settings import WatchSettings
 
-from content_watch.collectors import CollectorDispatcher
+from content_watch.collectors import CollectorDispatcher, CollectorFetchError
 from content_watch.models import (
     WatchCollectorKind,
     WatchItem,
@@ -154,12 +154,7 @@ class Scanner:
             )
             return ScanResult(
                 source_key=source.key,
-                # On total failure we don't know which collector tried
-                # last; record "api" as the contract default — a
-                # downgrade will only have happened after the scanner
-                # asked, so the dispatcher's first attempt was always
-                # the API path.
-                collector_kind="api",
+                collector_kind=self._error_collector_kind(source, exc),
                 method="failed",
                 fetched=(),
                 candidates=(),
@@ -170,7 +165,11 @@ class Scanner:
         blocked = 0
         too_old = 0
         cutoff = self._cutoff(now)
-        active_rules = [rule for rule in rules if rule.enabled]
+        active_rules = [
+            rule
+            for rule in rules
+            if rule.enabled and self._rule_applies_to_source(rule, source)
+        ]
 
         for item in items:
             # Time prefilter is the cheapest possible drop — do it
@@ -212,6 +211,30 @@ class Scanner:
             # WatchItem.created_at.
             anchor = anchor.replace(tzinfo=timezone.utc)
         return anchor - timedelta(days=self._max_age_days)
+
+    @staticmethod
+    def _rule_applies_to_source(rule: WatchRule, source: MonitorSource) -> bool:
+        """Return True iff ``rule.source_expr`` includes ``source``.
+
+        ``WatchRule.source_expr`` reuses the same comma-separated
+        ``MonitorSource`` syntax as env config. The scanner is the first
+        boundary where that expression matters operationally, so this is
+        the right place to resolve it once per scan.
+        """
+        try:
+            allowed_sources = parse_sources(rule.source_expr)
+        except Exception:  # pragma: no cover - parser is already defensive
+            return False
+        return any(candidate.key == source.key for candidate in allowed_sources)
+
+    def _error_collector_kind(
+        self,
+        source: MonitorSource,
+        error: BaseException,
+    ) -> WatchCollectorKind:
+        if isinstance(error, CollectorFetchError):
+            return error.collector_kind
+        return self._dispatcher.get_collector(source).KIND
 
 
 __all__ = ["Scanner", "ScanResult", "ScanCandidate"]

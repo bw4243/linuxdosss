@@ -41,6 +41,29 @@ from content_watch.models import WatchCollectorKind, WatchItem
 logger = logging.getLogger(__name__)
 
 
+class CollectorFetchError(RuntimeError):
+    """Raised when a collector fetch fails and the caller needs context.
+
+    The dispatcher may attempt API → GUI one-shot fallback within a
+    single ``fetch_topics`` call. If the final attempted collector still
+    fails, upstream code (scanner / runner telemetry) needs to know which
+    collector actually failed rather than guessing from current downgrade
+    state. This exception preserves that last-attempted ``collector_kind``
+    while remaining a ``RuntimeError`` for existing callers/tests.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        collector_kind: WatchCollectorKind,
+        cause: BaseException,
+    ) -> None:
+        super().__init__(message)
+        self.collector_kind = collector_kind
+        self.cause = cause
+
+
 @runtime_checkable
 class Collector(Protocol):
     """Minimal async surface every collector backend implements.
@@ -207,7 +230,11 @@ class CollectorDispatcher:
     ) -> Tuple[List[WatchItem], str, WatchCollectorKind]:
         fallback = self._fallback_collector(primary)
         if fallback is None:
-            raise primary_exc
+            raise CollectorFetchError(
+                str(primary_exc) or primary_exc.__class__.__name__,
+                collector_kind=primary.KIND,
+                cause=primary_exc,
+            ) from primary_exc
         return await self._do_fallback(source, primary, fallback)
 
     async def _do_fallback(
@@ -225,7 +252,14 @@ class CollectorDispatcher:
         # NOTE: a single fetch_topics call performs one fallback. We
         # do NOT wrap this call in another try/except that would loop
         # back to the API — Plans.md P1-1 DoD pins one-shot fallback.
-        items, method = await fallback.fetch_topics(source)
+        try:
+            items, method = await fallback.fetch_topics(source)
+        except Exception as exc:  # noqa: BLE001 — preserve final collector kind
+            raise CollectorFetchError(
+                str(exc) or exc.__class__.__name__,
+                collector_kind=fallback.KIND,
+                cause=exc,
+            ) from exc
         return items, method, fallback.KIND
 
     def _record_success(
@@ -280,5 +314,6 @@ def get_collector(
 __all__ = [
     "Collector",
     "CollectorDispatcher",
+    "CollectorFetchError",
     "get_collector",
 ]
