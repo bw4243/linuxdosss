@@ -47,12 +47,20 @@ class Reply:
 
 @dataclass
 class TopicContent:
-    """Represents the complete content of a topic including replies."""
+    """Represents the complete content of a topic including replies.
+
+    ``main_author_id`` / ``main_author_username`` enrich the payload with
+    the original poster's identity so downstream consumers (watch-mode
+    blacklist rules, reply generation filters) do not have to infer it
+    from the reply list.
+    """
     topic_id: int
     title: str
     content: str
     replies: List[Reply]
     reply_count: int
+    main_author_id: int = 0
+    main_author_username: str = ""
 
 
 class LinuxDoAPIClient:
@@ -760,6 +768,8 @@ class LinuxDoAPIClient:
             content=(main_post.get("content") or "").strip(),
             replies=replies,
             reply_count=len(replies),
+            main_author_id=int(main_post.get("user_id") or 0),
+            main_author_username=(main_post.get("username") or "").strip(),
         )
 
     async def _fetch_topic_content_via_browser(self, topic_id: int) -> Optional[TopicContent]:
@@ -943,6 +953,8 @@ class LinuxDoAPIClient:
             # First post is the main topic content
             main_post = posts[0]
             content = main_post.get('cooked', '')  # HTML content
+            main_author_id = int(main_post.get('user_id') or 0)
+            main_author_username = (main_post.get('username') or '').strip()
             
             # Convert HTML to plain text for content
             if content:
@@ -979,7 +991,9 @@ class LinuxDoAPIClient:
                 title=title,
                 content=content,
                 replies=replies,
-                reply_count=reply_count
+                reply_count=reply_count,
+                main_author_id=main_author_id,
+                main_author_username=main_author_username,
             )
             
         except CloudflareChallengeError:

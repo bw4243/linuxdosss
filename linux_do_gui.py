@@ -2734,6 +2734,7 @@ class Bot:
             )
             if main_post:
                 main_author_id = int(main_post.get("user_id") or 0)
+                main_author_username = (main_post.get("username") or "").strip()
                 replies = [
                     Reply(
                         user_id=int(item.get("user_id") or 0),
@@ -2751,6 +2752,8 @@ class Bot:
                     content=(main_post.get("content") or "").strip(),
                     replies=replies,
                     reply_count=len(replies),
+                    main_author_id=main_author_id,
+                    main_author_username=main_author_username,
                 )
                 s._log_ai_context_reply_preview(
                     replies,
@@ -2842,6 +2845,7 @@ class Bot:
             posts[0],
         )
         main_author_id = int(main_post.get("user_id") or 0)
+        main_author_username = (main_post.get("username") or "").strip()
         replies = [
             Reply(
                 user_id=int(item.get("user_id") or 0),
@@ -2860,6 +2864,8 @@ class Bot:
             content=(main_post.get("content") or "").strip(),
             replies=replies,
             reply_count=len(replies),
+            main_author_id=main_author_id,
+            main_author_username=main_author_username,
         )
         s._log_ai_context_reply_preview(
             replies,

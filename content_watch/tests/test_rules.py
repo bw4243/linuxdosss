@@ -68,6 +68,8 @@ def _content(
     title: str = "VPS deal",
     body: str = "cheap VPS in HK",
     replies: Optional[list] = None,
+    main_author_id: int = 0,
+    main_author_username: str = "",
 ) -> TopicContent:
     return TopicContent(
         topic_id=12345,
@@ -75,6 +77,8 @@ def _content(
         content=body,
         replies=replies if replies is not None else [],
         reply_count=len(replies or []),
+        main_author_id=main_author_id,
+        main_author_username=main_author_username,
     )
 
 
@@ -281,6 +285,47 @@ class TestExcludeAndBlacklist:
             rule, _item(title="VPS", author="spammer"), weights
         )
         assert verdict.blocked is True
+
+    def test_author_blacklist_matches_second_pass_main_author_username(
+        self, weights
+    ) -> None:
+        rule = WatchRule(
+            name="vps",
+            enabled=True,
+            source_expr="latest",
+            include_keywords=("VPS",),
+            author_blacklist=("Spammer",),
+            threshold=0.0,
+        )
+        verdict = evaluate_rule(
+            rule,
+            _item(title="VPS", author=""),
+            weights,
+            content=_content(main_author_username="spammer"),
+        )
+        assert verdict.blocked is True
+        assert verdict.reasons[0].matcher == "author_blacklist"
+        assert verdict.reasons[0].matched_value == "Spammer"
+
+    def test_author_blacklist_matches_second_pass_main_author_id(
+        self, weights
+    ) -> None:
+        rule = WatchRule(
+            name="vps",
+            enabled=True,
+            source_expr="latest",
+            include_keywords=("VPS",),
+            author_blacklist=("42",),
+            threshold=0.0,
+        )
+        verdict = evaluate_rule(
+            rule,
+            _item(title="VPS", author=""),
+            weights,
+            content=_content(main_author_id=42),
+        )
+        assert verdict.blocked is True
+        assert verdict.reasons[0].matched_value == "42"
 
 
 # ---------------------------------------------------------------------------

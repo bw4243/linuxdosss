@@ -129,8 +129,9 @@ class ApiCollector:
             title=str(title or "").strip() or "<empty>",
             url=str(url),
             # Discourse exposes user_id but not username on the list
-            # endpoint; carry the id as a string and let the rule
-            # engine resolve names later if it ever needs to.
+            # endpoint; carry the id as a string as the first-pass author
+            # identity. On the second pass TopicContent enriches this with
+            # main_author_username / main_author_id.
             author=str(author_uid) if author_uid is not None else "",
             created_at=_parse_created_at(created_at),
             excerpt="",

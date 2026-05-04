@@ -155,19 +155,40 @@ def _field_weight(field: str, weights: WatchSettings) -> float:
     return 0.0
 
 
-def _author_label(content: Optional[TopicContent], item: WatchItem) -> str:
-    """Author label for blacklist matching. Prefers the item-level
-    author (the list-page user id) and falls back to the second-pass
-    main post user id once we have it."""
+def _author_candidates(
+    item: WatchItem,
+    content: Optional[TopicContent],
+) -> Tuple[str, ...]:
+    """Return normalized author identifiers for blacklist matching.
+
+    ``WatchItem.author`` is the first-pass identity carried by the
+    collector: today the API list path provides the OP ``user_id`` as a
+    string, while the GUI list path may have no author at all. On the
+    second pass, :class:`TopicContent` enriches this with
+    ``main_author_id`` and ``main_author_username`` so the rule engine
+    can match either representation without the scanner having to
+    special-case collector origin.
+    """
+    raw: List[str] = []
     if item.author:
-        return item.author
-    if content and content.replies:
-        # Replies carry usernames; the OP isn't in `replies` but the
-        # list endpoint already gave us its id. Use the OP id from the
-        # caller's WatchItem as the canonical answer; we only land
-        # here when the WatchItem.author is empty.
-        return ""
-    return ""
+        raw.append(item.author)
+    if content is not None:
+        if content.main_author_username:
+            raw.append(content.main_author_username)
+        if content.main_author_id:
+            raw.append(str(content.main_author_id))
+    deduped: List[str] = []
+    seen: set[str] = set()
+    for value in raw:
+        normalized = value.strip()
+        if not normalized:
+            continue
+        folded = normalized.casefold()
+        if folded in seen:
+            continue
+        seen.add(folded)
+        deduped.append(normalized)
+    return tuple(deduped)
 
 
 # ---------------------------------------------------------------------------
@@ -212,18 +233,9 @@ def _check_blacklist(
     """Return a Reason if the author is blacklisted, else None."""
     if not rule.author_blacklist:
         return None
-    candidates = []
-    if item.author:
-        candidates.append(item.author)
-    if content is not None:
-        for reply in content.replies:
-            # Author blacklist applies to OP, not commenters; only OP
-            # (post #1) is relevant. The watch fallback collector
-            # surfaces main_author_id via GuiTopicContent (P0-5);
-            # call sites that have it should set item.author before
-            # evaluating. Here we only have the WatchItem.
-            break  # explicit: replies do not contribute to OP blacklist
-    norm_candidates = {c.casefold() for c in candidates if c}
+    norm_candidates = {
+        candidate.casefold() for candidate in _author_candidates(item, content)
+    }
     for blocked in rule.author_blacklist:
         if not blocked:
             continue

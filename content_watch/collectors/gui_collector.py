@@ -227,10 +227,9 @@ class GuiCollector:
             source_key=source_key,
             title=title,
             url=url,
-            # Bot.get_topics' DOM scrape doesn't surface author id; the
-            # JSON path does but rule consumers should treat author as
-            # advisory and use main_author_id from the second-pass
-            # content fetch when available.
+            # Bot.get_topics' DOM scrape doesn't surface author identity;
+            # the second-pass TopicContent fetch fills
+            # main_author_id/main_author_username for blacklist matching.
             author="",
             created_at=created_at,
             excerpt="",
