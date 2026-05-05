@@ -1,0 +1,7 @@
+{"file": ".trellis/spec/backend/index.md", "reason": "Backend spec entrypoint and pre-development checklist."}
+{"file": ".trellis/spec/backend/directory-structure.md", "reason": "Keeps new GUI/watch files aligned with existing project structure."}
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "Defines testing and quality expectations for the implementation."}
+{"file": ".trellis/spec/backend/error-handling.md", "reason": "Guides graceful failure handling so GUI/watch errors do not crash the app."}
+{"file": ".trellis/spec/backend/logging-guidelines.md", "reason": "Guides runner/scheduler/status logging for debugging and operations."}
+{"file": ".trellis/spec/guides/code-reuse-thinking-guide.md", "reason": "Encourages reuse of existing store/runner/GUI patterns instead of parallel abstractions."}
+{"file": ".trellis/spec/guides/cross-layer-thinking-guide.md", "reason": "Keeps GUI, controller, store, runner, and notifier boundaries clean."}

@@ -825,8 +825,79 @@ class WatchStore:
             notified_at=_parse_iso(row["notified_at"]),
         )
 
+    # ----- status summary (P3-3) ---------------------------------------
+
+    def summarize_status(self) -> "WatchStatusSummary":
+        """Single-query snapshot for the GUI status panel.
+
+        The watch tab polls this on a 3-second cadence (P3-3); keeping
+        the SQL local and bundling the three counts under one lock
+        acquisition is cheaper than three round-trips and avoids
+        torn reads (e.g. a hit moving from pending → notified between
+        two queries).
+        """
+        with self._lock:
+            cur = self._conn.execute(
+                """
+                SELECT
+                    (SELECT COUNT(*) FROM watch_hits)                              AS hits_total,
+                    (SELECT COUNT(*) FROM watch_hits WHERE status = 'pending')     AS pending_count,
+                    (SELECT COUNT(*) FROM watch_rules WHERE enabled = 1)           AS active_rules
+                """
+            )
+            row = cur.fetchone()
+            run_row = self._conn.execute(
+                """
+                SELECT run_at, source_key, error
+                  FROM watch_runs
+              ORDER BY run_at DESC
+                 LIMIT 1
+                """
+            ).fetchone()
+        last_run_at: Optional[datetime] = None
+        last_source: Optional[str] = None
+        last_error: Optional[str] = None
+        if run_row is not None:
+            last_run_at = _parse_iso_required(run_row["run_at"])
+            last_source = run_row["source_key"]
+            last_error = run_row["error"]
+        return WatchStatusSummary(
+            hits_total=int(row["hits_total"]) if row else 0,
+            pending_count=int(row["pending_count"]) if row else 0,
+            active_rule_count=int(row["active_rules"]) if row else 0,
+            last_run_at=last_run_at,
+            last_run_source=last_source,
+            last_run_error=last_error,
+        )
+
+
+# ---------------------------------------------------------------------------
+# Read models exposed to higher layers (GUI status panel, dispatcher).
+# ---------------------------------------------------------------------------
+
+
+from dataclasses import dataclass as _dataclass  # noqa: E402  (avoid name shadow above)
+
+
+@_dataclass(frozen=True)
+class WatchStatusSummary:
+    """Aggregate snapshot rendered by the watch GUI status panel.
+
+    Returned by :meth:`WatchStore.summarize_status`. Frozen so the
+    polling loop can compare two summaries by equality before re-rendering
+    if it ever wants to skip redundant Tk updates.
+    """
+
+    hits_total: int
+    pending_count: int
+    active_rule_count: int
+    last_run_at: Optional[datetime]
+    last_run_source: Optional[str]
+    last_run_error: Optional[str]
+
 
 __all__ = [
+    "WatchStatusSummary",
     "WatchStore",
     "WatchStoreError",
 ]

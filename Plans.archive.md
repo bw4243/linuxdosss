@@ -5,6 +5,108 @@ work remains `Plans.md`. Entries are newest first.
 
 ---
 
+## Watch sprint — GUI 原生内容监控（2026-05-05 完）
+
+只读论坛内容监控：定时扫描 → 规则筛选 → 去重 → 批量/即时推送。watch 跑在
+独立后台线程 + 独立 event loop，不复用 `_ai_loop`，不裸调 `asyncio.run`，
+不影响现有 browse / like / AI reply 语义。
+
+### Sprint 约束
+
+- 不复用 `LinuxDo/linuxdo/` 抓取层。
+- 主采集走 `ai_comment_core/api_scraper.py`；GUI 浏览器抓取仅做降级路径。
+- 监控只读：监控、筛选、记录、推送；不自动回帖、不发帖。
+- 异步只走 watch 专属后台 loop；不裸 `asyncio.run`。
+- 通知复用现有 webhook / wecom_app / email；薄适配新增。
+- GUI 配置显式保存，不做 autosave；保存后不热更新，运行中改动需 `restart` 才生效。
+- 状态展示采用轮询快照（3000ms），不做事件推送。
+
+### 数据模型 / 落点
+
+| 层 | 落点 |
+|---|---|
+| 配置 | `ai_comment_core/settings.py::WatchSettings` + `content_watch/watch_profile.py`（GUI 显式保存） |
+| 数据模型 | `content_watch/models.py`（`WatchRule` / `WatchItem` / `WatchHit` / `WatchRun`） |
+| 采集 | `content_watch/collectors/api_collector.py` + `gui_collector.py` + dispatcher |
+| 规则 / 去重 | `content_watch/rules.py` + `dedup.py` |
+| 流水线 / 推送 | `content_watch/pipeline.py` + `push.py` + `notifier.py` |
+| 调度 / 生命周期 | `content_watch/runner.py`（runner）+ `service.py`（薄控制层） |
+| 存储 | `content_watch/store.py` + `WatchStatusSummary` facade；表 `watch_rules` / `watch_runs` / `watch_items` / `watch_hits` |
+| GUI | `linux_do_gui_watch_tab.py` 内容监控 tab + `linux_do_gui.py` Notebook 接入、托盘联动 |
+
+### 完成的任务（21 件）
+
+#### P0 — 运行边界与配置模型
+- **P0-1** `cc:完了 [e5e150f]` — `WatchSettings` + 配置解析。
+- **P0-2** `cc:完了 [e0c36db]` — watch 数据模型（`models.py`）。
+- **P0-3** `cc:完了 [fca5665]` — watch 专属后台 loop 与生命周期（`runner.py`）。
+- **P0-4** `cc:完了 [449b9cc]` — GUI 浏览器互斥 BrowserLock 机制。
+- **P0-5** `cc:完了 [a778a7c]` — 抽出 GUI 只读采集 helper（`gui_helpers.py` + ReadOnlyBot Protocol）。
+- **P0-6** `cc:完了 [7977efa]` — API collector 薄封装。
+- **P0-7** `cc:完了 [b44beb7]` — GUI fallback collector 薄封装。
+
+#### P1 — 采集 / 筛选 / 去重
+- **P1-1** `cc:完了 [f2a1622]` — Collector dispatcher。
+- **P1-2** `cc:完了 [08a3630]` — 源扫描与候选构建（review 后补 `source_expr` 过滤、`collector_kind` 遥测改记最后失败的 collector）。
+- **P1-3** `cc:完了 [8db8f6f]` — 规则引擎。
+- **P1-4** `cc:完了 [4373ea3]` — 正文 / 评论二筛流水线（review 后补 `max_replies_per_topic=0` = 跳过评论）。
+- **P1-5** `cc:完了 [bc8636b]` — 规则级去重（`source_key + (topic_id or normalized_url) + rule_hash`）。
+- **P1-6** `cc:完了 [e5093c8]` — 命中解释（`reasons` 排序去重）。
+
+#### P2 — 存储 / 推送
+- **P2-1** `cc:完了 [857358e]` — SQLite schema / migration。
+- **P2-2** `cc:完了 [6137552]` — Repository / facade（GUI 不直接碰 SQL）。
+- **P2-3** `cc:完了 [cfb56de]` — Notifier adapter。
+- **P2-4** `cc:完了 [b47f1ff]` — 批量摘要 + 即时推送策略。
+
+#### P3 — GUI 与调度（2026-05-05）
+- **P3-1** `cc:完了 [pending-commit]` — 内容监控 tab + 规则 CRUD（简表单 + 显式保存；`WatchTabController` 头脱 Tk；20 条单测）。
+- **P3-2** `cc:完了 [pending-commit]` — `content_watch/service.py::WatchService` 薄控制层；listener 模式驱动 GUI 按钮 + 托盘菜单同步；16 条单测。
+- **P3-3** `cc:完了 [pending-commit]` — 状态面板 3000ms 轮询；`WatchStore.summarize_status()` 单查询 facade；tab `<Destroy>` 自动取消 after job；16 条单测。
+- **P3-4** `cc:完了 [pending-commit]` — 调度配置（`watch_profile.json`，1..1440 整数）；显式保存；`schedule_provider()` 在 `start/restart` 时重读；scan / push tick 各自独立 coroutine 跑在 watch loop；22 条单测。
+
+#### P4 — 测试 / 文档 / 收口（2026-05-05）
+- 单测覆盖规则、去重、推送、生命周期、调度。最终 `content_watch/tests` 回归 = **308 passed**。
+- README 新增 "内容监控（watch 模式）" 章节，覆盖 GUI 入口、配置文件、通知通道。
+- 项目结构章节补 `content_watch/` 目录 + `linux_do_gui_watch_tab.py`。
+- watch sprint 整体迁入本 archive；`Plans.md` 主体仅保留 milestone 摘要 + 后续 backlog。
+
+### 测试矩阵
+
+```
+content_watch/tests/
+├── test_models.py            P0-2
+├── test_runner.py            P0-3
+├── test_gui_helpers.py       P0-5
+├── test_api_collector.py     P0-6
+├── test_gui_collector.py     P0-7
+├── test_collectors_dispatcher.py  P1-1
+├── test_scanner.py           P1-2
+├── test_rules.py             P1-3
+├── test_pipeline.py          P1-4
+├── test_dedup.py             P1-5
+├── test_explain.py           P1-6
+├── test_store_migration.py   P2-1
+├── test_store.py             P2-2
+├── test_notifier.py          P2-3
+├── test_push.py              P2-4
+├── test_watch_tab.py         P3-1   (20)
+├── test_service.py           P3-2   (16)
+├── test_watch_tab_status.py  P3-3   (16)
+└── test_watch_schedule.py    P3-4   (22)
+```
+
+最终 `python3 -m pytest content_watch/tests` = **308 passed**。
+
+### 已知边界 / 后续 backlog
+
+- 主题级相似去重（同主题不同帖）— 不进 MVP。
+- AI 精筛 / 二元判定 — 不进 MVP。
+- 规则自动推荐 — 不进 MVP。
+- 多站点扩展 — 不进 MVP。
+
+---
+
 ## v8.5 Refactor — completed tasks
 
 ### Phase D — 观察期 (2026-04-19 hotfix + scaffolding 完)

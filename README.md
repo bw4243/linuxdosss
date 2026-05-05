@@ -20,6 +20,7 @@
 | **AI 智能评论** | 识别抽奖帖子 → 分析风格 → Gemini 生成自然回复 |
 | **草稿预览** | `dry_run` 模式：生成草稿但不发布，可在 GUI 中预览后决定发布 |
 | **抽奖监控** | 多源抓取 (`latest`, `tag:*`, `category:*`)，自动识别抽奖帖子 |
+| **内容监控** | 用户自定义规则 → 关键词/正则/作者黑名单 → 命中入库 → 批量/即时推送（只读，不回帖） |
 | **深度爬楼** | 完整阅读帖子所有楼层，精确统计爬楼数 |
 | **快速浏览** | 只爬 3-5 层就换帖，快速增加浏览话题数 |
 | **自动点赞** | 支持点赞主帖和回复，可自定义点赞概率 |
@@ -92,6 +93,29 @@ source fetch → lottery detection → context selection → Gemini 生成 → d
 - 可配置最大回复数、关键词、频率限制
 - 回复内容模仿现有风格，降低检测风险
 
+## 内容监控（watch 模式）
+
+只读的论坛内容监控：定时扫描指定源 → 规则筛选 → 命中入库 → 批量/高优先级推送。**不会自动回帖、不会自动发帖**。
+
+### GUI 入口
+
+GUI 主窗口 → `内容监控` tab。包含：
+
+- **运行状态**：当前状态、当前源、命中数、待推送、最近运行时间、最近错误。每 3 秒自动轮询刷新。
+- **启动/停止/重启**：watch 跑在独立后台线程 + 独立 event loop（不影响浏览/点赞/AI 回复）。
+- **调度配置**：扫描间隔（分钟）、批量推送间隔（分钟）。取值 1..1440。点 `保存调度` 显式持久化，**运行中需重启监控才生效**（不做热更新）。
+- **规则编辑**：列表 + 表单。支持名称、启用状态、源表达式、包含关键词、排除关键词、正则、作者黑名单、阈值、权重。点 `保存规则` 显式入库，未保存时表单显示 `● 未保存` 提示。
+- **托盘联动**：托盘菜单包含 `启动内容监控 / 停止内容监控`，与 tab 状态同步。
+
+### 配置文件
+
+- `user_data/watch_profile.json` — 调度配置（schema_version, schedule.scan_interval_minutes, schedule.batch_push_interval_minutes）。
+- 规则 / 命中 / 推送状态都落到主 SQLite（`watch_rules` / `watch_runs` / `watch_items` / `watch_hits` 表，由 P2 阶段 migration 创建）。
+
+### 通知通道
+
+复用现有 webhook / wecom_app / email 配置（参见 `.env.example`），由 `content_watch/notifier.py` 薄适配。
+
 ## 图形界面
 
 ```
@@ -129,9 +153,17 @@ source fetch → lottery detection → context selection → Gemini 生成 → d
 │   ├── lottery_detector.py   # 抽奖帖子识别
 │   ├── use_cases/            # AI 评论用例
 │   └── ai/                   # AI 生成
+├── content_watch/            # 内容监控子系统（watch sprint）
+│   ├── runner.py             # watch 专属后台线程 + event loop
+│   ├── service.py            # start/stop/restart/snapshot 薄控制层
+│   ├── watch_profile.py      # 调度配置持久化（user_data/watch_profile.json）
+│   ├── store.py              # WatchStore：rules/runs/items/hits CRUD facade
+│   ├── scanner.py / pipeline.py / push.py / notifier.py / dedup.py / rules.py
+│   └── tests/                # 308+ 条测试
 ├── linux_do_gui.py           # GUI 主入口
 ├── linux_do_gui_runtime.py   # GUI 运行时逻辑
 ├── linux_do_gui_lottery_tab.py  # 抽奖/AI 草稿 tab
+├── linux_do_gui_watch_tab.py # 内容监控 tab
 ├── seleniumbase_uc.py        # 浏览器自动化
 ├── linux_do_headless.py      # 无头模式入口
 ├── scripts/                  # 维护脚本
