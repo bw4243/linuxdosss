@@ -1012,6 +1012,44 @@ class WatchStore:
             notified_at=_parse_iso(row["notified_at"]),
         )
 
+    def list_dedup_state(
+        self,
+        *,
+        seen_since: Optional[datetime] = None,
+        limit: Optional[int] = None,
+    ) -> List[Tuple[str, datetime, datetime]]:
+        """Return persisted dedup windows keyed by ``dedup_key``.
+
+        Used to rehydrate the in-memory :class:`Deduplicator` after a
+        process restart so recent notifications are still suppressed
+        within the cooldown window.
+        """
+        query = """
+            SELECT dedup_key, first_seen_at, last_seen_at
+              FROM watch_hits
+        """
+        params: list[object] = []
+        if seen_since is not None:
+            query += " WHERE last_seen_at >= ?"
+            params.append(_iso(seen_since))
+        query += " ORDER BY last_seen_at DESC, id DESC"
+        if limit is not None:
+            if limit <= 0:
+                return []
+            query += " LIMIT ?"
+            params.append(int(limit))
+        with self._lock:
+            rows = self._conn.execute(query, tuple(params)).fetchall()
+        return [
+            (
+                str(row["dedup_key"]),
+                _parse_iso_required(row["first_seen_at"]),
+                _parse_iso_required(row["last_seen_at"]),
+            )
+            for row in rows
+            if str(row["dedup_key"]).strip()
+        ]
+
     # ----- status summary (P3-3) ---------------------------------------
 
     def summarize_status(self) -> "WatchStatusSummary":

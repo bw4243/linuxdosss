@@ -12,10 +12,12 @@ from ai_comment_core.settings import build_settings_for_test
 
 from content_watch.dedup import (
     DedupAction,
+    DedupVerdict,
     Deduplicator,
     compute_dedup_key,
     compute_rule_hash,
     normalize_url,
+    should_dispatch,
 )
 from content_watch.models import WatchItem, WatchRule
 
@@ -219,6 +221,55 @@ class TestDeduplicatorVerdicts:
         clock.advance(seconds=30)
         again = d.evaluate(item, [rule])
         assert again[0].action is DedupAction.NEW
+
+
+class TestDeduplicatorRehydrate:
+    def test_rehydrate_restores_recent_state(self, weights) -> None:
+        clock = _FixedClock(datetime(2026, 5, 3, 12, 30, tzinfo=timezone.utc))
+        d = Deduplicator(weights, clock=clock)
+        rule = _rule()
+        item = _item(topic_id=8, matched=("vps",))
+        key = compute_dedup_key(item, rule)
+        first_seen = datetime(2026, 5, 3, 12, 0, tzinfo=timezone.utc)
+        last_seen = datetime(2026, 5, 3, 12, 20, tzinfo=timezone.utc)
+
+        loaded = d.rehydrate([(key, first_seen, last_seen)])
+
+        assert loaded == 1
+        again = d.evaluate(item, [rule])
+        assert again[0].action is DedupAction.SUPPRESS
+        assert again[0].first_seen_at == first_seen
+        assert again[0].last_seen_at == clock()
+
+
+class TestDispatchGate:
+    def test_suppress_verdict_does_not_dispatch(self, weights) -> None:
+        rule = _rule()
+        item = _item(topic_id=9, matched=("vps",))
+        verdict = DedupVerdict(
+            item=item,
+            rule=rule,
+            dedup_key=compute_dedup_key(item, rule),
+            rule_hash=compute_rule_hash(rule),
+            action=DedupAction.SUPPRESS,
+            first_seen_at=datetime(2026, 5, 3, 12, 0, tzinfo=timezone.utc),
+            last_seen_at=datetime(2026, 5, 3, 12, 1, tzinfo=timezone.utc),
+        )
+        assert should_dispatch(verdict) is False
+
+    def test_new_verdict_dispatches(self, weights) -> None:
+        rule = _rule()
+        item = _item(topic_id=10, matched=("vps",))
+        verdict = DedupVerdict(
+            item=item,
+            rule=rule,
+            dedup_key=compute_dedup_key(item, rule),
+            rule_hash=compute_rule_hash(rule),
+            action=DedupAction.NEW,
+            first_seen_at=datetime(2026, 5, 3, 12, 0, tzinfo=timezone.utc),
+            last_seen_at=datetime(2026, 5, 3, 12, 0, tzinfo=timezone.utc),
+        )
+        assert should_dispatch(verdict) is True
 
 
 class TestDeduplicatorScopes:

@@ -177,6 +177,26 @@ class Deduplicator:
 
     # ----- core API ----------------------------------------------------
 
+    def rehydrate(
+        self,
+        rows: Iterable[tuple[str, datetime, datetime]],
+    ) -> int:
+        """Restore dedup state from persisted hit rows.
+
+        ``watch_hits`` is the durable source of truth across GUI
+        restarts. We only need the key plus first/last timestamps to
+        restore the suppression window; caller decides how aggressively
+        to pre-filter stale rows.
+        """
+        count = 0
+        for dedup_key, first_seen_at, last_seen_at in rows:
+            self._state[dedup_key] = _DedupEntry(
+                first_seen_at=first_seen_at,
+                last_seen_at=last_seen_at,
+            )
+            count += 1
+        return count
+
     def evaluate(
         self,
         item: WatchItem,
@@ -278,6 +298,11 @@ class Deduplicator:
         )
 
 
+def should_dispatch(verdict: DedupVerdict) -> bool:
+    """Return True iff a verdict should trigger notification dispatch."""
+    return verdict.action != DedupAction.SUPPRESS
+
+
 __all__ = [
     "DedupAction",
     "DedupVerdict",
@@ -285,4 +310,5 @@ __all__ = [
     "compute_dedup_key",
     "compute_rule_hash",
     "normalize_url",
+    "should_dispatch",
 ]

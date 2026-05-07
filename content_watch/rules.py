@@ -164,29 +164,43 @@ def _field_weight(field: str, weights: WatchSettings) -> float:
     return 0.0
 
 
-_GENERIC_SINGLE_KEYWORDS = {"gpt", "ai", "llm", "model", "agent"}
-
-
-def _is_generic_keyword(keyword: str) -> bool:
+def _is_generic_keyword(keyword: str, weights: WatchSettings) -> bool:
     normalized = _normalize(keyword).strip()
     if not normalized:
         return False
-    return normalized in _GENERIC_SINGLE_KEYWORDS
+    return normalized in {
+        _normalize(configured).strip()
+        for configured in weights.generic_keywords
+        if configured and str(configured).strip()
+    }
 
-
-def _rule_threshold_floor(rule: WatchRule) -> float:
+def _rule_threshold_floor(rule: WatchRule, weights: WatchSettings) -> float:
     """Heuristic floor for broad single-keyword rules.
 
     Rules made only of low-specificity terms are useful for recall, but
     they are too noisy if a single title hit can immediately satisfy the
     threshold. We keep the authored threshold untouched for precise
     phrases and only raise the floor for broad generic terms.
+
+    A lone generic term (for example just ``gpt``) is noisier than a
+    small generic phrase set, so we require it to clear at least the
+    same bar as an instant-push-worthy hit. This filters out the common
+    "title + body both echoed the same generic word" cases that are
+    usually low-value watch notifications.
     """
+    floor = max(0.0, float(weights.generic_keyword_floor))
     keywords = [kw.strip() for kw in rule.include_keywords if kw and kw.strip()]
-    if not keywords or rule.regex_patterns:
+    if floor <= 0 or not keywords or rule.regex_patterns:
         return 0.0
-    if all(_is_generic_keyword(keyword) for keyword in keywords):
-        return 4.0
+    if all(_is_generic_keyword(keyword, weights) for keyword in keywords):
+        distinct_keywords = {
+            _normalize(keyword).strip()
+            for keyword in keywords
+            if _normalize(keyword).strip()
+        }
+        if len(distinct_keywords) == 1:
+            return max(floor, float(weights.instant_push_score_threshold))
+        return floor
     return 0.0
 
 
@@ -406,7 +420,7 @@ def evaluate_rule(
     raw_reasons = _gather_positive_reasons(rule, item, content, weights)
     deduped = _dedup_reasons(raw_reasons)
     score = sum(reason.contribution for reason in deduped)
-    effective_threshold = max(rule.threshold, _rule_threshold_floor(rule))
+    effective_threshold = max(rule.threshold, _rule_threshold_floor(rule, weights))
     return RuleScore(
         rule_name=rule.name,
         score=score,

@@ -4878,6 +4878,7 @@ class GUI:
             watch_settings = settings.watch
             raw_sources = settings.monitoring.monitor_sources_raw
             normalized_sources = _normalize_watch_sources_raw(raw_sources)
+            dedup = Deduplicator(watch_settings)
             if not raw_sources or not str(raw_sources).strip():
                 logging.getLogger(__name__).info(
                     "watch runtime: LINUXDO_MONITOR_SOURCES 未配置，默认使用 latest"
@@ -4901,6 +4902,25 @@ class GUI:
                         "watch runtime: semantic judge unavailable: %s",
                         exc,
                     )
+            try:
+                from datetime import timedelta, timezone
+
+                seen_since = None
+                if watch_settings.dedup_cooldown_hours > 0:
+                    seen_since = datetime.now(tz=timezone.utc) - timedelta(
+                        hours=watch_settings.dedup_cooldown_hours
+                    )
+                rehydrated = dedup.rehydrate(
+                    store.list_dedup_state(seen_since=seen_since)
+                )
+                logging.getLogger(__name__).info(
+                    "watch runtime: dedup rehydrated %d recent hit(s)",
+                    rehydrated,
+                )
+            except Exception:
+                logging.getLogger(__name__).exception(
+                    "watch runtime: dedup rehydrate failed"
+                )
             runtime = {
                 "settings": settings,
                 "watch_settings": watch_settings,
@@ -4913,7 +4933,7 @@ class GUI:
                     watch_settings,
                     semantic_judge=semantic_judge,
                 ),
-                "dedup": Deduplicator(watch_settings),
+                "dedup": dedup,
                 "push_strategy": PushStrategy(
                     store=store,
                     notifier=notifier,
@@ -4942,6 +4962,7 @@ class GUI:
     async def _watch_scan_tick(s, runtime, service_provider):
         """Real watch scan tick: scan → enrich → dedup → persist → instant push."""
         from datetime import timezone
+        from content_watch.dedup import should_dispatch
         from content_watch.explain import reason_lines
 
         logger = logging.getLogger(__name__)
@@ -5026,13 +5047,21 @@ class GUI:
                             score=enriched_hit.second_pass.total_score,
                             reasons=reasons,
                         )
-                        outcome = runtime["push_strategy"].dispatch_one(
-                            hit_id=hit_id,
-                            item=enriched_hit.item,
-                            score=enriched_hit.second_pass.total_score,
-                            reasons=reasons,
-                        )
-                        notify_count += outcome.total_pushed
+                        if should_dispatch(verdict):
+                            outcome = runtime["push_strategy"].dispatch_one(
+                                hit_id=hit_id,
+                                item=enriched_hit.item,
+                                score=enriched_hit.second_pass.total_score,
+                                reasons=reasons,
+                            )
+                            notify_count += outcome.total_pushed
+                        else:
+                            logger.debug(
+                                "watch scan: suppressed duplicate topic_id=%s rule=%s key=%s",
+                                enriched_hit.item.topic_id,
+                                verdict.rule.name,
+                                verdict.dedup_key,
+                            )
                         runtime["dedup"].register(verdict)
 
                 if pipeline_result.failed_topic_ids:

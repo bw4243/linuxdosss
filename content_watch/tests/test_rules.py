@@ -8,6 +8,7 @@ deduplicated, and the blocked-by field appears exactly when expected.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import datetime, timezone
 from typing import Optional
 
@@ -170,6 +171,60 @@ class TestKeywordMatching:
         assert verdict.score == pytest.approx(weights.score_title_weight)
         assert verdict.signal_score == pytest.approx(weights.score_title_weight)
         assert verdict.matched is False
+
+    def test_generic_keyword_floor_is_configurable(self, weights) -> None:
+        relaxed = replace(weights, generic_keyword_floor=0.0)
+        rule = WatchRule(
+            name="gpt",
+            enabled=True,
+            source_expr="latest",
+            include_keywords=("gpt",),
+            threshold=0.0,
+        )
+        verdict = evaluate_rule(rule, _item(title="GPT 5.6出来了吗？"), relaxed)
+        assert verdict.matched is True
+
+    def test_generic_keyword_list_is_configurable(self, weights) -> None:
+        tuned = replace(weights, generic_keywords=("coupon",), generic_keyword_floor=10.0)
+        rule = WatchRule(
+            name="gpt",
+            enabled=True,
+            source_expr="latest",
+            include_keywords=("gpt",),
+            threshold=0.0,
+        )
+        verdict = evaluate_rule(rule, _item(title="GPT 5.6出来了吗？"), tuned)
+        assert verdict.matched is True
+
+    def test_single_generic_keyword_title_plus_body_still_needs_strong_signal(
+        self, weights
+    ) -> None:
+        rule = WatchRule(
+            name="gpt",
+            enabled=True,
+            source_expr="latest",
+            include_keywords=("gpt",),
+            threshold=0.0,
+        )
+        item = _item(title="GPT 还能这样用吗？")
+        content = _content(title="GPT 还能这样用吗？", body="正文里也只是顺带提到 gpt")
+        verdict = evaluate_rule(rule, item, weights, content=content)
+        assert verdict.score == pytest.approx(
+            weights.score_title_weight + weights.score_body_weight
+        )
+        assert verdict.matched is False
+
+    def test_multiple_generic_keywords_can_clear_generic_floor(self, weights) -> None:
+        rule = WatchRule(
+            name="gpt-codex",
+            enabled=True,
+            source_expr="latest",
+            include_keywords=("gpt", "codex"),
+            threshold=0.0,
+        )
+        verdict = evaluate_rule(rule, _item(title="GPT Codex 配额问题"), weights)
+        assert verdict.score == pytest.approx(weights.score_title_weight * 2)
+        assert verdict.matched is True
 
     def test_no_keywords_no_score(self, weights) -> None:
         rule = WatchRule(

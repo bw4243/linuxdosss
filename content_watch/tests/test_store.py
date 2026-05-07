@@ -483,6 +483,30 @@ class TestStoreHits(_StoreCase):
         assert after is not None
         self.assertEqual(after.status, "notified")  # NOT reset
 
+    def test_list_dedup_state_filters_recent_rows(self) -> None:
+        first_seen = _utc(2026, 5, 4, 10, 0)
+        verdict = _make_verdict(
+            self.item, self.rule, DedupAction.NEW,
+            first_seen=first_seen,
+            last_seen=first_seen,
+        )
+        self.store.record_hit(
+            verdict, item_id=self.item_id, score=2.0, reasons=("a",)
+        )
+
+        recent = self.store.list_dedup_state(
+            seen_since=_utc(2026, 5, 4, 9, 59)
+        )
+        stale = self.store.list_dedup_state(
+            seen_since=_utc(2026, 5, 4, 10, 1)
+        )
+
+        self.assertEqual(len(recent), 1)
+        self.assertEqual(recent[0][0], verdict.dedup_key)
+        self.assertEqual(recent[0][1], first_seen)
+        self.assertEqual(recent[0][2], first_seen)
+        self.assertEqual(stale, [])
+
     def test_list_pending_hits_returns_pairs_oldest_first(self) -> None:
         first_seen = _utc(2026, 5, 4, 10, 0)
         verdict = _make_verdict(
