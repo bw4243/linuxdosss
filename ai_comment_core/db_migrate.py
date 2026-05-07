@@ -22,9 +22,8 @@ class DatabaseMigrator:
 
     def __init__(self, db_path: str = None, migrations_dir: str = None):
         self.db_path = db_path or cfg.db_path
-        self.migrations_dir = migrations_dir or os.path.join(
-            os.path.dirname(os.path.dirname(__file__)),
-            "migrations"
+        self.migrations_dir = migrations_dir or str(
+            Path(__file__).resolve().parent / "migrations"
         )
 
     def _get_connection(self) -> sqlite3.Connection:
