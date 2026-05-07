@@ -1,0 +1,4 @@
+{"file": ".trellis/spec/backend/index.md", "reason": "Backend entrypoint and checklist for dispatch policy work."}
+{"file": ".trellis/spec/backend/error-handling.md", "reason": "Ensures failed notifications do not corrupt watch state."}
+{"file": ".trellis/spec/backend/logging-guidelines.md", "reason": "Supports debug logging for dispatch decisions."}
+{"file": ".trellis/spec/guides/cross-layer-thinking-guide.md", "reason": "Dispatch spans GUI, store, dedup, and notifier layers."}

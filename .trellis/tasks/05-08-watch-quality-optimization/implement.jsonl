@@ -1,0 +1,6 @@
+{"file": ".trellis/spec/backend/index.md", "reason": "Backend entrypoint and checklist for watch quality work."}
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "Defines test and quality expectations for backend changes."}
+{"file": ".trellis/spec/backend/error-handling.md", "reason": "Guides safe handling of watch failures without breaking the GUI loop."}
+{"file": ".trellis/spec/backend/logging-guidelines.md", "reason": "Supports diagnostic logging for evaluation, dispatch, and dedup behavior."}
+{"file": ".trellis/spec/guides/code-reuse-thinking-guide.md", "reason": "Avoids duplicating watch logic across evaluation, rules, and GUI wiring."}
+{"file": ".trellis/spec/guides/cross-layer-thinking-guide.md", "reason": "Keeps data flow clean across GUI, service, store, and notifier boundaries."}

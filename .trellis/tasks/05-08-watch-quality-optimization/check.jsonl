@@ -1,0 +1,6 @@
+{"file": ".trellis/spec/backend/index.md", "reason": "Backend entrypoint and checklist for quality verification."}
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "Defines test and quality expectations for backend changes."}
+{"file": ".trellis/spec/backend/error-handling.md", "reason": "Ensures watch failure paths stay safe during verification."}
+{"file": ".trellis/spec/backend/logging-guidelines.md", "reason": "Verifies observable logging for watch evaluation and dispatch."}
+{"file": ".trellis/spec/guides/code-reuse-thinking-guide.md", "reason": "Checks reuse and avoids drift across watch modules."}
+{"file": ".trellis/spec/guides/cross-layer-thinking-guide.md", "reason": "Checks GUI ↔ service ↔ store behavior after changes."}

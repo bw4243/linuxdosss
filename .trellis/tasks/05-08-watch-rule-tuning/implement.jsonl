@@ -1,0 +1,4 @@
+{"file": ".trellis/spec/backend/index.md", "reason": "Backend entrypoint and checklist for rule tuning."}
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "Keeps the tuning work testable and minimal."}
+{"file": ".trellis/spec/guides/code-reuse-thinking-guide.md", "reason": "Avoids duplicating rule heuristics across modules."}
+{"file": ".trellis/spec/guides/cross-layer-thinking-guide.md", "reason": "Rule changes affect scanner, pipeline, and GUI feedback."}
