@@ -275,6 +275,9 @@ class WatchSettings:
     downgrade_retry_minutes: int
     # High-priority instant push gate (P2-4)
     instant_push_score_threshold: float
+    # Broad single-keyword tuning (P1-3 follow-up)
+    generic_keywords: tuple[str, ...]
+    generic_keyword_floor: float
 
 
 @dataclass(frozen=True)
@@ -492,6 +495,8 @@ def _build(cfg: Config) -> AppSettings:
         downgrade_failure_threshold=cfg.watch_downgrade_failure_threshold,
         downgrade_retry_minutes=cfg.watch_downgrade_retry_minutes,
         instant_push_score_threshold=cfg.watch_instant_push_score_threshold,
+        generic_keywords=_split_csv(cfg.watch_generic_keywords_raw),
+        generic_keyword_floor=cfg.watch_generic_keyword_floor,
     )
     return AppSettings(
         environment=cfg.environment,

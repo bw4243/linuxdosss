@@ -66,7 +66,7 @@ work remains `Plans.md`. Entries are newest first.
 - **P3-4** `cc:完了 [pending-commit]` — 调度配置（`watch_profile.json`，1..1440 整数）；显式保存；`schedule_provider()` 在 `start/restart` 时重读；scan / push tick 各自独立 coroutine 跑在 watch loop；22 条单测。
 
 #### P4 — 测试 / 文档 / 收口（2026-05-05）
-- 单测覆盖规则、去重、推送、生命周期、调度。最终 `content_watch/tests` 回归 = **308 passed**。
+- 单测覆盖规则、去重、推送、生命周期、调度。最终 `content_watch/tests` 回归 = **310 passed**。
 - README 新增 "内容监控（watch 模式）" 章节，覆盖 GUI 入口、配置文件、通知通道。
 - 项目结构章节补 `content_watch/` 目录 + `linux_do_gui_watch_tab.py`。
 - watch sprint 整体迁入本 archive；`Plans.md` 主体仅保留 milestone 摘要 + 后续 backlog。
@@ -96,7 +96,7 @@ content_watch/tests/
 └── test_watch_schedule.py    P3-4   (22)
 ```
 
-最终 `python3 -m pytest content_watch/tests` = **308 passed**。
+最终 `python3 -m pytest content_watch/tests` = **310 passed**。
 
 ### 已知边界 / 后续 backlog
 

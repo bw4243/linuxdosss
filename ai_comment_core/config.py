@@ -306,6 +306,8 @@ class Config:
     watch_downgrade_failure_threshold: int
     watch_downgrade_retry_minutes: int
     watch_instant_push_score_threshold: float
+    watch_generic_keywords_raw: Optional[str]
+    watch_generic_keyword_floor: float
 
     # Notifications
     wechat_webhook: Optional[str]
@@ -654,6 +656,16 @@ class Config:
             watch_instant_push_score_threshold = _validate_float_range(
                 _env("WATCH_INSTANT_PUSH_SCORE_THRESHOLD", "5.0"),
                 "WATCH_INSTANT_PUSH_SCORE_THRESHOLD",
+                0.0,
+                1000.0,
+            )
+            watch_generic_keywords_raw = _env(
+                "WATCH_GENERIC_KEYWORDS",
+                "gpt,ai,llm,model,agent",
+            )
+            watch_generic_keyword_floor = _validate_float_range(
+                _env("WATCH_GENERIC_KEYWORD_FLOOR", "4.0"),
+                "WATCH_GENERIC_KEYWORD_FLOOR",
                 0.0,
                 1000.0,
             )
@@ -1007,6 +1019,8 @@ class Config:
                 watch_downgrade_failure_threshold=watch_downgrade_failure_threshold,
                 watch_downgrade_retry_minutes=watch_downgrade_retry_minutes,
                 watch_instant_push_score_threshold=watch_instant_push_score_threshold,
+                watch_generic_keywords_raw=watch_generic_keywords_raw,
+                watch_generic_keyword_floor=watch_generic_keyword_floor,
                 wechat_webhook=wechat_webhook,
                 notify_channel=notify_channel,
                 wecom_corp_id=wecom_corp_id,

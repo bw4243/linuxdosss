@@ -2,7 +2,18 @@ from __future__ import annotations
 
 from typing import Any, Dict, Iterable, Literal
 
-from selenium.common.exceptions import WebDriverException
+try:
+    from selenium.common.exceptions import WebDriverException
+except ImportError:  # pragma: no cover - optional dependency for browser-only paths
+    class WebDriverException(Exception):
+        """Fallback when selenium is not installed.
+
+        ``ai_comment_core.api_scraper`` imports this module even for the
+        pure-HTTP watch path, so Cloudflare helpers must not hard-require
+        Selenium just to expose the detector functions.
+        """
+
+        pass
 
 
 def is_cloudflare_challenge_response(response: Any) -> bool:

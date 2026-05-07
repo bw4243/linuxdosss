@@ -14,6 +14,13 @@ def _gui_source() -> str:
 
 def _watch_tab_source() -> str:
     repo_root = Path(__file__).resolve().parents[2]
+    path = repo_root / "watch_tab_widgets.py"
+    assert path.exists(), f"watch_tab_widgets.py not found at {path}"
+    return path.read_text(encoding="utf-8")
+
+
+def _watch_tab_facade_source() -> str:
+    repo_root = Path(__file__).resolve().parents[2]
     path = repo_root / "linux_do_gui_watch_tab.py"
     assert path.exists(), f"linux_do_gui_watch_tab.py not found at {path}"
     return path.read_text(encoding="utf-8")
@@ -59,6 +66,16 @@ def test_watch_tab_exposes_runtime_log_panel() -> None:
     assert "def _build_debug_panel" in source
     assert "state.attach_log_streaming(" in source
     assert "state.detach_log_streaming()" in source
+    assert "from watch_tab_history import show_rule_history_dialog" in source
+
+
+def test_watch_tab_facade_reexports_split_modules() -> None:
+    """Compatibility facade should stay thin after the module split."""
+
+    source = _watch_tab_facade_source()
+    assert "from watch_tab_controller import WatchRuleFormDraft, WatchTabController" in source
+    assert "from watch_tab_exports import (" in source
+    assert "from watch_tab_widgets import (" in source
 
 
 def test_watch_runtime_emits_success_logs_for_ticks() -> None:

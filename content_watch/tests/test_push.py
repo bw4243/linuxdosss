@@ -89,6 +89,8 @@ def _make_settings(threshold: float = 5.0) -> WatchSettings:
         downgrade_failure_threshold=3,
         downgrade_retry_minutes=30,
         instant_push_score_threshold=threshold,
+        generic_keywords=("gpt", "ai"),
+        generic_keyword_floor=4.0,
     )
 
 

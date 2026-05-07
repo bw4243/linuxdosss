@@ -38,6 +38,8 @@ WATCH_ENV_KEYS = (
     "WATCH_DOWNGRADE_FAILURE_THRESHOLD",
     "WATCH_DOWNGRADE_RETRY_MINUTES",
     "WATCH_INSTANT_PUSH_SCORE_THRESHOLD",
+    "WATCH_GENERIC_KEYWORDS",
+    "WATCH_GENERIC_KEYWORD_FLOOR",
 )
 
 
@@ -93,6 +95,8 @@ class TestWatchSettingsDefaults:
         assert watch.downgrade_failure_threshold == 3
         assert watch.downgrade_retry_minutes == 30
         assert watch.instant_push_score_threshold == pytest.approx(5.0)
+        assert watch.generic_keywords == ("gpt", "ai", "llm", "model", "agent")
+        assert watch.generic_keyword_floor == pytest.approx(4.0)
 
 
 class TestWatchSettingsEnvOverride:
@@ -111,6 +115,8 @@ class TestWatchSettingsEnvOverride:
             "WATCH_DOWNGRADE_FAILURE_THRESHOLD": "5",
             "WATCH_DOWNGRADE_RETRY_MINUTES": "15",
             "WATCH_INSTANT_PUSH_SCORE_THRESHOLD": "7.5",
+            "WATCH_GENERIC_KEYWORDS": "gpu, coupon",
+            "WATCH_GENERIC_KEYWORD_FLOOR": "6.5",
         }
         with _clean_watch_env(**overrides):
             watch = _watch_from_env()
@@ -126,6 +132,8 @@ class TestWatchSettingsEnvOverride:
         assert watch.downgrade_failure_threshold == 5
         assert watch.downgrade_retry_minutes == 15
         assert watch.instant_push_score_threshold == pytest.approx(7.5)
+        assert watch.generic_keywords == ("gpu", "coupon")
+        assert watch.generic_keyword_floor == pytest.approx(6.5)
 
 
 class TestWatchSettingsInvalidValues:
@@ -145,6 +153,11 @@ class TestWatchSettingsInvalidValues:
 
     def test_non_numeric_score_weight_rejected(self) -> None:
         with _clean_watch_env(WATCH_SCORE_TITLE_WEIGHT="not-a-number"):
+            with pytest.raises(ValueError):
+                Config.from_env()
+
+    def test_negative_generic_keyword_floor_rejected(self) -> None:
+        with _clean_watch_env(WATCH_GENERIC_KEYWORD_FLOOR="-0.1"):
             with pytest.raises(ValueError):
                 Config.from_env()
 

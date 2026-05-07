@@ -68,5 +68,5 @@ watch 子系统的特性约束（不要在后续工作中破坏）：
 - M6 (Phase F 提炼) ✅ — `ai_comment_core/` 已抽出
 - M7 (Phase F 删除) ✅ — 多站点 / zuanke8 / web-admin 已删除
 - **M8 (Watch sprint) ✅** — 2026-05-05；内容监控子系统全部 21 个任务完成；
-  `content_watch/tests` 回归 = 308 passed。详见
+  `content_watch/tests` 回归 = 310 passed。详见
   [`Plans.archive.md`](Plans.archive.md#watch-sprint--gui-原生内容监控2026-05-05-完)。
