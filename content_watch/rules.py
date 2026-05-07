@@ -18,6 +18,10 @@ Design constraints (Plans.md §3 / §6 / §7):
 - Exclude keywords and author blacklist short-circuit to a blocked
   verdict — once a rule says "no", we don't keep adding positive
   reasons that might mislead the GUI status panel.
+- First-pass scan keeps "signal only" near-misses alive so the second
+  pass can enrich them with body / reply context. That lets broader
+  keyword sets stay recall-friendly without turning title-only generic
+  matches into guaranteed notifications.
 - Scores compose by sum across matchers and by sum across rules. The
   per-rule ``weight`` multiplies the rule's contribution, so a rule
   that matters more (say, "RCE / 0day") can be tuned without
@@ -87,6 +91,7 @@ class RuleScore:
     matched: bool  # score >= rule.threshold and not blocked
     blocked: bool  # exclude / author-blacklist short-circuited the rule
     reasons: Tuple[Reason, ...]
+    signal_score: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -97,12 +102,16 @@ class ItemScore:
     >= threshold AND not blocked). ``blocked_by`` carries the first
     rule that produced an exclude / blacklist verdict, surfaced so
     GUI / notifier code can explain "why did we suppress this".
+    ``signal_score`` keeps non-blocked near-misses alive for the
+    enrichment pipeline even if they did not yet clear the final
+    threshold.
     """
 
     total_score: float
     matched_rules: Tuple[str, ...]
     reasons: Tuple[Reason, ...]
     blocked_by: Optional[str] = None
+    signal_score: float = 0.0
 
 
 # ---------------------------------------------------------------------------
@@ -152,6 +161,32 @@ def _field_weight(field: str, weights: WatchSettings) -> float:
         return weights.score_reply_weight
     if field == "author":
         return weights.score_author_weight
+    return 0.0
+
+
+_GENERIC_SINGLE_KEYWORDS = {"gpt", "ai", "llm", "model", "agent"}
+
+
+def _is_generic_keyword(keyword: str) -> bool:
+    normalized = _normalize(keyword).strip()
+    if not normalized:
+        return False
+    return normalized in _GENERIC_SINGLE_KEYWORDS
+
+
+def _rule_threshold_floor(rule: WatchRule) -> float:
+    """Heuristic floor for broad single-keyword rules.
+
+    Rules made only of low-specificity terms are useful for recall, but
+    they are too noisy if a single title hit can immediately satisfy the
+    threshold. We keep the authored threshold untouched for precise
+    phrases and only raise the floor for broad generic terms.
+    """
+    keywords = [kw.strip() for kw in rule.include_keywords if kw and kw.strip()]
+    if not keywords or rule.regex_patterns:
+        return 0.0
+    if all(_is_generic_keyword(keyword) for keyword in keywords):
+        return 4.0
     return 0.0
 
 
@@ -343,6 +378,7 @@ def evaluate_rule(
             matched=False,
             blocked=False,
             reasons=(),
+            signal_score=0.0,
         )
 
     blacklist_hit = _check_blacklist(rule, item, content)
@@ -353,6 +389,7 @@ def evaluate_rule(
             matched=False,
             blocked=True,
             reasons=(blacklist_hit,),
+            signal_score=0.0,
         )
 
     exclude_hit = _check_exclude(rule, item, content)
@@ -363,17 +400,20 @@ def evaluate_rule(
             matched=False,
             blocked=True,
             reasons=(exclude_hit,),
+            signal_score=0.0,
         )
 
     raw_reasons = _gather_positive_reasons(rule, item, content, weights)
     deduped = _dedup_reasons(raw_reasons)
     score = sum(reason.contribution for reason in deduped)
+    effective_threshold = max(rule.threshold, _rule_threshold_floor(rule))
     return RuleScore(
         rule_name=rule.name,
         score=score,
-        matched=score >= rule.threshold,
+        matched=score >= effective_threshold,
         blocked=False,
         reasons=tuple(deduped),
+        signal_score=score,
     )
 
 
@@ -410,10 +450,13 @@ def score_item(
     all_reasons: List[Reason] = []
     blocked_by: Optional[str] = None
     total = 0.0
+    signal_total = 0.0
 
     for rule in rules:
         verdict = evaluate_rule(rule, item, weights, content=content)
         all_reasons.extend(verdict.reasons)
+        if verdict.signal_score > 0:
+            signal_total += verdict.signal_score
         if verdict.blocked and blocked_by is None:
             blocked_by = rule.name
         if verdict.matched:
@@ -429,6 +472,7 @@ def score_item(
             matched_rules=(),
             reasons=tuple(deduped),
             blocked_by=blocked_by,
+            signal_score=0.0,
         )
 
     return ItemScore(
@@ -436,6 +480,7 @@ def score_item(
         matched_rules=tuple(matched),
         reasons=tuple(deduped),
         blocked_by=None,
+        signal_score=signal_total,
     )
 
 

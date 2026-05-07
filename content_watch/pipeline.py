@@ -45,6 +45,7 @@ from ai_comment_core.settings import WatchSettings
 
 from content_watch.collectors import Collector, CollectorDispatcher
 from content_watch.models import WatchItem, WatchRule
+from content_watch.semantic import ContentSemanticJudge
 from content_watch.rules import ItemScore, score_item
 from content_watch.scanner import ScanCandidate
 
@@ -89,9 +90,12 @@ class EnrichmentPipeline:
         self,
         dispatcher: CollectorDispatcher,
         weights: WatchSettings,
+        *,
+        semantic_judge: Optional[ContentSemanticJudge] = None,
     ) -> None:
         self._dispatcher = dispatcher
         self._weights = weights
+        self._semantic_judge = semantic_judge
 
     async def enrich(
         self,
@@ -146,6 +150,22 @@ class EnrichmentPipeline:
             if not verdict.matched_rules:
                 skipped += 1
                 continue
+
+            if self._semantic_judge is not None and self._needs_semantic_judge(verdict):
+                semantic_verdict = await self._semantic_judge.judge(
+                    item=candidate.item,
+                    content=content,
+                    score=verdict,
+                )
+                if not semantic_verdict.approved:
+                    skipped += 1
+                    logger.info(
+                        "Pipeline: topic %s rejected by semantic judge (confidence=%.2f, reason=%s)",
+                        topic_id,
+                        semantic_verdict.confidence,
+                        semantic_verdict.reason,
+                    )
+                    continue
 
             enriched_item = self._rebuild_item(candidate.item, verdict)
             hits.append(
@@ -239,6 +259,17 @@ class EnrichmentPipeline:
             matched_rules=verdict.matched_rules,
             score=verdict.total_score,
         )
+
+    def _needs_semantic_judge(self, verdict: ItemScore) -> bool:
+        if not verdict.reasons:
+            return False
+        if not all(reason.target_field == "title" for reason in verdict.reasons):
+            return False
+        # Only weak / medium title-only hits should pay the extra LLM
+        # cost. Strong title hits already clear the same score bar we
+        # use for instant pushes, so routing them through semantic
+        # review mostly adds latency rather than precision.
+        return verdict.total_score < self._weights.instant_push_score_threshold
 
 
 __all__ = ["EnrichmentPipeline", "EnrichedHit", "PipelineResult"]

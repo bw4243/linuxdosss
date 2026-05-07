@@ -17,8 +17,6 @@ Linux.do 论坛刷帖助手 v8.4
 import sys, os, random, time, json, threading, asyncio, re
 import logging
 import queue
-import urllib.request
-import urllib.error
 from datetime import datetime, date
 from pathlib import Path
 from urllib.parse import urlparse
@@ -89,6 +87,28 @@ def _effective_ai_reply_mode(gui_enable_reply=False, runtime_override=None):
     if mode == "off" and gui_enable_reply:
         return "live"
     return mode
+
+
+def _normalize_watch_sources_raw(raw_sources):
+    """Return watch source config, defaulting blank values to ``latest``."""
+    if raw_sources is None:
+        return "latest"
+    value = str(raw_sources).strip()
+    return value or "latest"
+
+
+def _watch_debug_titles_enabled(s):
+    """Return whether the watch tab debug titles checkbox is enabled."""
+    tab = getattr(s, "_watch_tab", None)
+    if tab is None:
+        return False
+    var = getattr(tab, "debug_titles_var", None)
+    if var is None:
+        return False
+    try:
+        return bool(var.get())
+    except Exception:
+        return False
 
 
 def _coerce_recent_window_days(value, default=0.0, minimum=0.0):
@@ -217,7 +237,6 @@ from tkinter import ttk, scrolledtext, messagebox
 
 # 版本信息
 VERSION = "8.4.1"
-GITHUB_REPO = "icysaintdx/linuxdosss"
 
 # 跨平台字体配置
 import platform
@@ -3443,9 +3462,6 @@ class GUI:
         # 窗口关闭时的处理
         s.rt.protocol("WM_DELETE_WINDOW", s._on_close_window)
 
-        # 启动后检查更新（延迟执行，避免阻塞UI）
-        s.rt.after(1000, s._check_update)
-
     def _settings_section(s, section_name):
         """读取 GUI 本地偏好配置的某个分区。"""
         if section_name == "lottery_ai":
@@ -3909,74 +3925,6 @@ class GUI:
                     break
         except Exception:
             pass
-
-    def _check_update(s):
-        """检查版本更新"""
-
-        def check():
-            try:
-                # 获取 GitHub Releases 最新版本
-                url = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
-                req = urllib.request.Request(
-                    url, headers={"User-Agent": "LinuxDoHelper"}
-                )
-                with urllib.request.urlopen(req, timeout=10) as response:
-                    data = json.loads(response.read().decode("utf-8"))
-                    latest_version = data.get("tag_name", "").lstrip("v")
-                    release_url = data.get("html_url", "")
-
-                    # 比较版本号
-                    if (
-                        latest_version
-                        and s._compare_versions(latest_version, VERSION) > 0
-                    ):
-                        # 有新版本，在主线程显示提示
-                        s.rt.after(
-                            0,
-                            lambda: s._show_update_dialog(latest_version, release_url),
-                        )
-            except Exception as e:
-                # 网络错误等，静默忽略
-                pass
-
-        # 在后台线程执行检查
-        threading.Thread(target=check, daemon=True).start()
-
-    def _compare_versions(s, v1, v2):
-        """比较版本号，返回 1 表示 v1 > v2，-1 表示 v1 < v2，0 表示相等"""
-        try:
-            parts1 = [int(x) for x in v1.split(".")]
-            parts2 = [int(x) for x in v2.split(".")]
-
-            # 补齐长度
-            while len(parts1) < len(parts2):
-                parts1.append(0)
-            while len(parts2) < len(parts1):
-                parts2.append(0)
-
-            for p1, p2 in zip(parts1, parts2):
-                if p1 > p2:
-                    return 1
-                elif p1 < p2:
-                    return -1
-            return 0
-        except:
-            return 0
-
-    def _show_update_dialog(s, latest_version, release_url):
-        """显示更新提示对话框"""
-        result = messagebox.askyesno(
-            "发现新版本",
-            f"🎉 发现新版本 v{latest_version}\n\n"
-            f"当前版本: v{VERSION}\n"
-            f"最新版本: v{latest_version}\n\n"
-            "是否打开下载页面？",
-            icon="info",
-        )
-        if result and release_url:
-            import webbrowser
-
-            webbrowser.open(release_url)
 
     def _build_tray_menu(s):
         """Construct the tray menu, including watch lifecycle entries.
@@ -4819,6 +4767,9 @@ class GUI:
             pass
         s._watch_store = None
 
+    def _watch_service_error_message(s):
+        return getattr(s, "_watch_service_init_error", None) or "内容监控服务未初始化"
+
     def _watch_service_get(s):
         """Lazily instantiate the singleton :class:`WatchService`.
 
@@ -4831,10 +4782,14 @@ class GUI:
             return existing
         try:
             from content_watch.service import WatchService
-        except Exception:
+        except Exception as exc:
+            s._watch_service_init_error = f"内容监控服务导入失败：{exc}"
+            logging.getLogger(__name__).exception("watch service import failed")
             return None
         runtime = s._watch_runtime_get()
         if runtime is None:
+            if not getattr(s, "_watch_service_init_error", None):
+                s._watch_service_init_error = "内容监控运行时未初始化"
             return None
         service_ref = {"service": None}
 
@@ -4855,6 +4810,7 @@ class GUI:
         )
         service_ref["service"] = service
         s._watch_service = service
+        s._watch_service_init_error = None
         return service
 
     def _watch_schedule_load(s):
@@ -4879,38 +4835,84 @@ class GUI:
         if runtime is not None:
             return runtime
         store = s._watch_store_get()
-        if store is None or _get_linuxdo_settings is None:
+        if store is None:
+            s._watch_service_init_error = "内容监控存储未初始化（请检查 DB_PATH 配置）"
+            return None
+        if _get_linuxdo_settings is None:
+            err = _AI_IMPORT_ERROR
+            if err is not None:
+                s._watch_service_init_error = f"内容监控配置导入失败：{err}"
+                logging.getLogger(__name__).error(
+                    "watch runtime settings import failed: %s",
+                    err,
+                )
+            else:
+                s._watch_service_init_error = "内容监控配置未初始化"
             return None
         try:
             settings = _get_linuxdo_settings()
-        except Exception:
+        except Exception as exc:
+            s._watch_service_init_error = f"内容监控配置加载失败：{exc}"
+            logging.getLogger(__name__).exception("watch runtime settings load failed")
             return None
         try:
             from ai_comment_core.api_scraper import LinuxDoAPIClient
             from ai_comment_core.monitor_source_parser import parse_sources
-            from content_watch.collectors import ApiCollector, CollectorDispatcher
+            from content_watch.collectors import CollectorDispatcher
+            from content_watch.collectors.api_collector import ApiCollector
             from content_watch.dedup import Deduplicator
             from content_watch.models import WatchRun
             from content_watch.notifier import Notifier, build_channels_from_settings
             from content_watch.pipeline import EnrichmentPipeline
+            from content_watch.semantic import ContentSemanticJudge
             from content_watch.push import PushStrategy
             from content_watch.scanner import Scanner
-        except Exception:
+        except Exception as exc:
+            s._watch_service_init_error = f"内容监控依赖加载失败：{exc}"
+            logging.getLogger(__name__).exception("watch runtime dependency import failed")
             return None
         try:
             api_client = LinuxDoAPIClient()
             api_collector = ApiCollector(api_client)
             dispatcher = CollectorDispatcher(api_collector)
             watch_settings = settings.watch
+            raw_sources = settings.monitoring.monitor_sources_raw
+            normalized_sources = _normalize_watch_sources_raw(raw_sources)
+            if not raw_sources or not str(raw_sources).strip():
+                logging.getLogger(__name__).info(
+                    "watch runtime: LINUXDO_MONITOR_SOURCES 未配置，默认使用 latest"
+                )
             notifier = Notifier(build_channels_from_settings(settings.publisher))
+            semantic_judge = None
+            relevance_threshold = float(getattr(settings, "relevance_threshold", 0.0) or 0.0)
+            if relevance_threshold > 0:
+                try:
+                    from ai_comment_core.ai.factory import build_ai_service_from_config
+                    semantic_judge = ContentSemanticJudge(
+                        build_ai_service_from_config(),
+                        relevance_threshold=relevance_threshold,
+                    )
+                    logging.getLogger(__name__).info(
+                        "watch runtime: semantic judge enabled (threshold=%.2f)",
+                        relevance_threshold,
+                    )
+                except Exception as exc:
+                    logging.getLogger(__name__).warning(
+                        "watch runtime: semantic judge unavailable: %s",
+                        exc,
+                    )
             runtime = {
                 "settings": settings,
                 "watch_settings": watch_settings,
-                "sources_raw": settings.monitoring.monitor_sources_raw,
+                "sources_raw": normalized_sources,
                 "parse_sources": parse_sources,
                 "dispatcher": dispatcher,
                 "scanner": Scanner(dispatcher, watch_settings),
-                "pipeline": EnrichmentPipeline(dispatcher, watch_settings),
+                "pipeline": EnrichmentPipeline(
+                    dispatcher,
+                    watch_settings,
+                    semantic_judge=semantic_judge,
+                ),
                 "dedup": Deduplicator(watch_settings),
                 "push_strategy": PushStrategy(
                     store=store,
@@ -4918,10 +4920,14 @@ class GUI:
                     settings=watch_settings,
                 ),
                 "watch_run_cls": WatchRun,
+                "semantic_judge": semantic_judge,
             }
-        except Exception:
+        except Exception as exc:
+            s._watch_service_init_error = f"内容监控运行时初始化失败：{exc}"
+            logging.getLogger(__name__).exception("watch runtime initialization failed")
             return None
         s._watch_runtime = runtime
+        s._watch_service_init_error = None
         return runtime
 
     def _watch_enabled_rule_count(s):
@@ -4936,7 +4942,9 @@ class GUI:
     async def _watch_scan_tick(s, runtime, service_provider):
         """Real watch scan tick: scan → enrich → dedup → persist → instant push."""
         from datetime import timezone
+        from content_watch.explain import reason_lines
 
+        logger = logging.getLogger(__name__)
         service = service_provider()
         store = s._watch_store_get()
         if store is None:
@@ -4944,10 +4952,17 @@ class GUI:
 
         sources = runtime["parse_sources"](runtime["sources_raw"])
         if not sources:
+            logger.info("watch scan: no sources configured; skipping")
             return
 
         rules = store.list_rules(enabled_only=True)
         errors = []
+        debug_titles = _watch_debug_titles_enabled(s)
+        logger.info(
+            "watch scan: start (%d source(s), %d enabled rule(s))",
+            len(sources),
+            len(rules),
+        )
 
         for source in sources:
             scan_result = await runtime["scanner"].scan(source, rules)
@@ -4971,16 +4986,33 @@ class GUI:
                 errors.append(f"{source.key}: {scan_result.error}")
                 continue
 
+            if debug_titles:
+                fetched_titles = [
+                    title
+                    for title in (
+                        (getattr(item, "title", "") or "").strip()
+                        for item in scan_result.fetched
+                    )
+                    if title
+                ]
+                logger.info(
+                    "watch scan: source %s fetched titles (%d)=%s",
+                    source.key,
+                    len(fetched_titles),
+                    fetched_titles,
+                )
+
             try:
                 collector = runtime["dispatcher"].get_collector(source)
+                hit_count = 0
+                notify_count = 0
                 pipeline_result = await runtime["pipeline"].enrich(
                     scan_result.candidates,
                     rules,
                     collector=collector,
                 )
-                hit_count = 0
-                notify_count = 0
                 for enriched_hit in pipeline_result.hits:
+                    reasons = tuple(reason_lines(enriched_hit.second_pass))
                     item_id = store.upsert_item(enriched_hit.item)
                     verdicts = runtime["dedup"].evaluate(
                         enriched_hit.item,
@@ -4992,13 +5024,13 @@ class GUI:
                             verdict,
                             item_id=item_id,
                             score=enriched_hit.second_pass.total_score,
-                            reasons=enriched_hit.second_pass.reasons,
+                            reasons=reasons,
                         )
                         outcome = runtime["push_strategy"].dispatch_one(
                             hit_id=hit_id,
                             item=enriched_hit.item,
                             score=enriched_hit.second_pass.total_score,
-                            reasons=enriched_hit.second_pass.reasons,
+                            reasons=reasons,
                         )
                         notify_count += outcome.total_pushed
                         runtime["dedup"].register(verdict)
@@ -5038,6 +5070,7 @@ class GUI:
                 except Exception:
                     logger.exception("watch scan: failed to record failed run")
             finally:
+                summary = None
                 try:
                     summary = store.summarize_status()
                     if service is not None:
@@ -5048,12 +5081,23 @@ class GUI:
                         )
                 except Exception:
                     logger.exception("watch scan: telemetry refresh failed")
+                logger.info(
+                    "watch scan: source %s done (collector=%s, fetched=%d, candidates=%d, hits=%d, pushed=%d, pending=%d)",
+                    source.key,
+                    scan_result.collector_kind,
+                    len(scan_result.fetched),
+                    len(scan_result.candidates),
+                    hit_count,
+                    notify_count,
+                    summary.pending_count if summary is not None else -1,
+                )
 
         if errors:
             raise RuntimeError("; ".join(errors))
 
     def _watch_push_tick(s, runtime, service_provider):
         """Batch flush tick: drain pending hits and refresh telemetry."""
+        logger = logging.getLogger(__name__)
         service = service_provider()
         store = s._watch_store_get()
         if store is None:
@@ -5067,6 +5111,12 @@ class GUI:
                     hits_total=summary.hits_total,
                     pending_count=summary.pending_count,
                 )
+            logger.info(
+                "watch push: dispatched=%d failed=%d pending=%d",
+                outcome.total_pushed,
+                outcome.total_failed,
+                summary.pending_count,
+            )
         except Exception:
             logger.exception("watch push: telemetry refresh failed")
 
@@ -5084,6 +5134,7 @@ class GUI:
         except Exception:
             pass
         s._watch_service = None
+        s._watch_service_listener_bound = None
 
     def _init_watch_tab(s):
         """Content watch tab — body lives in ``linux_do_gui_watch_tab``.
@@ -5100,43 +5151,63 @@ class GUI:
                 raise RuntimeError("内容监控存储未初始化（请检查 DB_PATH 配置）")
             return _WatchTabController(lambda: store)
 
+        from linux_do_gui_watch_tab import WatchTabLifecycle as _Lifecycle
+
         service = s._watch_service_get()
-        lifecycle = None
-        if service is not None:
-            from linux_do_gui_watch_tab import WatchTabLifecycle as _Lifecycle
 
-            def _on_state_change(_snapshot):
-                # Snapshot listeners may fire from non-Tk threads; trampoline
-                # the UI refresh through ``after_idle`` so Tk widget calls
-                # always run on the main loop.
-                try:
-                    s.rt.after_idle(s._sync_watch_tray_menu)
-                    if getattr(s, "_watch_tab", None) is not None:
-                        s.rt.after_idle(s._watch_tab.refresh_lifecycle_buttons)
-                except Exception:
-                    pass
+        def _on_state_change(_snapshot):
+            # Snapshot listeners may fire from non-Tk threads; trampoline
+            # the UI refresh only when we are already on the Tk main
+            # thread. Background-thread notifications are telemetry-only
+            # and will be reflected by the normal status poll.
+            if threading.current_thread() is not threading.main_thread():
+                return
+            try:
+                s.rt.after(0, s._sync_watch_tray_menu)
+                if getattr(s, "_watch_tab", None) is not None:
+                    s.rt.after(0, s._watch_tab.refresh_lifecycle_buttons)
+            except Exception:
+                pass
 
+        def _ensure_watch_service_listener(service):
+            if getattr(s, "_watch_service_listener_bound", None) is service:
+                return service
             service.add_listener(_on_state_change)
+            s._watch_service_listener_bound = service
+            return service
 
-            def _summary_provider():
-                store = s._watch_store_get()
-                if store is None:
-                    return None
-                try:
-                    return store.summarize_status()
-                except Exception:
-                    return None
+        if service is not None:
+            _ensure_watch_service_listener(service)
 
-            lifecycle = _Lifecycle(
-                start=service.start,
-                stop=service.stop,
-                restart=service.restart,
-                is_running=service.is_running,
-                snapshot=service.snapshot,
-                summary_provider=_summary_provider,
-                schedule_provider=s._watch_schedule_load,
-                save_schedule=s._watch_schedule_save,
-            )
+        def _require_watch_service():
+            service = s._watch_service_get()
+            if service is None:
+                raise RuntimeError(s._watch_service_error_message())
+            return _ensure_watch_service_listener(service)
+
+        def _summary_provider():
+            store = s._watch_store_get()
+            if store is None:
+                return None
+            try:
+                return store.summarize_status()
+            except Exception:
+                return None
+
+        lifecycle = _Lifecycle(
+            start=lambda: _require_watch_service().start(),
+            stop=lambda: _require_watch_service().stop(),
+            restart=lambda: _require_watch_service().restart(),
+            is_running=lambda: bool(
+                getattr(s, "_watch_service", None) is not None
+                and s._watch_service_get().is_running()
+            ),
+            snapshot=lambda: _require_watch_service().snapshot(),
+            summary_provider=_summary_provider,
+            schedule_provider=s._watch_schedule_load,
+            save_schedule=s._watch_schedule_save,
+            is_available=lambda: s._watch_service_get() is not None,
+        )
 
         _init_watch_tab_external(
             s,

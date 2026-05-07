@@ -1,12 +1,13 @@
 """Watch-mode SQLite repository / facade (P2-2).
 
 Single-source-of-truth wrapper for the four tables created by
-``006_add_watch_tables.sql`` (see P2-1):
+``006_add_watch_tables.sql`` / ``007_add_watch_rule_versions.sql``:
 
 - ``watch_rules``  — user-authored filters
 - ``watch_runs``   — per-run telemetry
 - ``watch_items``  — candidate topics
 - ``watch_hits``   — (item, rule) pairs that crossed the threshold
+- ``watch_rule_versions`` — rule snapshots for compare / rollback
 
 Why a facade instead of raw SQL at call sites?
 
@@ -35,7 +36,6 @@ import os
 import sqlite3
 import threading
 from contextlib import contextmanager
-from dataclasses import replace as dataclass_replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterable, Iterator, List, Optional, Sequence, Tuple
@@ -107,7 +107,7 @@ def _parse_iso_required(value: str) -> datetime:
 
 
 def _json_list(values: Sequence[str]) -> str:
-    return json.dumps(list(values), ensure_ascii=False)
+    return json.dumps([str(value) for value in values], ensure_ascii=False)
 
 
 def _from_json_list(value: str) -> Tuple[str, ...]:
@@ -122,6 +122,46 @@ def _from_json_list(value: str) -> Tuple[str, ...]:
     return tuple(str(item) for item in loaded)
 
 
+def _rule_snapshot_payload(rule: WatchRule) -> dict:
+    return {
+        "name": rule.name,
+        "enabled": bool(rule.enabled),
+        "source_expr": rule.source_expr,
+        "include_keywords": list(rule.include_keywords),
+        "exclude_keywords": list(rule.exclude_keywords),
+        "regex_patterns": list(rule.regex_patterns),
+        "author_blacklist": list(rule.author_blacklist),
+        "threshold": float(rule.threshold),
+        "weight": float(rule.weight),
+    }
+
+
+def _rule_snapshot_json(rule: WatchRule) -> str:
+    return json.dumps(_rule_snapshot_payload(rule), ensure_ascii=False)
+
+
+def _rule_from_snapshot_json(snapshot: str) -> WatchRule:
+    try:
+        payload = json.loads(snapshot)
+    except json.JSONDecodeError as exc:
+        raise WatchStoreError(f"Corrupt rule snapshot JSON: {snapshot!r}") from exc
+    if not isinstance(payload, dict):
+        raise WatchStoreError(
+            f"Rule snapshot must decode to object, got {type(payload).__name__}"
+        )
+    return WatchRule(
+        name=str(payload["name"]),
+        enabled=bool(payload.get("enabled", True)),
+        source_expr=str(payload["source_expr"]),
+        include_keywords=tuple(str(v) for v in payload.get("include_keywords", [])),
+        exclude_keywords=tuple(str(v) for v in payload.get("exclude_keywords", [])),
+        regex_patterns=tuple(str(v) for v in payload.get("regex_patterns", [])),
+        author_blacklist=tuple(str(v) for v in payload.get("author_blacklist", [])),
+        threshold=float(payload.get("threshold", 1.0)),
+        weight=float(payload.get("weight", 1.0)),
+    )
+
+
 # ---------------------------------------------------------------------------
 # Repository
 # ---------------------------------------------------------------------------
@@ -131,7 +171,7 @@ class WatchStore:
     """Repository / facade over the watch tables.
 
     Construct with a SQLite path or ``":memory:"``. ``ensure_schema``
-    runs the migrator so the four tables exist before any call lands.
+    runs the migrator so the watch tables exist before any call lands.
     Tests typically pass ``ensure_schema=False`` and apply migrations
     themselves.
     """
@@ -187,7 +227,7 @@ class WatchStore:
             # The migrator opens its own connection by path, so it
             # cannot share an in-memory DB with us. For ``:memory:``
             # callers must apply migrations against this same connection
-            # directly. We do a minimal bootstrap here so the four
+            # directly. We do a minimal bootstrap here so the watch
             # watch tables exist; the rest of the migration history is
             # only relevant for on-disk databases.
             self._bootstrap_in_memory()
@@ -202,8 +242,8 @@ class WatchStore:
             )
 
     def _bootstrap_in_memory(self) -> None:
-        # Mirrors 006_add_watch_tables.sql verbatim. Kept as a single
-        # script so an in-memory store has the same shape as on-disk.
+        # Mirrors 006/007 migrations. Kept as a single script so an
+        # in-memory store has the same shape as on-disk.
         ddl = """
             CREATE TABLE IF NOT EXISTS watch_rules (
               id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -281,6 +321,17 @@ class WatchStore:
             CREATE INDEX IF NOT EXISTS idx_watch_hits_rule ON watch_hits(rule_id);
             CREATE INDEX IF NOT EXISTS idx_watch_hits_last_seen
               ON watch_hits(last_seen_at DESC);
+
+            CREATE TABLE IF NOT EXISTS watch_rule_versions (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              rule_name TEXT NOT NULL,
+              event TEXT NOT NULL
+                CHECK (event IN ('save', 'delete', 'rollback')),
+              snapshot TEXT NOT NULL,
+              created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            );
+            CREATE INDEX IF NOT EXISTS idx_watch_rule_versions_rule_name_created
+              ON watch_rule_versions(rule_name, created_at DESC, id DESC);
         """
         with self._lock:
             self._conn.executescript(ddl)
@@ -298,13 +349,15 @@ class WatchStore:
 
     # ----- rules -------------------------------------------------------
 
-    def upsert_rule(self, rule: WatchRule) -> int:
+    def upsert_rule(self, rule: WatchRule, *, event: str = "save") -> int:
         """Insert a rule or update its body if ``name`` already exists.
 
         Returns the surrogate ``watch_rules.id``. ``rule_hash`` is
         recomputed on every write so a rule editing pass naturally
         invalidates the dedup cache for that rule.
         """
+        if event not in {"save", "delete", "rollback"}:
+            raise WatchStoreError(f"invalid rule version event: {event!r}")
         rule_hash = compute_rule_hash(rule)
         now = _iso(datetime.now(tz=timezone.utc))
         with self._txn() as conn:
@@ -342,6 +395,7 @@ class WatchStore:
                     now,
                 ),
             )
+            self._record_rule_version(conn, rule, event=event, created_at=now)
             if cursor.lastrowid:
                 return int(cursor.lastrowid)
             row = conn.execute(
@@ -372,10 +426,133 @@ class WatchStore:
 
     def delete_rule(self, name: str) -> bool:
         with self._txn() as conn:
+            row = conn.execute(
+                "SELECT * FROM watch_rules WHERE name = ?", (name,)
+            ).fetchone()
+            if row is not None:
+                self._record_rule_version(
+                    conn,
+                    self._row_to_rule(row),
+                    event="delete",
+                    created_at=_iso(datetime.now(tz=timezone.utc)),
+                )
             cursor = conn.execute(
                 "DELETE FROM watch_rules WHERE name = ?", (name,)
             )
         return cursor.rowcount > 0
+
+    def list_rule_versions(
+        self,
+        rule_name: str,
+        *,
+        limit: int = 20,
+    ) -> List["WatchRuleVersion"]:
+        if not rule_name.strip() or limit <= 0:
+            return []
+        with self._lock:
+            rows = self._conn.execute(
+                """
+                SELECT *
+                  FROM watch_rule_versions
+                 WHERE rule_name = ?
+              ORDER BY created_at DESC, id DESC
+                 LIMIT ?
+                """,
+                (rule_name, int(limit)),
+            ).fetchall()
+        return [self._row_to_rule_version(row) for row in rows]
+
+    def list_rule_version_summaries(
+        self,
+        rule_name: str,
+        *,
+        limit: int = 20,
+    ) -> List["WatchRuleVersionSummary"]:
+        """Return version snapshots plus their hit telemetry for compare UI."""
+        versions = self.list_rule_versions(rule_name, limit=limit)
+        if not versions:
+            return []
+        summaries: List[WatchRuleVersionSummary] = []
+        for version in versions:
+            stats = self._rule_hit_stats(compute_rule_hash(version.rule))
+            summaries.append(
+                WatchRuleVersionSummary(
+                    id=version.id,
+                    rule_name=version.rule_name,
+                    event=version.event,
+                    rule=version.rule,
+                    created_at=version.created_at,
+                    hits_total=stats[0],
+                    pending_count=stats[1],
+                    notified_count=stats[2],
+                    skipped_count=stats[3],
+                    last_seen_at=stats[4],
+                )
+            )
+        return summaries
+
+    def rollback_rule_version(self, version_id: int) -> WatchRule:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM watch_rule_versions WHERE id = ?",
+                (int(version_id),),
+            ).fetchone()
+        if row is None:
+            raise WatchStoreError(f"unknown rule version id: {version_id!r}")
+        version = self._row_to_rule_version(row)
+        self.upsert_rule(version.rule, event="rollback")
+        return version.rule
+
+    def _record_rule_version(
+        self,
+        conn: sqlite3.Connection,
+        rule: WatchRule,
+        *,
+        event: str,
+        created_at: str,
+    ) -> int:
+        cursor = conn.execute(
+            """
+            INSERT INTO watch_rule_versions
+              (rule_name, event, snapshot, created_at)
+            VALUES (?, ?, ?, ?)
+            """,
+            (
+                rule.name,
+                event,
+                _rule_snapshot_json(rule),
+                created_at,
+            ),
+        )
+        return int(cursor.lastrowid)
+
+    def _rule_hit_stats(
+        self,
+        rule_hash: str,
+    ) -> tuple[int, int, int, int, Optional[datetime]]:
+        with self._lock:
+            row = self._conn.execute(
+                """
+                SELECT
+                    COUNT(id) AS hits_total,
+                    SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END) AS pending_count,
+                    SUM(CASE WHEN status = 'notified' THEN 1 ELSE 0 END) AS notified_count,
+                    SUM(CASE WHEN status = 'skipped' THEN 1 ELSE 0 END) AS skipped_count,
+                    MAX(last_seen_at) AS last_seen_at
+                  FROM watch_hits
+                 WHERE rule_id = ?
+                """,
+                (rule_hash,),
+            ).fetchone()
+        if row is None:
+            return 0, 0, 0, 0, None
+        return (
+            int(row["hits_total"] or 0),
+            int(row["pending_count"] or 0),
+            int(row["notified_count"] or 0),
+            int(row["skipped_count"] or 0),
+            _parse_iso(row["last_seen_at"]),
+        )
 
     @staticmethod
     def _row_to_rule(row: sqlite3.Row) -> WatchRule:
@@ -389,6 +566,16 @@ class WatchStore:
             author_blacklist=_from_json_list(row["author_blacklist"]),
             threshold=float(row["threshold"]),
             weight=float(row["weight"]),
+        )
+
+    @staticmethod
+    def _row_to_rule_version(row: sqlite3.Row) -> "WatchRuleVersion":
+        return WatchRuleVersion(
+            id=int(row["id"]),
+            rule_name=row["rule_name"],
+            event=row["event"],
+            rule=_rule_from_snapshot_json(row["snapshot"]),
+            created_at=_parse_iso_required(row["created_at"]),
         )
 
     # ----- runs --------------------------------------------------------
@@ -870,6 +1057,84 @@ class WatchStore:
             last_run_error=last_error,
         )
 
+    def list_rule_summaries(
+        self,
+        *,
+        limit: Optional[int] = 10,
+    ) -> List["WatchRuleSummary"]:
+        """Return per-rule hit counts for the watch tab statistics panel.
+
+        The query is ordered by total hits, then pending hits, so the
+        UI can surface noisy rules first without any extra sorting
+        logic in Tk.
+        """
+        with self._lock:
+            query = """
+                SELECT
+                    r.name AS rule_name,
+                    r.enabled AS enabled,
+                    r.source_expr AS source_expr,
+                    COUNT(h.id) AS hits_total,
+                    SUM(CASE WHEN h.status = 'pending' THEN 1 ELSE 0 END) AS pending_count,
+                    SUM(CASE WHEN h.status = 'notified' THEN 1 ELSE 0 END) AS notified_count,
+                    SUM(CASE WHEN h.status = 'skipped' THEN 1 ELSE 0 END) AS skipped_count,
+                    MAX(h.last_seen_at) AS last_seen_at
+                  FROM watch_rules r
+                  LEFT JOIN watch_hits h
+                    ON h.rule_id = r.rule_hash
+              GROUP BY r.id
+              ORDER BY hits_total DESC, pending_count DESC, r.updated_at DESC, r.name ASC
+            """
+            params: tuple[object, ...] = ()
+            if limit is not None:
+                if limit <= 0:
+                    return []
+                query += " LIMIT ?"
+                params = (int(limit),)
+            rows = self._conn.execute(query, params).fetchall()
+        return [
+            WatchRuleSummary(
+                rule_name=row["rule_name"],
+                enabled=bool(row["enabled"]),
+                source_expr=row["source_expr"],
+                hits_total=int(row["hits_total"]),
+                pending_count=int(row["pending_count"] or 0),
+                notified_count=int(row["notified_count"] or 0),
+                skipped_count=int(row["skipped_count"] or 0),
+                last_seen_at=_parse_iso(row["last_seen_at"]),
+            )
+            for row in rows
+        ]
+
+    def list_recent_hit_titles(
+        self,
+        rule_name: str,
+        *,
+        limit: int = 30,
+    ) -> List[str]:
+        """Return recent hit titles for a named rule.
+
+        Used by the watch tab's heuristic "suggest exclude keywords"
+        helper so the UI can look at real hit titles instead of trying
+        to guess from the rule text alone.
+        """
+        if not rule_name.strip() or limit <= 0:
+            return []
+        with self._lock:
+            rows = self._conn.execute(
+                """
+                SELECT i.title
+                  FROM watch_hits h
+                  JOIN watch_items i ON i.id = h.item_id
+                  JOIN watch_rules r ON r.rule_hash = h.rule_id
+                 WHERE r.name = ?
+              ORDER BY h.last_seen_at DESC, h.id DESC
+                 LIMIT ?
+                """,
+                (rule_name, int(limit)),
+            ).fetchall()
+        return [str(row["title"]) for row in rows if str(row["title"]).strip()]
+
 
 # ---------------------------------------------------------------------------
 # Read models exposed to higher layers (GUI status panel, dispatcher).
@@ -896,7 +1161,51 @@ class WatchStatusSummary:
     last_run_error: Optional[str]
 
 
+@_dataclass(frozen=True)
+class WatchRuleSummary:
+    """Aggregate per-rule hit counts for the watch GUI statistics panel."""
+
+    rule_name: str
+    enabled: bool
+    source_expr: str
+    hits_total: int
+    pending_count: int
+    notified_count: int
+    skipped_count: int
+    last_seen_at: Optional[datetime]
+
+
+@_dataclass(frozen=True)
+class WatchRuleVersion:
+    """Immutable snapshot row used by the rule history / rollback UI."""
+
+    id: int
+    rule_name: str
+    event: str
+    rule: WatchRule
+    created_at: datetime
+
+
+@_dataclass(frozen=True)
+class WatchRuleVersionSummary:
+    """Rule version snapshot augmented with hit telemetry."""
+
+    id: int
+    rule_name: str
+    event: str
+    rule: WatchRule
+    created_at: datetime
+    hits_total: int
+    pending_count: int
+    notified_count: int
+    skipped_count: int
+    last_seen_at: Optional[datetime]
+
+
 __all__ = [
+    "WatchRuleVersion",
+    "WatchRuleSummary",
+    "WatchRuleVersionSummary",
     "WatchStatusSummary",
     "WatchStore",
     "WatchStoreError",

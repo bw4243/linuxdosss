@@ -28,6 +28,7 @@ from content_watch.dedup import (  # noqa: E402
     compute_rule_hash,
 )
 from content_watch.models import WatchItem, WatchRule, WatchRun  # noqa: E402
+from content_watch.rules import Reason  # noqa: E402
 from content_watch.store import WatchStore, WatchStoreError  # noqa: E402
 
 
@@ -135,6 +136,177 @@ class TestStoreRules(_StoreCase):
         self.assertIsNone(self.store.get_rule_by_name("doomed"))
         self.assertFalse(self.store.delete_rule("doomed"))
 
+    def test_upsert_records_rule_history_snapshots(self) -> None:
+        original = _make_rule(threshold=1.5, weight=2.0)
+        updated = _make_rule(threshold=3.0, weight=5.5, enabled=False)
+
+        self.store.upsert_rule(original)
+        self.store.upsert_rule(updated)
+
+        versions = self.store.list_rule_versions("rule-1", limit=10)
+        self.assertEqual(len(versions), 2)
+        self.assertEqual([version.event for version in versions], ["save", "save"])
+        self.assertAlmostEqual(versions[0].rule.threshold, 3.0)
+        self.assertAlmostEqual(versions[0].rule.weight, 5.5)
+        self.assertFalse(versions[0].rule.enabled)
+        self.assertAlmostEqual(versions[1].rule.threshold, 1.5)
+        self.assertAlmostEqual(versions[1].rule.weight, 2.0)
+        self.assertTrue(versions[1].rule.enabled)
+
+    def test_delete_rule_records_delete_snapshot(self) -> None:
+        doomed = _make_rule("doomed", include_keywords=("foo", "bar"))
+        self.store.upsert_rule(doomed)
+
+        self.assertTrue(self.store.delete_rule("doomed"))
+
+        versions = self.store.list_rule_versions("doomed", limit=10)
+        self.assertEqual([version.event for version in versions], ["delete", "save"])
+        self.assertEqual(versions[0].rule.include_keywords, ("foo", "bar"))
+
+    def test_rollback_rule_version_restores_previous_snapshot(self) -> None:
+        original = _make_rule(threshold=1.5, exclude_keywords=("spam",))
+        updated = _make_rule(threshold=4.0, exclude_keywords=("spam", "promo"))
+        self.store.upsert_rule(original)
+        self.store.upsert_rule(updated)
+
+        versions = self.store.list_rule_versions("rule-1", limit=10)
+        restored = self.store.rollback_rule_version(versions[-1].id)
+
+        self.assertAlmostEqual(restored.threshold, 1.5)
+        self.assertEqual(restored.exclude_keywords, ("spam",))
+
+        loaded = self.store.get_rule_by_name("rule-1")
+        assert loaded is not None
+        self.assertAlmostEqual(loaded.threshold, 1.5)
+        self.assertEqual(loaded.exclude_keywords, ("spam",))
+
+        history = self.store.list_rule_versions("rule-1", limit=10)
+        self.assertEqual(history[0].event, "rollback")
+        self.assertAlmostEqual(history[0].rule.threshold, 1.5)
+
+    def test_list_rule_version_summaries_includes_hit_telemetry(self) -> None:
+        first = _make_rule(threshold=1.5, weight=2.0)
+        second = _make_rule(threshold=3.0, weight=5.0, enabled=False)
+        self.store.upsert_rule(first)
+        item1 = _make_item(topic_id=1)
+        item1_id = self.store.upsert_item(item1)
+        verdict1 = _make_verdict(
+            item1,
+            first,
+            DedupAction.NEW,
+            first_seen=_utc(2026, 5, 4, 10, 0),
+            last_seen=_utc(2026, 5, 4, 10, 0),
+        )
+        hit1 = self.store.record_hit(
+            verdict1,
+            item_id=item1_id,
+            score=2.0,
+            reasons=("title:foo",),
+        )
+        self.store.mark_hit_notified(hit1)
+
+        self.store.upsert_rule(second)
+        item2 = _make_item(topic_id=2)
+        item2_id = self.store.upsert_item(item2)
+        verdict2 = _make_verdict(
+            item2,
+            second,
+            DedupAction.NEW,
+            first_seen=_utc(2026, 5, 4, 11, 0),
+            last_seen=_utc(2026, 5, 4, 11, 0),
+        )
+        hit2 = self.store.record_hit(
+            verdict2,
+            item_id=item2_id,
+            score=4.0,
+            reasons=("title:foo",),
+        )
+        self.store.mark_hit_skipped(hit2)
+
+        versions = self.store.list_rule_version_summaries("rule-1", limit=10)
+        self.assertEqual(len(versions), 2)
+        self.assertEqual(versions[0].hits_total, 1)
+        self.assertEqual(versions[0].skipped_count, 1)
+        self.assertEqual(versions[1].hits_total, 1)
+        self.assertEqual(versions[1].notified_count, 1)
+
+
+class TestStoreRuleSummaries(_StoreCase):
+    def test_list_rule_summaries_orders_and_counts(self) -> None:
+        hot = _make_rule("hot", include_keywords=("foo",))
+        warm = _make_rule("warm", include_keywords=("bar",))
+        idle = _make_rule("idle", include_keywords=("baz",))
+        for rule in (hot, warm, idle):
+            self.store.upsert_rule(rule)
+
+        def _record(rule: WatchRule, topic_id: int, *, source_key: str) -> int:
+            item = _make_item(topic_id=topic_id, source_key=source_key, matched_rules=(rule.name,))
+            item_id = self.store.upsert_item(item)
+            verdict = _make_verdict(
+                item,
+                rule,
+                DedupAction.NEW,
+                first_seen=_utc(2026, 5, 4, 10, 0),
+                last_seen=_utc(2026, 5, 4, 10, 0),
+            )
+            return self.store.record_hit(
+                verdict,
+                item_id=item_id,
+                score=2.0,
+                reasons=("title:foo",),
+            )
+
+        pending_id = _record(hot, 1, source_key="latest")
+        notified_id = _record(hot, 2, source_key="latest")
+        skipped_id = _record(hot, 3, source_key="latest")
+        self.store.mark_hit_notified(notified_id)
+        self.store.mark_hit_skipped(skipped_id)
+        _record(warm, 4, source_key="tag:foo")
+
+        summaries = self.store.list_rule_summaries(limit=10)
+        self.assertEqual([summary.rule_name for summary in summaries[:2]], ["hot", "warm"])
+
+        hot_summary = next(summary for summary in summaries if summary.rule_name == "hot")
+        self.assertEqual(hot_summary.hits_total, 3)
+        self.assertEqual(hot_summary.pending_count, 1)
+        self.assertEqual(hot_summary.notified_count, 1)
+        self.assertEqual(hot_summary.skipped_count, 1)
+        self.assertIsNotNone(hot_summary.last_seen_at)
+
+        idle_summary = next(summary for summary in summaries if summary.rule_name == "idle")
+        self.assertEqual(idle_summary.hits_total, 0)
+        self.assertEqual(idle_summary.pending_count, 0)
+        self.assertEqual(idle_summary.notified_count, 0)
+        self.assertEqual(idle_summary.skipped_count, 0)
+        self.assertIsNone(idle_summary.last_seen_at)
+
+        self.assertGreater(pending_id, 0)
+
+    def test_list_recent_hit_titles_returns_latest_first(self) -> None:
+        rule = _make_rule("hot")
+        self.store.upsert_rule(rule)
+        item1 = _make_item(topic_id=1, title="first title")
+        item2 = _make_item(topic_id=2, title="second title")
+        for item in (item1, item2):
+            item_id = self.store.upsert_item(item)
+            verdict = _make_verdict(
+                item,
+                rule,
+                DedupAction.NEW,
+                first_seen=_utc(2026, 5, 4, 10, 0),
+                last_seen=_utc(2026, 5, 4, 10, 0),
+            )
+            self.store.record_hit(
+                verdict,
+                item_id=item_id,
+                score=2.0,
+                reasons=("title:foo",),
+            )
+
+        titles = self.store.list_recent_hit_titles("hot", limit=10)
+        self.assertEqual(titles[0], "second title")
+        self.assertEqual(titles[1], "first title")
+
 
 class TestStoreRuns(_StoreCase):
     def test_record_and_list_recent_runs(self) -> None:
@@ -232,6 +404,34 @@ class TestStoreHits(_StoreCase):
         assert round_trip is not None
         self.assertEqual(round_trip.status, "pending")
         self.assertIsNone(round_trip.notified_at)
+
+    def test_record_hit_coerces_reason_objects_to_text(self) -> None:
+        verdict = _make_verdict(
+            self.item, self.rule, DedupAction.NEW,
+            first_seen=_utc(2026, 5, 4, 10, 0),
+            last_seen=_utc(2026, 5, 4, 10, 0),
+        )
+        hit_id = self.store.record_hit(
+            verdict,
+            item_id=self.item_id,
+            score=2.5,
+            reasons=(
+                Reason(
+                    rule_name="rule-1",
+                    matcher="include_keyword",
+                    target_field="title",
+                    matched_value="foo",
+                    contribution=1.0,
+                ),
+            ),
+        )
+        self.assertGreater(hit_id, 0)
+        pending = self.store.list_pending_hit_dispatch_rows()
+        self.assertEqual(len(pending), 1)
+        _hit_id, _hit, _item, _score, reasons = pending[0]
+        self.assertEqual(len(reasons), 1)
+        self.assertIn("rule-1", reasons[0])
+        self.assertIn("include_keyword", reasons[0])
 
     def test_record_refresh_resets_status_to_pending(self) -> None:
         first_seen = _utc(2026, 5, 4, 10, 0)

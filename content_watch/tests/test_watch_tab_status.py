@@ -192,6 +192,28 @@ class _FakeAfter:
         fn()
 
 
+class _FakeTree:
+    """Minimal treeview double for the rule stats panel."""
+
+    def __init__(self) -> None:
+        self.rows: list[tuple[str | None, tuple[object, ...]]] = []
+
+    def get_children(self) -> tuple[str | None, ...]:
+        return tuple(iid for iid, _values in self.rows)
+
+    def delete(self, *items: object) -> None:
+        if not items:
+            self.rows.clear()
+            return
+        doomed = {str(item) for item in items}
+        self.rows = [row for row in self.rows if row[0] not in doomed]
+
+    def insert(self, _parent: object, _index: object, *, iid: object = None, values: tuple[object, ...] = ()) -> str | None:
+        row_id = None if iid is None else str(iid)
+        self.rows.append((row_id, tuple(values)))
+        return row_id
+
+
 class WatchTabPollingTests(unittest.TestCase):
     def _state(
         self,
@@ -244,6 +266,8 @@ class WatchTabPollingTests(unittest.TestCase):
             ("status_last_error", "最近错误", "—"),
         ):
             state.status_vars[key] = _FakeStringVar(default)  # type: ignore[assignment]
+        state.feedback_var = _FakeStringVar("反馈：暂无有效命中")  # type: ignore[assignment]
+        state.comparison_var = _FakeStringVar("最近对比：请选择规则")  # type: ignore[assignment]
         return state
 
     def test_render_with_snapshot_only(self) -> None:
@@ -342,6 +366,70 @@ class WatchTabPollingTests(unittest.TestCase):
         )
         # First scheduled call uses the floor.
         self.assertEqual(scheduler.scheduled[0][0], 500)
+
+    def test_rule_stats_refreshes_tree(self) -> None:
+        state = self._state()
+        store = state.controller._store_provider()  # noqa: SLF001 - test fixture
+        hot = WatchRule(
+            name="hot",
+            enabled=True,
+            source_expr="latest",
+            include_keywords=("foo",),
+        )
+        warm = WatchRule(
+            name="warm",
+            enabled=True,
+            source_expr="tag:foo",
+            include_keywords=("bar",),
+        )
+        for rule in (hot, warm):
+            store.upsert_rule(rule)
+        for topic_id, rule, source_key in (
+            (1, hot, "latest"),
+            (2, hot, "latest"),
+            (3, warm, "tag:foo"),
+        ):
+            item = WatchItem(
+                topic_id=topic_id,
+                source_key=source_key,
+                title=f"hello {topic_id}",
+                url=f"https://forum.example/t/{topic_id}",
+                author="alice",
+                created_at=_utc(2026, 5, 5, 10, 0),
+                excerpt="excerpt",
+                matched_rules=(rule.name,),
+                score=2.5,
+            )
+            item_id = store.upsert_item(item)
+            verdict = DedupVerdict(
+                item=item,
+                rule=rule,
+                dedup_key=compute_dedup_key(item, rule),
+                rule_hash=compute_rule_hash(rule),
+                action=DedupAction.NEW,
+                first_seen_at=_utc(2026, 5, 5, 10, 0),
+                last_seen_at=_utc(2026, 5, 5, 10, 0),
+            )
+            hit_id = store.record_hit(
+                verdict,
+                item_id=item_id,
+                score=2.0,
+                reasons=("title:foo",),
+            )
+            if topic_id == 2:
+                store.mark_hit_notified(hit_id)
+
+        state.rule_stats_tree = _FakeTree()  # type: ignore[assignment]
+        state.controller.reload()
+        state.controller.select("hot")
+        state.poll_status_now()
+
+        self.assertEqual([row[0] for row in state.rule_stats_tree.rows[:2]], ["hot", "warm"])
+        hot_row = state.rule_stats_tree.rows[0][1]
+        self.assertEqual(hot_row[2], 2)
+        self.assertEqual(hot_row[3], 1)
+        self.assertIn("反馈：", state.feedback_var.get())
+        self.assertIn("最近对比：", state.comparison_var.get())
 
 
 class DisplayHelperTests(unittest.TestCase):

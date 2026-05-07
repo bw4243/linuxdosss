@@ -156,6 +156,21 @@ class TestKeywordMatching:
         assert verdict.score == pytest.approx(weights.score_title_weight)
         assert verdict.matched is False  # under threshold
 
+    def test_single_generic_keyword_is_treated_as_low_precision(
+        self, weights
+    ) -> None:
+        rule = WatchRule(
+            name="gpt",
+            enabled=True,
+            source_expr="latest",
+            include_keywords=("gpt",),
+            threshold=0.0,
+        )
+        verdict = evaluate_rule(rule, _item(title="GPT 5.6出来了吗？"), weights)
+        assert verdict.score == pytest.approx(weights.score_title_weight)
+        assert verdict.signal_score == pytest.approx(weights.score_title_weight)
+        assert verdict.matched is False
+
     def test_no_keywords_no_score(self, weights) -> None:
         rule = WatchRule(
             name="empty",
@@ -451,5 +466,6 @@ class TestScoreItemAggregation:
         verdict = score_item([rule], _item(title="VPS"), weights)
         assert verdict.matched_rules == ()
         assert verdict.total_score == 0.0
+        assert verdict.signal_score == pytest.approx(weights.score_title_weight)
         # But reasons are still surfaced (this is the diagnostic path).
         assert len(verdict.reasons) == 1

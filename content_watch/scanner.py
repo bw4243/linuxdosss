@@ -54,11 +54,10 @@ logger = logging.getLogger(__name__)
 class ScanCandidate:
     """A first-pass survivor.
 
-    ``score`` is the first-pass score only — the second-pass pipeline
-    (P1-4) re-evaluates the same rules with body + replies and the
-    final score may grow. ``score_card`` carries the raw verdict so
-    the second pass can decide whether to skip the fetch entirely
-    when the first pass already exceeds every relevant threshold.
+    ``score_card`` carries the raw verdict so the second-pass pipeline
+    (P1-4) can enrich any non-blocked signal, even if the first pass did
+    not yet clear the final threshold. That keeps narrow title hits and
+    broader "needs body/reply context" cases on the same path.
     """
 
     item: WatchItem
@@ -182,9 +181,11 @@ class Scanner:
             if verdict.blocked_by is not None:
                 blocked += 1
                 continue
-            if not verdict.matched_rules:
-                # No rule fired — not a candidate. We still consumed
-                # the item, but it doesn't merit a body fetch.
+            if verdict.signal_score <= 0:
+                # No positive signal at all — not worth a body fetch.
+                # Near-misses stay alive so the second pass can enrich
+                # them with body / reply context and tighten the final
+                # match decision.
                 continue
             candidates.append(ScanCandidate(item=item, score_card=verdict))
 

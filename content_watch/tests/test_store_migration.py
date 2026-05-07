@@ -1,12 +1,12 @@
-"""Tests for the P2-1 watch-mode SQLite migration (006_add_watch_tables.sql).
+"""Tests for the watch-mode SQLite migrations (006 / 007).
 
 Covers:
-  1. Migration applies on a fresh DB and creates all four watch tables.
+  1. Migration applies on a fresh DB and creates core watch tables + history table.
   2. Migration is idempotent (re-running it adds nothing).
   3. Each table has the expected columns / constraints.
   4. UNIQUE indexes and CHECK constraints behave as documented.
-  5. Rollback drops the watch tables and leaves the migrations log clean.
-  6. After rollback the migration can be re-applied successfully.
+  5. Rollback drops the targeted migration artifacts and leaves the migrations log clean.
+  6. After rollback the migrations can be re-applied successfully.
 """
 
 from __future__ import annotations
@@ -35,7 +35,9 @@ _MIGRATIONS_DIR = os.path.join(
 )
 
 WATCH_MIGRATION = "006_add_watch_tables.sql"
-WATCH_TABLES = {"watch_rules", "watch_runs", "watch_items", "watch_hits"}
+WATCH_RULE_VERSION_MIGRATION = "007_add_watch_rule_versions.sql"
+WATCH_CORE_TABLES = {"watch_rules", "watch_runs", "watch_items", "watch_hits"}
+WATCH_TABLES = WATCH_CORE_TABLES | {"watch_rule_versions"}
 
 
 def _table_columns(conn: sqlite3.Connection, table: str) -> set[str]:
@@ -59,6 +61,44 @@ class _BaseMigratorCase(unittest.TestCase):
     def tearDown(self) -> None:
         if os.path.exists(self.db_path):
             os.unlink(self.db_path)
+
+
+class TestMigratorDefaultDirectory(unittest.TestCase):
+    """The default migrator directory should include the watch migration."""
+
+    def setUp(self) -> None:
+        fd, self.db_path = tempfile.mkstemp(suffix="_p21_default.db")
+        os.close(fd)
+        self.migrator = DatabaseMigrator(db_path=self.db_path)
+
+    def tearDown(self) -> None:
+        if os.path.exists(self.db_path):
+            os.unlink(self.db_path)
+
+    def test_default_dir_applies_watch_tables(self) -> None:
+        result = self.migrator.migrate()
+        self.assertEqual(result["status"], "success")
+
+        conn = sqlite3.connect(self.db_path)
+        try:
+            tables = {
+                row[0]
+                for row in conn.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'"
+                ).fetchall()
+            }
+            applied = {
+                row[0]
+                for row in conn.execute(
+                    "SELECT migration_name FROM schema_migrations"
+                ).fetchall()
+            }
+        finally:
+            conn.close()
+
+        self.assertTrue(WATCH_TABLES.issubset(tables))
+        self.assertIn(WATCH_MIGRATION, applied)
+        self.assertIn(WATCH_RULE_VERSION_MIGRATION, applied)
 
 
 class TestWatchMigrationApplies(_BaseMigratorCase):
@@ -181,6 +221,22 @@ class TestWatchMigrationApplies(_BaseMigratorCase):
             "error",
         ):
             self.assertIn(required, cols, f"watch_runs missing column {required!r}")
+
+    def test_watch_rule_versions_columns(self) -> None:
+        self.migrator.migrate()
+        conn = sqlite3.connect(self.db_path)
+        try:
+            cols = _table_columns(conn, "watch_rule_versions")
+            indexes = _index_names(conn, "watch_rule_versions")
+        finally:
+            conn.close()
+        for required in ("id", "rule_name", "event", "snapshot", "created_at"):
+            self.assertIn(
+                required,
+                cols,
+                f"watch_rule_versions missing column {required!r}",
+            )
+        self.assertIn("idx_watch_rule_versions_rule_name_created", indexes)
 
 
 class TestWatchMigrationIdempotent(_BaseMigratorCase):
@@ -313,6 +369,14 @@ class TestWatchMigrationConstraints(_BaseMigratorCase):
         ).fetchone()[0]
         self.assertEqual(remaining, 0)
 
+    def test_watch_rule_versions_event_check(self) -> None:
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.conn.execute(
+                "INSERT INTO watch_rule_versions (rule_name, event, snapshot) "
+                "VALUES (?, ?, ?)",
+                ("rule-1", "rewrite", "{}"),
+            )
+
 
 class TestWatchMigrationRollback(_BaseMigratorCase):
     """Rollback drops the watch tables and clears the migrations log entry."""
@@ -339,9 +403,11 @@ class TestWatchMigrationRollback(_BaseMigratorCase):
             }
         finally:
             conn.close()
-        for table in WATCH_TABLES:
+        for table in WATCH_CORE_TABLES:
             self.assertNotIn(table, tables)
+        self.assertIn("watch_rule_versions", tables)
         self.assertNotIn(WATCH_MIGRATION, applied)
+        self.assertIn(WATCH_RULE_VERSION_MIGRATION, applied)
 
     def test_rollback_then_reapply(self) -> None:
         self.migrator.migrate()
@@ -349,6 +415,37 @@ class TestWatchMigrationRollback(_BaseMigratorCase):
         again = self.migrator.migrate()
         self.assertEqual(again["status"], "success")
         self.assertGreaterEqual(again["applied"], 1)
+
+
+class TestWatchRuleVersionMigrationRollback(_BaseMigratorCase):
+    """Rollback for 007 should only drop the history table."""
+
+    def test_rollback_007_drops_history_table_only(self) -> None:
+        self.migrator.migrate()
+        result = self.migrator.rollback(WATCH_RULE_VERSION_MIGRATION)
+        self.assertEqual(result["status"], "success")
+        self.assertEqual(result["rolled_back"], WATCH_RULE_VERSION_MIGRATION)
+
+        conn = sqlite3.connect(self.db_path)
+        try:
+            tables = {
+                row[0]
+                for row in conn.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'"
+                ).fetchall()
+            }
+            applied = {
+                row[0]
+                for row in conn.execute(
+                    "SELECT migration_name FROM schema_migrations"
+                ).fetchall()
+            }
+        finally:
+            conn.close()
+        self.assertNotIn("watch_rule_versions", tables)
+        self.assertTrue(WATCH_CORE_TABLES.issubset(tables))
+        self.assertNotIn(WATCH_RULE_VERSION_MIGRATION, applied)
+        self.assertIn(WATCH_MIGRATION, applied)
 
 
 if __name__ == "__main__":

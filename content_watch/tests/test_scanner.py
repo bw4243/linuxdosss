@@ -142,6 +142,24 @@ class TestScanFiltering:
         assert result.blocked_count == 0
         assert len(result.fetched) == 1
 
+    def test_signal_only_title_keeps_candidate_for_second_pass(self, weights) -> None:
+        items = [_item(topic_id=21, title="GPT 5.6出来了吗？")]
+        rule = WatchRule(
+            name="gpt",
+            enabled=True,
+            source_expr="latest",
+            include_keywords=("gpt",),
+            threshold=10.0,
+        )
+        dispatcher = _dispatcher(items)
+        scanner = Scanner(dispatcher, weights)
+        result = _run(scanner.scan(SOURCE, [rule], now=NOW))
+
+        assert len(result.candidates) == 1
+        cand = result.candidates[0]
+        assert cand.score_card.matched_rules == ()
+        assert cand.score_card.signal_score == pytest.approx(weights.score_title_weight)
+
     def test_author_blacklist_blocks_item(self, weights) -> None:
         items = [_item(topic_id=3, title="VPS deal", author="spammer")]
         rule = WatchRule(
