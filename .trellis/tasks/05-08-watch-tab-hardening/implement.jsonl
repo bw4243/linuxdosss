@@ -1,0 +1,4 @@
+{"file": ".trellis/spec/backend/index.md", "reason": "Backend change surface for Python modules, config, tests, and scripts."}
+{"file": ".trellis/spec/guides/index.md", "reason": "Shared thinking guide for reuse / cross-layer checks before editing."}
+{"file": ".trellis/spec/guides/code-reuse-thinking-guide.md", "reason": "Relevant when extracting repeated watch-tab helpers and constants."}
+{"file": ".trellis/spec/guides/cross-layer-thinking-guide.md", "reason": "Relevant because config changes propagate across config ? settings ? rules ? GUI."}
