@@ -661,7 +661,7 @@ class Config:
             )
             watch_generic_keywords_raw = _env(
                 "WATCH_GENERIC_KEYWORDS",
-                "gpt,ai,llm,model,agent",
+                "gpt,ai,llm,model,agent,chatgpt,claude,deepseek,gemini,prompt,token,api",
             )
             watch_generic_keyword_floor = _validate_float_range(
                 _env("WATCH_GENERIC_KEYWORD_FLOOR", "4.0"),

@@ -22,6 +22,7 @@ def test_build_pytest_commands_uses_quiet_pytest_groups() -> None:
     assert commands[0][:3] == [sys.executable, "-m", "pytest"]
     assert commands[0][-1] == "-q"
     assert tuple(commands[0][3:-1]) == DEFAULT_PYTEST_TARGETS[0]
+    assert tuple(commands[1][3:-1]) == ("ai_comment_core/tests/test_watch_settings.py",)
 
 
 def test_build_pytest_commands_accepts_custom_targets() -> None:

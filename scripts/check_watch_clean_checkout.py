@@ -17,6 +17,7 @@ from typing import Iterable, Sequence
 
 DEFAULT_PYTEST_TARGETS: tuple[tuple[str, ...], ...] = (
     ("content_watch/tests",),
+    ("ai_comment_core/tests/test_watch_settings.py",),
     (
         "LinuxDo/tests/test_watch_gui_runtime_imports.py",
         "LinuxDo/tests/test_watch_gui_source_defaults.py",
