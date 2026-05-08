@@ -95,7 +95,20 @@ class TestWatchSettingsDefaults:
         assert watch.downgrade_failure_threshold == 3
         assert watch.downgrade_retry_minutes == 30
         assert watch.instant_push_score_threshold == pytest.approx(5.0)
-        assert watch.generic_keywords == ("gpt", "ai", "llm", "model", "agent")
+        assert watch.generic_keywords == (
+            "gpt",
+            "ai",
+            "llm",
+            "model",
+            "agent",
+            "chatgpt",
+            "claude",
+            "deepseek",
+            "gemini",
+            "prompt",
+            "token",
+            "api",
+        )
         assert watch.generic_keyword_floor == pytest.approx(4.0)
 
 
