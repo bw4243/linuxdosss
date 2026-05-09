@@ -20,7 +20,6 @@ from ai_comment_core.settings import WatchSettings, build_settings_for_test
 from content_watch.collectors import CollectorDispatcher
 from content_watch.models import WatchItem, WatchRule
 from content_watch.pipeline import EnrichmentPipeline
-from content_watch.semantic import SemanticVerdict
 from content_watch.rules import score_item
 from content_watch.scanner import ScanCandidate, Scanner
 
@@ -104,20 +103,6 @@ class _FakeCollector:
     async def fetch_topic_replies(self, topic_id: int) -> List[Reply]:
         content = self._contents.get(topic_id)
         return list(content.replies) if content else []
-
-
-class _FakeSemanticJudge:
-    def __init__(self, *, approved: bool = True) -> None:
-        self.approved = approved
-        self.calls: List[int] = []
-
-    async def judge(self, *, item: WatchItem, content: TopicContent | None, score):
-        self.calls.append(item.topic_id)
-        return SemanticVerdict(
-            approved=self.approved,
-            confidence=0.91 if self.approved else 0.12,
-            reason="fake semantic verdict",
-        )
 
 
 def _run(coro):
@@ -341,73 +326,3 @@ class TestReplyCap:
         assert capped_content.reply_count == 0
 
 
-class TestSemanticJudge:
-    def test_title_only_hit_survives_when_semantic_judge_approves(self, weights) -> None:
-        items = [_item(60, "VPS deal")]
-        contents = {60: _content(60, body="this is unrelated")}
-        collector = _FakeCollector(items, contents=contents)
-        dispatcher = CollectorDispatcher(collector)
-        rule = WatchRule(
-            name="vps",
-            enabled=True,
-            source_expr="latest",
-            include_keywords=("vps",),
-            threshold=0.5,
-        )
-        scanner = Scanner(dispatcher, weights)
-        scan = _run(scanner.scan(SOURCE, [rule], now=NOW))
-        assert len(scan.candidates) == 1
-
-        judge = _FakeSemanticJudge(approved=True)
-        pipeline = EnrichmentPipeline(dispatcher, weights, semantic_judge=judge)
-        result = _run(pipeline.enrich(scan.candidates, [rule]))
-
-        assert len(result.hits) == 1
-        assert judge.calls == [60]
-
-    def test_title_only_hit_can_be_rejected_by_semantic_judge(self, weights) -> None:
-        items = [_item(61, "VPS deal")]
-        contents = {61: _content(61, body="this is unrelated")}
-        collector = _FakeCollector(items, contents=contents)
-        dispatcher = CollectorDispatcher(collector)
-        rule = WatchRule(
-            name="vps",
-            enabled=True,
-            source_expr="latest",
-            include_keywords=("vps",),
-            threshold=0.5,
-        )
-        scanner = Scanner(dispatcher, weights)
-        scan = _run(scanner.scan(SOURCE, [rule], now=NOW))
-        assert len(scan.candidates) == 1
-
-        judge = _FakeSemanticJudge(approved=False)
-        pipeline = EnrichmentPipeline(dispatcher, weights, semantic_judge=judge)
-        result = _run(pipeline.enrich(scan.candidates, [rule]))
-
-        assert result.hits == ()
-        assert judge.calls == [61]
-
-    def test_strong_title_only_hit_skips_semantic_judge(self, weights) -> None:
-        items = [_item(62, "VPS deal")]
-        contents = {62: _content(62, body="this is unrelated")}
-        collector = _FakeCollector(items, contents=contents)
-        dispatcher = CollectorDispatcher(collector)
-        rule = WatchRule(
-            name="strong-title",
-            enabled=True,
-            source_expr="latest",
-            include_keywords=("vps", "deal"),
-            threshold=0.5,
-        )
-        scanner = Scanner(dispatcher, weights)
-        scan = _run(scanner.scan(SOURCE, [rule], now=NOW))
-        assert len(scan.candidates) == 1
-        assert scan.candidates[0].score_card.total_score >= weights.instant_push_score_threshold
-
-        judge = _FakeSemanticJudge(approved=False)
-        pipeline = EnrichmentPipeline(dispatcher, weights, semantic_judge=judge)
-        result = _run(pipeline.enrich(scan.candidates, [rule]))
-
-        assert len(result.hits) == 1
-        assert judge.calls == []

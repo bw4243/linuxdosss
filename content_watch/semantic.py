@@ -102,6 +102,128 @@ class ContentSemanticJudge:
             reason = "No reason provided"
         return SemanticVerdict(approved=approved, confidence=confidence, reason=reason)
 
+    async def batch_judge(
+        self,
+        items: list[tuple[WatchItem, TopicContent | None, ItemScore]],
+    ) -> dict[int, SemanticVerdict]:
+        """Batch LLM judge. Returns {topic_id: SemanticVerdict}.
+
+        fail-open: overall exception → all approved;
+        per-item parse / match failure → that item approved.
+        """
+        if not items:
+            return {}
+
+        results: dict[int, SemanticVerdict] = {}
+        to_judge: list[tuple[WatchItem, TopicContent, ItemScore]] = []
+        for item, content, score in items:
+            if content is None:
+                results[item.topic_id] = SemanticVerdict(
+                    True, 1.0, "no content; skipped semantic judge"
+                )
+            else:
+                to_judge.append((item, content, score))
+
+        if not to_judge:
+            return results
+
+        try:
+            data = await asyncio.to_thread(self._batch_request_json, to_judge)
+        except Exception as exc:  # noqa: BLE001 — fail open
+            logger.warning("Semantic batch judge failed: %s", exc)
+            for item, _, _ in to_judge:
+                results[item.topic_id] = SemanticVerdict(
+                    True, 1.0, f"batch judge unavailable: {exc}"
+                )
+            return results
+
+        parsed = self._parse_batch_response(data, to_judge)
+        results.update(parsed)
+        return results
+
+    def _batch_request_json(
+        self,
+        items: list[tuple[WatchItem, TopicContent, ItemScore]],
+    ) -> object:
+        system_prompt = "你是论坛帖子相关性审查器，只返回 JSON 数组。"
+        user_prompt = self._build_batch_prompt(items)
+        return self._ai_service.generate_json(
+            system_prompt=system_prompt,
+            user_prompt=user_prompt,
+            temperature=0.0,
+            max_tokens=max(256, 128 * len(items)),
+            timeout_seconds=max(20, 10 * len(items)),
+        )
+
+    def _build_batch_prompt(
+        self,
+        items: list[tuple[WatchItem, TopicContent, ItemScore]],
+    ) -> str:
+        sections: list[str] = []
+        for item, content, score in items:
+            matched_terms = self._collect_matched_terms(score)
+            body = _clip(content.content or "", self._max_body_chars)
+            replies = [_reply_to_text(r) for r in (content.replies or [])[: self._max_replies]]
+            reply_text = "\n".join(f"  - {line}" for line in replies) or "  - (无)"
+            terms_text = ", ".join(matched_terms) or "无"
+            sections.append(
+                f"[帖子] topic_id: {item.topic_id}\n"
+                f"标题: {item.title}\n"
+                f"命中关键词: {terms_text}\n"
+                f"规则分数: {score.total_score:.2f}\n"
+                f"命中规则: {', '.join(score.matched_rules) or '无'}\n"
+                f"正文: {body or '（空）'}\n"
+                f"回复样本:\n{reply_text}"
+            )
+        header = (
+            f"请判断以下 {len(items)} 个帖子是否真的围绕命中关键词展开，而不是顺带提到。\n"
+            "对每个帖子返回: "
+            '{"topic_id": ..., "is_relevant": true/false, "confidence": 0.0-1.0, "reason": "一句话原因"}\n\n'
+        )
+        return header + "\n\n".join(sections) + (
+            "\n\n请只返回 JSON 数组：[{...}, ...]"
+        )
+
+    def _parse_batch_response(
+        self,
+        data: object,
+        items: list[tuple[WatchItem, TopicContent, ItemScore]],
+    ) -> dict[int, SemanticVerdict]:
+        results: dict[int, SemanticVerdict] = {}
+        expected_ids = {item.topic_id for item, _, _ in items}
+
+        if not isinstance(data, list):
+            logger.warning("Semantic batch judge: expected JSON array, got %s", type(data).__name__)
+            for tid in expected_ids:
+                results[tid] = SemanticVerdict(True, 1.0, "batch judge returned non-array")
+            return results
+
+        seen_ids: set[int] = set()
+        for entry in data:
+            if not isinstance(entry, dict):
+                continue
+            try:
+                tid = int(entry.get("topic_id", 0))
+            except (TypeError, ValueError):
+                continue
+            if tid not in expected_ids or tid in seen_ids:
+                continue
+            seen_ids.add(tid)
+            try:
+                confidence = validate_score(float(entry["confidence"]))
+                reason = sanitize_reason(entry["reason"]) or "no_reason_provided"
+                approved = _coerce_bool(entry["is_relevant"]) and confidence >= self._relevance_threshold
+            except Exception as exc:  # noqa: BLE001 — per-entry fail-open
+                logger.warning("Semantic batch judge: malformed entry for topic %s: %s", tid, exc)
+                results[tid] = SemanticVerdict(True, 1.0, f"malformed entry; fail-open: {exc}")
+                continue
+            results[tid] = SemanticVerdict(approved=approved, confidence=confidence, reason=reason)
+
+        # Missing items → fail-open
+        for tid in expected_ids - seen_ids:
+            results[tid] = SemanticVerdict(True, 1.0, "not in batch response; fail-open")
+        return results
+
     def _request_json(self, item: WatchItem, content: TopicContent, score: ItemScore) -> object:
         matched_terms = self._collect_matched_terms(score)
         system_prompt = "你是论坛帖子相关性审查器，只返回 JSON。"

@@ -308,6 +308,7 @@ class Config:
     watch_instant_push_score_threshold: float
     watch_generic_keywords_raw: Optional[str]
     watch_generic_keyword_floor: float
+    watch_llm_batch_size: int
 
     # Notifications
     wechat_webhook: Optional[str]
@@ -669,6 +670,11 @@ class Config:
                 0.0,
                 1000.0,
             )
+            watch_llm_batch_size = _validate_positive_int(
+                _env("WATCH_LLM_BATCH_SIZE", "5"),
+                "WATCH_LLM_BATCH_SIZE",
+                min_val=1,
+            )
 
             # Notifications
             wechat_webhook = _env("WECHAT_WEBHOOK")
@@ -1021,6 +1027,7 @@ class Config:
                 watch_instant_push_score_threshold=watch_instant_push_score_threshold,
                 watch_generic_keywords_raw=watch_generic_keywords_raw,
                 watch_generic_keyword_floor=watch_generic_keyword_floor,
+                watch_llm_batch_size=watch_llm_batch_size,
                 wechat_webhook=wechat_webhook,
                 notify_channel=notify_channel,
                 wecom_corp_id=wecom_corp_id,

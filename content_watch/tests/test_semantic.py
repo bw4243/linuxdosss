@@ -152,3 +152,195 @@ class TestContentSemanticJudge:
         assert verdict.approved is False
         assert verdict.confidence == 0.0
         assert verdict.reason == "no_reason_provided"
+
+
+class TestBatchJudge:
+    def _item(self, tid: int) -> WatchItem:
+        return WatchItem(
+            topic_id=tid,
+            source_key="latest",
+            title=f"Topic {tid}",
+            url=f"https://linux.do/t/x/{tid}",
+            author="alice",
+            created_at=datetime(2026, 5, 7, tzinfo=timezone.utc),
+        )
+
+    def _score(self, tid: int) -> ItemScore:
+        return ItemScore(
+            total_score=3.0,
+            matched_rules=("coupon",),
+            reasons=(
+                Reason(
+                    rule_name="coupon",
+                    matcher="include_keyword",
+                    target_field="title",
+                    matched_value="coupon",
+                    contribution=3.0,
+                ),
+            ),
+            signal_score=3.0,
+        )
+
+    def test_batch_approves_relevant_items(self) -> None:
+        service = _FakeAIService(
+            response=[
+                {"topic_id": 1, "is_relevant": True, "confidence": 0.9, "reason": "ok"},
+                {"topic_id": 2, "is_relevant": True, "confidence": 0.85, "reason": "also ok"},
+            ]
+        )
+        judge = ContentSemanticJudge(service, relevance_threshold=0.7)
+
+        items = [
+            (self._item(1), _content(body="about coupons"), self._score(1)),
+            (self._item(2), _content(body="more coupons"), self._score(2)),
+        ]
+        results = _run(judge.batch_judge(items))
+
+        assert results[1].approved is True
+        assert results[2].approved is True
+        assert len(service.calls) == 1
+
+    def test_batch_rejects_irrelevant_items(self) -> None:
+        service = _FakeAIService(
+            response=[
+                {"topic_id": 1, "is_relevant": False, "confidence": 0.2, "reason": "off-topic"},
+            ]
+        )
+        judge = ContentSemanticJudge(service, relevance_threshold=0.7)
+
+        items = [(self._item(1), _content(body="unrelated"), self._score(1))]
+        results = _run(judge.batch_judge(items))
+
+        assert results[1].approved is False
+
+    def test_batch_fail_open_on_service_error(self) -> None:
+        service = _FakeAIService(error=RuntimeError("boom"))
+        judge = ContentSemanticJudge(service)
+
+        items = [
+            (self._item(1), _content(body="a"), self._score(1)),
+            (self._item(2), _content(body="b"), self._score(2)),
+        ]
+        results = _run(judge.batch_judge(items))
+
+        assert results[1].approved is True
+        assert results[2].approved is True
+        assert "unavailable" in results[1].reason
+
+    def test_batch_partial_parse_failure_fails_open_per_item(self) -> None:
+        # topic_id 1 is present and valid, topic_id 2 is missing from response
+        service = _FakeAIService(
+            response=[
+                {"topic_id": 1, "is_relevant": True, "confidence": 0.9, "reason": "ok"},
+            ]
+        )
+        judge = ContentSemanticJudge(service, relevance_threshold=0.7)
+
+        items = [
+            (self._item(1), _content(body="a"), self._score(1)),
+            (self._item(2), _content(body="b"), self._score(2)),
+        ]
+        results = _run(judge.batch_judge(items))
+
+        assert results[1].approved is True
+        assert results[2].approved is True  # missing → fail-open
+        assert "not in batch response" in results[2].reason
+
+    def test_batch_empty_input_returns_empty_dict(self) -> None:
+        judge = ContentSemanticJudge(_FakeAIService())
+
+        results = _run(judge.batch_judge([]))
+        assert results == {}
+
+    def test_batch_content_none_items_approved_directly(self) -> None:
+        service = _FakeAIService(response=[])
+        judge = ContentSemanticJudge(service)
+
+        items = [(self._item(1), None, self._score(1))]
+        results = _run(judge.batch_judge(items))
+
+        assert results[1].approved is True
+        assert "no content" in results[1].reason
+        assert len(service.calls) == 0  # no LLM call for content=None
+
+    def test_batch_non_array_response_fails_open(self) -> None:
+        service = _FakeAIService(response={"error": "bad"})
+        judge = ContentSemanticJudge(service)
+
+        items = [(self._item(1), _content(body="a"), self._score(1))]
+        results = _run(judge.batch_judge(items))
+
+        assert results[1].approved is True
+        assert "non-array" in results[1].reason
+
+    def test_batch_malformed_entry_fails_open(self) -> None:
+        # confidence is a non-numeric string → validate_score raises → fail-open
+        service = _FakeAIService(
+            response=[
+                {"topic_id": 1, "is_relevant": True, "confidence": "garbage", "reason": "x"},
+            ]
+        )
+        judge = ContentSemanticJudge(service, relevance_threshold=0.7)
+
+        items = [(self._item(1), _content(body="a"), self._score(1))]
+        results = _run(judge.batch_judge(items))
+
+        assert results[1].approved is True
+        assert "malformed" in results[1].reason
+
+    def test_batch_entry_missing_topic_id_skipped(self) -> None:
+        # Entry without topic_id is silently skipped; real topic falls into
+        # "missing → fail-open" at the end.
+        service = _FakeAIService(
+            response=[
+                {"is_relevant": True, "confidence": 0.9, "reason": "no tid"},
+            ]
+        )
+        judge = ContentSemanticJudge(service, relevance_threshold=0.7)
+
+        items = [(self._item(1), _content(body="a"), self._score(1))]
+        results = _run(judge.batch_judge(items))
+
+        assert results[1].approved is True
+        assert "not in batch response" in results[1].reason
+
+    def test_batch_non_dict_entry_skipped_fail_open(self) -> None:
+        # Array contains a non-dict entry; topic falls into missing → fail-open.
+        service = _FakeAIService(response=["not a dict"])
+        judge = ContentSemanticJudge(service, relevance_threshold=0.7)
+
+        items = [(self._item(1), _content(body="a"), self._score(1))]
+        results = _run(judge.batch_judge(items))
+
+        assert results[1].approved is True
+        assert "not in batch response" in results[1].reason
+
+    def test_batch_missing_confidence_fails_open(self) -> None:
+        service = _FakeAIService(
+            response=[{"topic_id": 1, "is_relevant": True, "reason": "ok"}]
+        )
+        judge = ContentSemanticJudge(service, relevance_threshold=0.7)
+        items = [(self._item(1), _content(body="a"), self._score(1))]
+        results = _run(judge.batch_judge(items))
+        assert results[1].approved is True
+        assert "malformed" in results[1].reason
+
+    def test_batch_missing_is_relevant_fails_open(self) -> None:
+        service = _FakeAIService(
+            response=[{"topic_id": 1, "confidence": 0.9, "reason": "ok"}]
+        )
+        judge = ContentSemanticJudge(service, relevance_threshold=0.7)
+        items = [(self._item(1), _content(body="a"), self._score(1))]
+        results = _run(judge.batch_judge(items))
+        assert results[1].approved is True
+        assert "malformed" in results[1].reason
+
+    def test_batch_missing_reason_fails_open(self) -> None:
+        service = _FakeAIService(
+            response=[{"topic_id": 1, "is_relevant": True, "confidence": 0.9}]
+        )
+        judge = ContentSemanticJudge(service, relevance_threshold=0.7)
+        items = [(self._item(1), _content(body="a"), self._score(1))]
+        results = _run(judge.batch_judge(items))
+        assert results[1].approved is True
+        assert "malformed" in results[1].reason

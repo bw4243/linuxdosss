@@ -4885,7 +4885,7 @@ class GUI:
                 )
             notifier = Notifier(build_channels_from_settings(settings.publisher))
             semantic_judge = None
-            relevance_threshold = float(getattr(settings, "relevance_threshold", 0.0) or 0.0)
+            relevance_threshold = float(getattr(settings.ai_reply, "relevance_threshold", 0.0) or 0.0)
             if relevance_threshold > 0:
                 try:
                     from ai_comment_core.ai.factory import build_ai_service_from_config
@@ -4931,7 +4931,6 @@ class GUI:
                 "pipeline": EnrichmentPipeline(
                     dispatcher,
                     watch_settings,
-                    semantic_judge=semantic_judge,
                 ),
                 "dedup": dedup,
                 "push_strategy": PushStrategy(
@@ -5027,18 +5026,56 @@ class GUI:
                 collector = runtime["dispatcher"].get_collector(source)
                 hit_count = 0
                 notify_count = 0
+                # Phase A: enrich (pure scoring, no LLM)
                 pipeline_result = await runtime["pipeline"].enrich(
                     scan_result.candidates,
                     rules,
                     collector=collector,
                 )
+                # Phase B: dedup — split into dispatchable vs suppressed
+                dedup_hit_pairs = []
                 for enriched_hit in pipeline_result.hits:
-                    reasons = tuple(reason_lines(enriched_hit.second_pass))
-                    item_id = store.upsert_item(enriched_hit.item)
                     verdicts = runtime["dedup"].evaluate(
                         enriched_hit.item,
                         rules,
                     )
+                    if any(should_dispatch(v) for v in verdicts):
+                        dedup_hit_pairs.append((enriched_hit, verdicts))
+                    else:
+                        for v in verdicts:
+                            runtime["dedup"].register(v)
+
+                # Phase C: batch LLM judge (NEW/REFRESH only)
+                sem_judge = runtime.get("semantic_judge")
+                if sem_judge is not None and dedup_hit_pairs:
+                    batch_size = max(1, int(runtime["watch_settings"].llm_batch_size))
+                    sem_verdicts: dict = {}
+                    for chunk_start in range(0, len(dedup_hit_pairs), batch_size):
+                        chunk = dedup_hit_pairs[chunk_start:chunk_start + batch_size]
+                        batch_input = [
+                            (h.item, h.content, h.second_pass) for h, _ in chunk
+                        ]
+                        sem_verdicts.update(await sem_judge.batch_judge(batch_input))
+                    approved_pairs = []
+                    for hit, verdicts in dedup_hit_pairs:
+                        sv = sem_verdicts.get(hit.item.topic_id)
+                        if sv is not None and sv.approved:
+                            approved_pairs.append((hit, verdicts))
+                        else:
+                            reason = sv.reason if sv is not None else "no verdict"
+                            logger.info(
+                                "watch scan: topic %s rejected by LLM (%s)",
+                                hit.item.topic_id,
+                                reason,
+                            )
+                            for v in verdicts:
+                                runtime["dedup"].register(v)
+                    dedup_hit_pairs = approved_pairs
+
+                # Phase D: persist + dispatch
+                for enriched_hit, verdicts in dedup_hit_pairs:
+                    reasons = tuple(reason_lines(enriched_hit.second_pass))
+                    item_id = store.upsert_item(enriched_hit.item)
                     hit_count += len(verdicts)
                     for verdict in verdicts:
                         hit_id = store.record_hit(

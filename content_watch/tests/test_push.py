@@ -91,6 +91,7 @@ def _make_settings(threshold: float = 5.0) -> WatchSettings:
         instant_push_score_threshold=threshold,
         generic_keywords=("gpt", "ai"),
         generic_keyword_floor=4.0,
+        llm_batch_size=5,
     )
 
 
@@ -307,6 +308,43 @@ class TestDispatchOne(_PushCase):
         self.assertEqual(self.channel.payloads, [])
         # Still pending — it'll be picked up by the batch flush.
         self.assertEqual(len(self.store.list_pending_hits()), 1)
+
+
+class TestDispatchPolicyGuards(_PushCase):
+    """Tests for dispatch-policy hardening (05-08-watch-dispatch-policy)."""
+
+    def test_zero_score_pending_hit_is_skipped(self) -> None:
+        """A stale pending hit with score=0 should not be dispatched."""
+        self._seed_hit(_make_item(99, score=0.0, title="stale"), score=0.0)
+        outcome = self.strategy.dispatch_pending()
+        self.assertEqual(outcome.total_pushed, 0)
+        self.assertEqual(outcome.skipped, 0)
+        self.assertEqual(self.channel.payloads, [])
+        # The hit should have been marked skipped, not left pending.
+        self.assertEqual(len(self.store.list_pending_hits()), 0)
+
+    def test_suppress_verdict_new_row_inserted_as_skipped(self) -> None:
+        """A SUPPRESS verdict with no pre-existing row stores as 'skipped',
+        not 'pending', so the batch sweep never picks it up."""
+        item = _make_item(50, score=3.0, title="suppressed")
+        rule = self.rule
+        verdict = DedupVerdict(
+            item=item,
+            rule=rule,
+            dedup_key=compute_dedup_key(item, rule),
+            rule_hash=compute_rule_hash(rule),
+            action=DedupAction.SUPPRESS,
+            first_seen_at=_utc(2026, 5, 4, 10),
+            last_seen_at=_utc(2026, 5, 4, 10),
+        )
+        item_id = self.store.upsert_item(item)
+        self.store.record_hit(verdict, item_id=item_id, score=3.0, reasons=("kw",))
+        # Should NOT appear in pending hits.
+        self.assertEqual(self.store.list_pending_hits(), [])
+        # Verify the hit exists but is skipped.
+        hit_row = self.store.get_hit_by_dedup_key(verdict.dedup_key)
+        self.assertIsNotNone(hit_row)
+        self.assertEqual(hit_row.status, "skipped")
 
 
 if __name__ == "__main__":

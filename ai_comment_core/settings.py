@@ -278,6 +278,8 @@ class WatchSettings:
     # Broad single-keyword tuning (P1-3 follow-up)
     generic_keywords: tuple[str, ...]
     generic_keyword_floor: float
+    # LLM semantic judge batching
+    llm_batch_size: int
 
 
 @dataclass(frozen=True)
@@ -497,6 +499,7 @@ def _build(cfg: Config) -> AppSettings:
         instant_push_score_threshold=cfg.watch_instant_push_score_threshold,
         generic_keywords=_split_csv(cfg.watch_generic_keywords_raw),
         generic_keyword_floor=cfg.watch_generic_keyword_floor,
+        llm_batch_size=cfg.watch_llm_batch_size,
     )
     return AppSettings(
         environment=cfg.environment,
