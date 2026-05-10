@@ -1,0 +1,32 @@
+{
+  "id": "web-admin-watch-review-remediation",
+  "name": "web-admin-watch-review-remediation",
+  "title": "watch review remediation",
+  "description": "",
+  "status": "completed",
+  "dev_type": null,
+  "scope": null,
+  "package": null,
+  "priority": "P2",
+  "creator": "bayer",
+  "assignee": "bayer",
+  "createdAt": "2026-05-10",
+  "completedAt": "2026-05-10",
+  "branch": null,
+  "base_branch": "main",
+  "worktree_path": null,
+  "commit": "64c99c8",
+  "pr_url": null,
+  "subtasks": [],
+  "children": [
+    "05-10-web-admin-bootstrap-hardening",
+    "05-10-web-admin-watch-runtime-isolation",
+    "05-10-web-admin-watch-api-parity",
+    "05-10-watch-gui-editor-hardening",
+    "05-10-watch-repair-verification-wrapup"
+  ],
+  "parent": null,
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {}
+}

@@ -32,6 +32,8 @@ wheels/
 *.json
 *.txt
 !requirements*.txt
+!.trellis/**/task.json
+!.trellis/**/*.jsonl
 *.html
 *.png
 *.pyw

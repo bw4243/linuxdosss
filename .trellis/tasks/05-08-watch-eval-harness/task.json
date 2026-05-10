@@ -1,0 +1,28 @@
+{
+  "id": "watch-eval-harness",
+  "name": "watch-eval-harness",
+  "title": "Watch evaluation harness",
+  "description": "Build an offline evaluation script to measure watch rule quality from persisted hits.",
+  "status": "completed",
+  "dev_type": null,
+  "scope": null,
+  "package": null,
+  "priority": "P1",
+  "creator": "bayer",
+  "assignee": "bayer",
+  "createdAt": "2026-05-08",
+  "completedAt": "2026-05-10",
+  "branch": null,
+  "base_branch": "main",
+  "worktree_path": null,
+  "commit": "8d85f72",
+  "pr_url": null,
+  "subtasks": [],
+  "children": [
+    "05-08-watch-eval-review-fixes"
+  ],
+  "parent": "05-08-watch-quality-optimization",
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {}
+}

@@ -1,0 +1,29 @@
+{
+  "id": "watch-eval-review-fixes",
+  "name": "watch-eval-review-fixes",
+  "title": "Watch eval review fixes",
+  "description": "Fix P1 review findings in the offline watch evaluation harness.",
+  "status": "completed",
+  "dev_type": null,
+  "scope": null,
+  "package": null,
+  "priority": "P1",
+  "creator": "bayer",
+  "assignee": "bayer",
+  "createdAt": "2026-05-08",
+  "completedAt": "2026-05-10",
+  "branch": null,
+  "base_branch": "main",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [
+    "05-08-watch-eval-readonly-contract",
+    "05-08-watch-eval-source-scoping"
+  ],
+  "parent": "05-08-watch-eval-harness",
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {}
+}

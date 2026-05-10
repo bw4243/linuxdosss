@@ -1,0 +1,32 @@
+{
+  "id": "watch-review-remediation-followup",
+  "name": "watch-review-remediation-followup",
+  "title": "watch review remediation followup",
+  "description": "",
+  "status": "completed",
+  "dev_type": null,
+  "scope": null,
+  "package": null,
+  "priority": "P2",
+  "creator": "bayer",
+  "assignee": "bayer",
+  "createdAt": "2026-05-10",
+  "completedAt": "2026-05-10",
+  "branch": null,
+  "base_branch": "main",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [
+    "05-10-runtime-source-persistence",
+    "05-10-log-buffer-correctness",
+    "05-10-router-cleanup",
+    "05-10-rule-rename-patch",
+    "05-10-doc-and-trellis-wrapup"
+  ],
+  "parent": null,
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {}
+}

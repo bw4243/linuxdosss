@@ -1,0 +1,33 @@
+{
+  "id": "web-admin-watch-platform",
+  "name": "web-admin-watch-platform",
+  "title": "Web Admin 内容监控平台",
+  "description": "独立 Web Admin，复用内容监控核心能力，支持多用户权限、独立数据库和分阶段交付",
+  "status": "completed",
+  "dev_type": null,
+  "scope": null,
+  "package": null,
+  "priority": "P1",
+  "creator": "bayer",
+  "assignee": "bayer",
+  "createdAt": "2026-05-10",
+  "completedAt": "2026-05-10",
+  "branch": null,
+  "base_branch": "main",
+  "worktree_path": null,
+  "commit": "78320ae",
+  "pr_url": null,
+  "subtasks": [],
+  "children": [
+    "05-10-web-admin-watch-runtime-extract",
+    "05-10-web-admin-backend-foundation",
+    "05-10-web-admin-auth-rbac",
+    "05-10-web-admin-watch-management-api",
+    "05-10-web-admin-watch-observability",
+    "05-10-web-admin-watch-test-wrapup"
+  ],
+  "parent": null,
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {}
+}

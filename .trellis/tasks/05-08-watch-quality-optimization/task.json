@@ -1,0 +1,32 @@
+{
+  "id": "watch-quality-optimization",
+  "name": "watch-quality-optimization",
+  "title": "Watch quality optimization",
+  "description": "Improve watch hit precision, reduce generic noise, and add an offline evaluation loop.",
+  "status": "completed",
+  "dev_type": null,
+  "scope": null,
+  "package": null,
+  "priority": "P1",
+  "creator": "bayer",
+  "assignee": "bayer",
+  "createdAt": "2026-05-08",
+  "completedAt": "2026-05-10",
+  "branch": null,
+  "base_branch": "main",
+  "worktree_path": null,
+  "commit": "c36ff0c",
+  "pr_url": null,
+  "subtasks": [],
+  "children": [
+    "05-08-watch-eval-harness",
+    "05-08-watch-rule-tuning",
+    "05-08-watch-dispatch-policy",
+    "05-08-watch-regression-pack",
+    "05-08-watch-tab-hardening"
+  ],
+  "parent": null,
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {}
+}

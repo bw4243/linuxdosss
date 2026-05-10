@@ -1,0 +1,32 @@
+{
+  "id": "p3-p4-gui-schedule-final",
+  "name": "p3-p4-gui-schedule-final",
+  "title": "P3-P4: GUI、调度、测试与收口",
+  "description": "",
+  "status": "completed",
+  "dev_type": null,
+  "scope": "watch GUI + scheduler + test/doc wrap-up parent plan",
+  "package": null,
+  "priority": "P3",
+  "creator": "bayer",
+  "assignee": "bayer",
+  "createdAt": "2026-05-04",
+  "completedAt": "2026-05-10",
+  "branch": null,
+  "base_branch": "main",
+  "worktree_path": null,
+  "commit": "b125174",
+  "pr_url": null,
+  "subtasks": [],
+  "children": [
+    "05-04-p3-1-watch-tab",
+    "05-04-p3-2-watch-lifecycle",
+    "05-04-p3-3-watch-status-panel",
+    "05-04-p3-4-watch-schedule",
+    "05-04-p4-watch-test-doc-wrapup"
+  ],
+  "parent": null,
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {}
+}
