@@ -185,6 +185,11 @@ class PushStrategy:
         rows = self._store.list_pending_hit_dispatch_rows(limit=limit)
         out: List[_PendingHit] = []
         for hit_id, _hit, item, score, reasons in rows:
+            if score <= 0:
+                # Stale hit from before a rule edit reduced its score.
+                # Mark skipped so the batch sweep does not re-pick it.
+                self._store.mark_hit_skipped(hit_id)
+                continue
             out.append(
                 _PendingHit(
                     hit_id=hit_id,

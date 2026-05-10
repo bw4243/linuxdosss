@@ -89,14 +89,6 @@ def _effective_ai_reply_mode(gui_enable_reply=False, runtime_override=None):
     return mode
 
 
-def _normalize_watch_sources_raw(raw_sources):
-    """Return watch source config, defaulting blank values to ``latest``."""
-    if raw_sources is None:
-        return "latest"
-    value = str(raw_sources).strip()
-    return value or "latest"
-
-
 def _watch_debug_titles_enabled(s):
     """Return whether the watch tab debug titles checkbox is enabled."""
     tab = getattr(s, "_watch_tab", None)
@@ -4731,28 +4723,55 @@ class GUI:
             current_ai_reply_mode=_current_ai_reply_mode,
         )
 
-    def _watch_store_get(s):
-        """Lazily open the watch :class:`WatchStore` against the app DB.
+    def _watch_assembly_get(s):
+        """Lazily build the shared watch runtime assembly.
 
-        Watch shares the SQLite file with the existing post storage
-        (``ai_comment_core.db_migrate`` runs the migrations on first
-        open). Lifetime: the store is closed when the GUI exits via
-        :meth:`_close_watch_store`. Returns ``None`` if either the
-        ``ai_comment_core`` config or the ``content_watch`` package
-        failed to import — the watch tab degrades gracefully.
+        The assembly encapsulates store / runtime / service wiring;
+        the rest of this class delegates to it so GUI and Web Admin
+        share the same initialization path. Returns ``None`` when the
+        ``ai_comment_core`` config is missing so the watch tab
+        degrades gracefully.
         """
+        existing = getattr(s, "_watch_assembly", None)
+        if existing is not None:
+            return existing
+        if AI_CFG is None or not getattr(AI_CFG, "db_path", ""):
+            s._watch_service_init_error = "内容监控存储未初始化（请检查 DB_PATH 配置）"
+            return None
+        try:
+            from watch_runtime import (
+                WatchRuntimeAssembly,
+                WatchRuntimeConfig,
+            )
+        except Exception as exc:
+            s._watch_service_init_error = f"内容监控模块导入失败：{exc}"
+            logging.getLogger(__name__).exception("watch runtime import failed")
+            return None
+        settings_loader = (
+            _get_linuxdo_settings if _get_linuxdo_settings is not None else None
+        )
+        config = WatchRuntimeConfig(
+            db_path=AI_CFG.db_path,
+            watch_profile_path=WATCH_PROFILE_PATH,
+            settings_loader=settings_loader,
+            debug_titles_provider=lambda: _watch_debug_titles_enabled(s),
+        )
+        assembly = WatchRuntimeAssembly(config)
+        s._watch_assembly = assembly
+        return assembly
+
+    def _watch_store_get(s):
+        """Return the shared watch store, or ``None`` on init failure."""
         existing = getattr(s, "_watch_store", None)
         if existing is not None:
             return existing
-        try:
-            from content_watch.store import WatchStore  # local import: avoid GUI startup penalty
-        except Exception:
-            return None
-        if AI_CFG is None or not getattr(AI_CFG, "db_path", ""):
+        assembly = s._watch_assembly_get()
+        if assembly is None:
             return None
         try:
-            store = WatchStore(AI_CFG.db_path)
-        except Exception:
+            store = assembly.store()
+        except Exception as exc:
+            s._watch_service_init_error = str(exc)
             return None
         s._watch_store = store
         return store
@@ -4761,10 +4780,20 @@ class GUI:
         store = getattr(s, "_watch_store", None)
         if store is None:
             return
-        try:
-            store.close()
-        except Exception:
-            pass
+        # The assembly owns the underlying store lifetime; closing
+        # through it keeps the service and store shutdown in lockstep.
+        assembly = getattr(s, "_watch_assembly", None)
+        if assembly is not None:
+            try:
+                assembly.close()
+            except Exception:
+                pass
+            s._watch_assembly = None
+        else:
+            try:
+                store.close()
+            except Exception:
+                pass
         s._watch_store = None
 
     def _watch_service_error_message(s):
@@ -4780,41 +4809,24 @@ class GUI:
         existing = getattr(s, "_watch_service", None)
         if existing is not None:
             return existing
+        assembly = s._watch_assembly_get()
+        if assembly is None:
+            return None
         try:
-            from content_watch.service import WatchService
+            service = assembly.service()
         except Exception as exc:
-            s._watch_service_init_error = f"内容监控服务导入失败：{exc}"
-            logging.getLogger(__name__).exception("watch service import failed")
+            s._watch_service_init_error = str(exc)
+            logging.getLogger(__name__).exception("watch service init failed")
             return None
-        runtime = s._watch_runtime_get()
-        if runtime is None:
-            if not getattr(s, "_watch_service_init_error", None):
-                s._watch_service_init_error = "内容监控运行时未初始化"
-            return None
-        service_ref = {"service": None}
-
-        def _service_provider():
-            return service_ref["service"]
-
-        async def _scan_tick():
-            await s._watch_scan_tick(runtime, _service_provider)
-
-        def _push_tick():
-            s._watch_push_tick(runtime, _service_provider)
-
-        service = WatchService(
-            schedule_provider=s._watch_schedule_load,
-            enabled_rule_count_provider=s._watch_enabled_rule_count,
-            scan_callback=_scan_tick,
-            push_callback=_push_tick,
-        )
-        service_ref["service"] = service
         s._watch_service = service
         s._watch_service_init_error = None
         return service
 
     def _watch_schedule_load(s):
         """Load the on-disk watch profile, falling back to defaults."""
+        assembly = s._watch_assembly_get()
+        if assembly is not None:
+            return assembly.schedule_load()
         try:
             from content_watch.watch_profile import load_watch_profile
 
@@ -4825,129 +4837,24 @@ class GUI:
             return DEFAULT_PROFILE
 
     def _watch_schedule_save(s, profile):
+        assembly = s._watch_assembly_get()
+        if assembly is not None:
+            return assembly.schedule_save(profile)
         from content_watch.watch_profile import save_watch_profile
 
         return save_watch_profile(profile, WATCH_PROFILE_PATH)
 
     def _watch_runtime_get(s):
-        """Build and cache the real watch orchestration stack."""
-        runtime = getattr(s, "_watch_runtime", None)
-        if runtime is not None:
-            return runtime
-        store = s._watch_store_get()
-        if store is None:
-            s._watch_service_init_error = "内容监控存储未初始化（请检查 DB_PATH 配置）"
-            return None
-        if _get_linuxdo_settings is None:
-            err = _AI_IMPORT_ERROR
-            if err is not None:
-                s._watch_service_init_error = f"内容监控配置导入失败：{err}"
-                logging.getLogger(__name__).error(
-                    "watch runtime settings import failed: %s",
-                    err,
-                )
-            else:
-                s._watch_service_init_error = "内容监控配置未初始化"
+        """Return the cached watch runtime component dict or ``None``."""
+        assembly = s._watch_assembly_get()
+        if assembly is None:
             return None
         try:
-            settings = _get_linuxdo_settings()
+            return assembly.runtime()
         except Exception as exc:
-            s._watch_service_init_error = f"内容监控配置加载失败：{exc}"
-            logging.getLogger(__name__).exception("watch runtime settings load failed")
+            s._watch_service_init_error = str(exc)
+            logging.getLogger(__name__).exception("watch runtime init failed")
             return None
-        try:
-            from ai_comment_core.api_scraper import LinuxDoAPIClient
-            from ai_comment_core.monitor_source_parser import parse_sources
-            from content_watch.collectors import CollectorDispatcher
-            from content_watch.collectors.api_collector import ApiCollector
-            from content_watch.dedup import Deduplicator
-            from content_watch.models import WatchRun
-            from content_watch.notifier import Notifier, build_channels_from_settings
-            from content_watch.pipeline import EnrichmentPipeline
-            from content_watch.semantic import ContentSemanticJudge
-            from content_watch.push import PushStrategy
-            from content_watch.scanner import Scanner
-        except Exception as exc:
-            s._watch_service_init_error = f"内容监控依赖加载失败：{exc}"
-            logging.getLogger(__name__).exception("watch runtime dependency import failed")
-            return None
-        try:
-            api_client = LinuxDoAPIClient()
-            api_collector = ApiCollector(api_client)
-            dispatcher = CollectorDispatcher(api_collector)
-            watch_settings = settings.watch
-            raw_sources = settings.monitoring.monitor_sources_raw
-            normalized_sources = _normalize_watch_sources_raw(raw_sources)
-            dedup = Deduplicator(watch_settings)
-            if not raw_sources or not str(raw_sources).strip():
-                logging.getLogger(__name__).info(
-                    "watch runtime: LINUXDO_MONITOR_SOURCES 未配置，默认使用 latest"
-                )
-            notifier = Notifier(build_channels_from_settings(settings.publisher))
-            semantic_judge = None
-            relevance_threshold = float(getattr(settings.ai_reply, "relevance_threshold", 0.0) or 0.0)
-            if relevance_threshold > 0:
-                try:
-                    from ai_comment_core.ai.factory import build_ai_service_from_config
-                    semantic_judge = ContentSemanticJudge(
-                        build_ai_service_from_config(),
-                        relevance_threshold=relevance_threshold,
-                    )
-                    logging.getLogger(__name__).info(
-                        "watch runtime: semantic judge enabled (threshold=%.2f)",
-                        relevance_threshold,
-                    )
-                except Exception as exc:
-                    logging.getLogger(__name__).warning(
-                        "watch runtime: semantic judge unavailable: %s",
-                        exc,
-                    )
-            try:
-                from datetime import timedelta, timezone
-
-                seen_since = None
-                if watch_settings.dedup_cooldown_hours > 0:
-                    seen_since = datetime.now(tz=timezone.utc) - timedelta(
-                        hours=watch_settings.dedup_cooldown_hours
-                    )
-                rehydrated = dedup.rehydrate(
-                    store.list_dedup_state(seen_since=seen_since)
-                )
-                logging.getLogger(__name__).info(
-                    "watch runtime: dedup rehydrated %d recent hit(s)",
-                    rehydrated,
-                )
-            except Exception:
-                logging.getLogger(__name__).exception(
-                    "watch runtime: dedup rehydrate failed"
-                )
-            runtime = {
-                "settings": settings,
-                "watch_settings": watch_settings,
-                "sources_raw": normalized_sources,
-                "parse_sources": parse_sources,
-                "dispatcher": dispatcher,
-                "scanner": Scanner(dispatcher, watch_settings),
-                "pipeline": EnrichmentPipeline(
-                    dispatcher,
-                    watch_settings,
-                ),
-                "dedup": dedup,
-                "push_strategy": PushStrategy(
-                    store=store,
-                    notifier=notifier,
-                    settings=watch_settings,
-                ),
-                "watch_run_cls": WatchRun,
-                "semantic_judge": semantic_judge,
-            }
-        except Exception as exc:
-            s._watch_service_init_error = f"内容监控运行时初始化失败：{exc}"
-            logging.getLogger(__name__).exception("watch runtime initialization failed")
-            return None
-        s._watch_runtime = runtime
-        s._watch_service_init_error = None
-        return runtime
 
     def _watch_enabled_rule_count(s):
         store = s._watch_store_get()
@@ -4959,237 +4866,26 @@ class GUI:
             return 0
 
     async def _watch_scan_tick(s, runtime, service_provider):
-        """Real watch scan tick: scan → enrich → dedup → persist → instant push."""
-        from datetime import timezone
-        from content_watch.dedup import should_dispatch
-        from content_watch.explain import reason_lines
+        """Delegate to the shared :func:`watch_runtime.run_scan_tick`."""
+        from watch_runtime import run_scan_tick
 
-        logger = logging.getLogger(__name__)
-        service = service_provider()
         store = s._watch_store_get()
-        if store is None:
-            raise RuntimeError("内容监控存储未初始化（请检查 DB_PATH 配置）")
-
-        sources = runtime["parse_sources"](runtime["sources_raw"])
-        if not sources:
-            logger.info("watch scan: no sources configured; skipping")
-            return
-
-        rules = store.list_rules(enabled_only=True)
-        errors = []
-        debug_titles = _watch_debug_titles_enabled(s)
-        logger.info(
-            "watch scan: start (%d source(s), %d enabled rule(s))",
-            len(sources),
-            len(rules),
+        await run_scan_tick(
+            runtime=runtime,
+            store=store,
+            service_provider=service_provider,
+            debug_titles=lambda: _watch_debug_titles_enabled(s),
         )
 
-        for source in sources:
-            scan_result = await runtime["scanner"].scan(source, rules)
-            run_at = datetime.now(tz=timezone.utc)
-
-            if scan_result.error:
-                try:
-                    store.record_run(
-                        runtime["watch_run_cls"](
-                            run_at=run_at,
-                            source_key=source.key,
-                            collector=scan_result.collector_kind,
-                            fetched_count=len(scan_result.fetched),
-                            hit_count=0,
-                            notify_count=0,
-                            error=scan_result.error,
-                        )
-                    )
-                except Exception:
-                    logger.exception("watch scan: failed to record error run")
-                errors.append(f"{source.key}: {scan_result.error}")
-                continue
-
-            if debug_titles:
-                fetched_titles = [
-                    title
-                    for title in (
-                        (getattr(item, "title", "") or "").strip()
-                        for item in scan_result.fetched
-                    )
-                    if title
-                ]
-                logger.info(
-                    "watch scan: source %s fetched titles (%d)=%s",
-                    source.key,
-                    len(fetched_titles),
-                    fetched_titles,
-                )
-
-            try:
-                collector = runtime["dispatcher"].get_collector(source)
-                hit_count = 0
-                notify_count = 0
-                # Phase A: enrich (pure scoring, no LLM)
-                pipeline_result = await runtime["pipeline"].enrich(
-                    scan_result.candidates,
-                    rules,
-                    collector=collector,
-                )
-                # Phase B: dedup — split into dispatchable vs suppressed
-                dedup_hit_pairs = []
-                for enriched_hit in pipeline_result.hits:
-                    verdicts = runtime["dedup"].evaluate(
-                        enriched_hit.item,
-                        rules,
-                    )
-                    if any(should_dispatch(v) for v in verdicts):
-                        dedup_hit_pairs.append((enriched_hit, verdicts))
-                    else:
-                        for v in verdicts:
-                            runtime["dedup"].register(v)
-
-                # Phase C: batch LLM judge (NEW/REFRESH only)
-                sem_judge = runtime.get("semantic_judge")
-                if sem_judge is not None and dedup_hit_pairs:
-                    batch_size = max(1, int(runtime["watch_settings"].llm_batch_size))
-                    sem_verdicts: dict = {}
-                    for chunk_start in range(0, len(dedup_hit_pairs), batch_size):
-                        chunk = dedup_hit_pairs[chunk_start:chunk_start + batch_size]
-                        batch_input = [
-                            (h.item, h.content, h.second_pass) for h, _ in chunk
-                        ]
-                        sem_verdicts.update(await sem_judge.batch_judge(batch_input))
-                    approved_pairs = []
-                    for hit, verdicts in dedup_hit_pairs:
-                        sv = sem_verdicts.get(hit.item.topic_id)
-                        if sv is not None and sv.approved:
-                            approved_pairs.append((hit, verdicts))
-                        else:
-                            reason = sv.reason if sv is not None else "no verdict"
-                            logger.info(
-                                "watch scan: topic %s rejected by LLM (%s)",
-                                hit.item.topic_id,
-                                reason,
-                            )
-                            for v in verdicts:
-                                runtime["dedup"].register(v)
-                    dedup_hit_pairs = approved_pairs
-
-                # Phase D: persist + dispatch
-                for enriched_hit, verdicts in dedup_hit_pairs:
-                    reasons = tuple(reason_lines(enriched_hit.second_pass))
-                    item_id = store.upsert_item(enriched_hit.item)
-                    hit_count += len(verdicts)
-                    for verdict in verdicts:
-                        hit_id = store.record_hit(
-                            verdict,
-                            item_id=item_id,
-                            score=enriched_hit.second_pass.total_score,
-                            reasons=reasons,
-                        )
-                        if should_dispatch(verdict):
-                            outcome = runtime["push_strategy"].dispatch_one(
-                                hit_id=hit_id,
-                                item=enriched_hit.item,
-                                score=enriched_hit.second_pass.total_score,
-                                reasons=reasons,
-                            )
-                            notify_count += outcome.total_pushed
-                        else:
-                            logger.debug(
-                                "watch scan: suppressed duplicate topic_id=%s rule=%s key=%s",
-                                enriched_hit.item.topic_id,
-                                verdict.rule.name,
-                                verdict.dedup_key,
-                            )
-                        runtime["dedup"].register(verdict)
-
-                if pipeline_result.failed_topic_ids:
-                    logger.warning(
-                        "watch scan: source %s had %d topic fetch failure(s)",
-                        source.key,
-                        len(pipeline_result.failed_topic_ids),
-                    )
-
-                store.record_run(
-                    runtime["watch_run_cls"](
-                        run_at=run_at,
-                        source_key=source.key,
-                        collector=scan_result.collector_kind,
-                        fetched_count=len(scan_result.fetched),
-                        hit_count=hit_count,
-                        notify_count=notify_count,
-                    )
-                )
-            except Exception as exc:
-                logger.exception("watch scan: source %s failed", source.key)
-                errors.append(f"{source.key}: {exc}")
-                try:
-                    store.record_run(
-                        runtime["watch_run_cls"](
-                            run_at=run_at,
-                            source_key=source.key,
-                            collector=scan_result.collector_kind,
-                            fetched_count=len(scan_result.fetched),
-                            hit_count=0,
-                            notify_count=0,
-                            error=str(exc),
-                        )
-                    )
-                except Exception:
-                    logger.exception("watch scan: failed to record failed run")
-            finally:
-                summary = None
-                try:
-                    summary = store.summarize_status()
-                    if service is not None:
-                        service.update_telemetry(
-                            current_source=source.key,
-                            hits_total=summary.hits_total,
-                            pending_count=summary.pending_count,
-                        )
-                except Exception:
-                    logger.exception("watch scan: telemetry refresh failed")
-                logger.info(
-                    "watch scan: source %s done (collector=%s, fetched=%d, candidates=%d, hits=%d, pushed=%d, pending=%d)",
-                    source.key,
-                    scan_result.collector_kind,
-                    len(scan_result.fetched),
-                    len(scan_result.candidates),
-                    hit_count,
-                    notify_count,
-                    summary.pending_count if summary is not None else -1,
-                )
-
-        if errors:
-            raise RuntimeError("; ".join(errors))
-
     def _watch_push_tick(s, runtime, service_provider):
-        """Batch flush tick: drain pending hits and refresh telemetry."""
-        logger = logging.getLogger(__name__)
-        service = service_provider()
-        store = s._watch_store_get()
-        if store is None:
-            raise RuntimeError("内容监控存储未初始化（请检查 DB_PATH 配置）")
+        """Delegate to the shared :func:`watch_runtime.run_push_tick`."""
+        from watch_runtime import run_push_tick
 
-        outcome = runtime["push_strategy"].dispatch_pending()
-        try:
-            summary = store.summarize_status()
-            if service is not None:
-                service.update_telemetry(
-                    hits_total=summary.hits_total,
-                    pending_count=summary.pending_count,
-                )
-            logger.info(
-                "watch push: dispatched=%d failed=%d pending=%d",
-                outcome.total_pushed,
-                outcome.total_failed,
-                summary.pending_count,
-            )
-        except Exception:
-            logger.exception("watch push: telemetry refresh failed")
-
-        if outcome.total_failed > 0:
-            raise RuntimeError(
-                f"watch batch push failed for {outcome.total_failed} hit(s)"
-            )
+        run_push_tick(
+            runtime=runtime,
+            store=s._watch_store_get(),
+            service_provider=service_provider,
+        )
 
     def _close_watch_service(s):
         service = getattr(s, "_watch_service", None)

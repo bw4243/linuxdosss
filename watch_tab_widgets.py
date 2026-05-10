@@ -347,6 +347,41 @@ class _WatchTabViewState:
             return
         self.dirty_var.set("● 未保存" if self.controller.is_dirty() else "")
 
+    def sync_form_to_controller(self) -> None:
+        """Force-sync the live form vars back into the controller draft.
+
+        Normal editing relies on ``trace_add`` callbacks to keep the
+        controller draft in sync with the Entry widgets.  That is fine
+        for the steady state, but the save path should not depend on the
+        timing of those callbacks: if the last keystroke / IME commit
+        has not propagated yet, saving the stale draft can silently drop
+        freshly typed fields such as ``include_keywords``.
+
+        By re-reading the vars at save time we make the button robust to
+        trace timing and keep the GUI as the single source of truth for
+        the user's final visible input.
+        """
+        field_vars = (
+            ("name", self.name_var),
+            ("enabled", self.enabled_var),
+            ("source_expr", self.source_var),
+            ("include_keywords", self.include_var),
+            ("exclude_keywords", self.exclude_var),
+            ("regex_patterns", self.regex_var),
+            ("author_blacklist", self.blacklist_var),
+            ("threshold", self.threshold_var),
+            ("weight", self.weight_var),
+        )
+        for field_name, var in field_vars:
+            if var is None:
+                continue
+            try:
+                value = var.get()
+            except Exception:  # noqa: BLE001 — Tk vars can fail mid-teardown
+                continue
+            self.controller.update_field(field_name, value)
+        self._update_dirty_indicator()
+
     # ----- log streaming ---------------------------------------------
 
     def attach_log_streaming(
@@ -1440,6 +1475,7 @@ def _build_rule_editor(
 
     def _on_save() -> None:
         try:
+            state.sync_form_to_controller()
             state.controller.save()
         except ValueError as exc:
             messagebox.showerror("内容监控", str(exc))

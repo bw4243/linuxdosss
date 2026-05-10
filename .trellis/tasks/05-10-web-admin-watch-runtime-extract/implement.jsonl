@@ -1,0 +1,4 @@
+{"file":".trellis/spec/guides/cross-layer-thinking-guide.md","reason":"Runtime extraction crosses GUI, service, collector, and store boundaries."}
+{"file":".trellis/spec/guides/code-reuse-thinking-guide.md","reason":"This task should reuse watch core without duplicating collector wiring."}
+{"file":".trellis/spec/backend/index.md","reason":"Backend module organization and layering for the shared runtime module."}
+{"file":".trellis/tasks/05-10-web-admin-watch-platform/research/architecture-boundaries.md","reason":"Explains which parts of watch are reusable vs GUI-specific."}

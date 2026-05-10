@@ -1,0 +1,194 @@
+"""Low-level watch runtime builder.
+
+Produces the dict of runtime components previously built inside
+``linux_do_gui._watch_runtime_get``. The factory is intentionally
+decoupled from the GUI: it only needs a :class:`WatchStore` instance
+and a pre-loaded settings object, so any entry point (GUI, Web Admin,
+CLI smoke-test) can call it.
+
+The returned mapping is the same shape used by
+:func:`watch_runtime.ticks.run_scan_tick` / :func:`run_push_tick`.
+Keeping it a plain dict (rather than a dataclass) preserves
+compatibility with the pre-existing scan/push logic and keeps the
+migration patch small.
+"""
+
+from __future__ import annotations
+
+import logging
+from datetime import datetime, timedelta, timezone
+from typing import Any, Optional, TypedDict
+
+from content_watch.store import WatchStore
+
+logger = logging.getLogger(__name__)
+
+
+class WatchRuntimeComponents(TypedDict, total=False):
+    """Shape of the runtime component mapping.
+
+    Typed only for documentation / IDE help; the scan/push tick
+    functions treat it as a plain dict for backward compatibility
+    with the GUI migration.
+    """
+
+    settings: Any
+    watch_settings: Any
+    sources_raw: str
+    parse_sources: Any
+    dispatcher: Any
+    scanner: Any
+    pipeline: Any
+    dedup: Any
+    push_strategy: Any
+    watch_run_cls: Any
+    semantic_judge: Any
+
+
+def normalize_watch_sources_raw(raw_sources: Optional[str]) -> str:
+    """Return watch source config, defaulting blank values to ``latest``.
+
+    Centralized here so GUI and Web Admin apply the same default
+    without silently drifting.
+    """
+    if raw_sources is None:
+        return "latest"
+    value = str(raw_sources).strip()
+    return value or "latest"
+
+
+def build_watch_runtime(
+    store: WatchStore,
+    *,
+    settings: Any,
+    raw_sources: Optional[str] = None,
+    enable_semantic_judge: bool = True,
+) -> dict:
+    """Build the full watch runtime component dict.
+
+    Args:
+        store: Fully migrated :class:`WatchStore` bound to the target
+            database (GUI shares with the AI comment core DB; Web
+            Admin uses its own path).
+        settings: The application's settings object, typically
+            :func:`ai_comment_core.settings.get_settings`. Must expose
+            ``watch``, ``monitoring``, ``ai_reply`` and ``publisher``
+            attributes as in :class:`LinuxDoSettings`.
+        raw_sources: Optional override for the monitor source string;
+            defaults to ``settings.monitoring.monitor_sources_raw``.
+        enable_semantic_judge: Opt-out for callers that want to skip
+            LLM wiring (e.g. pure unit tests). When ``True`` the judge
+            is still only instantiated if
+            ``settings.ai_reply.relevance_threshold`` is positive.
+
+    Returns:
+        Mapping compatible with the GUI scan/push tick callers.
+
+    Raises:
+        RuntimeError: If any dependency fails to import or the
+            underlying collectors cannot be created. Callers surface
+            this in their own error channel (status panel, HTTP
+            response, etc.).
+    """
+    if store is None:
+        raise RuntimeError("watch runtime: WatchStore must be provided")
+    if settings is None:
+        raise RuntimeError("watch runtime: settings must be provided")
+
+    # Imports kept local so optional extras (semantic judge, AI factory)
+    # do not pay module import cost when watch is disabled entirely.
+    from ai_comment_core.api_scraper import LinuxDoAPIClient
+    from ai_comment_core.monitor_source_parser import parse_sources
+    from content_watch.collectors import CollectorDispatcher
+    from content_watch.collectors.api_collector import ApiCollector
+    from content_watch.dedup import Deduplicator
+    from content_watch.models import WatchRun
+    from content_watch.notifier import Notifier, build_channels_from_settings
+    from content_watch.pipeline import EnrichmentPipeline
+    from content_watch.push import PushStrategy
+    from content_watch.scanner import Scanner
+    from content_watch.semantic import ContentSemanticJudge
+
+    api_client = LinuxDoAPIClient()
+    api_collector = ApiCollector(api_client)
+    dispatcher = CollectorDispatcher(api_collector)
+    watch_settings = settings.watch
+
+    normalized_sources = normalize_watch_sources_raw(
+        raw_sources
+        if raw_sources is not None
+        else getattr(settings.monitoring, "monitor_sources_raw", None)
+    )
+    if not normalized_sources or normalized_sources == "latest":
+        logger.info(
+            "watch runtime: monitor sources fall back to 'latest'"
+        )
+
+    dedup = Deduplicator(watch_settings)
+    notifier = Notifier(build_channels_from_settings(settings.publisher))
+
+    semantic_judge = None
+    if enable_semantic_judge:
+        relevance_threshold = float(
+            getattr(settings.ai_reply, "relevance_threshold", 0.0) or 0.0
+        )
+        if relevance_threshold > 0:
+            try:
+                from ai_comment_core.ai.factory import (
+                    build_ai_service_from_config,
+                )
+
+                semantic_judge = ContentSemanticJudge(
+                    build_ai_service_from_config(),
+                    relevance_threshold=relevance_threshold,
+                )
+                logger.info(
+                    "watch runtime: semantic judge enabled (threshold=%.2f)",
+                    relevance_threshold,
+                )
+            except Exception as exc:  # noqa: BLE001
+                logger.warning(
+                    "watch runtime: semantic judge unavailable: %s", exc
+                )
+
+    # Re-hydrate dedup with recent hits so a restart does not replay the
+    # same notifications twice. Mirrors the GUI's prior behaviour.
+    try:
+        seen_since = None
+        if watch_settings.dedup_cooldown_hours > 0:
+            seen_since = datetime.now(tz=timezone.utc) - timedelta(
+                hours=watch_settings.dedup_cooldown_hours
+            )
+        rehydrated = dedup.rehydrate(
+            store.list_dedup_state(seen_since=seen_since)
+        )
+        logger.info(
+            "watch runtime: dedup rehydrated %d recent hit(s)", rehydrated
+        )
+    except Exception:  # noqa: BLE001
+        logger.exception("watch runtime: dedup rehydrate failed")
+
+    return {
+        "settings": settings,
+        "watch_settings": watch_settings,
+        "sources_raw": normalized_sources,
+        "parse_sources": parse_sources,
+        "dispatcher": dispatcher,
+        "scanner": Scanner(dispatcher, watch_settings),
+        "pipeline": EnrichmentPipeline(dispatcher, watch_settings),
+        "dedup": dedup,
+        "push_strategy": PushStrategy(
+            store=store,
+            notifier=notifier,
+            settings=watch_settings,
+        ),
+        "watch_run_cls": WatchRun,
+        "semantic_judge": semantic_judge,
+    }
+
+
+__all__ = [
+    "WatchRuntimeComponents",
+    "build_watch_runtime",
+    "normalize_watch_sources_raw",
+]

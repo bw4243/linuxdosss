@@ -1,0 +1,4 @@
+{"file":".trellis/spec/backend/database-guidelines.md","reason":"History, hit, and log queries depend on the watch database schema."}
+{"file":".trellis/spec/backend/logging-guidelines.md","reason":"Log viewing and summaries should follow project logging rules."}
+{"file":".trellis/spec/backend/error-handling.md","reason":"Query and export endpoints need stable error responses."}
+{"file":".trellis/spec/backend/quality-guidelines.md","reason":"Observability code should remain small and easy to test."}

@@ -1,0 +1,4 @@
+{"file":".trellis/spec/backend/database-guidelines.md","reason":"Verify history and export queries are consistent with storage rules."}
+{"file":".trellis/spec/backend/logging-guidelines.md","reason":"Check that log exposure stays minimal and safe."}
+{"file":".trellis/spec/backend/quality-guidelines.md","reason":"Validate the module remains testable and maintainable."}
+{"file":".trellis/spec/guides/cross-layer-thinking-guide.md","reason":"Observability spans database, service, and Web views."}

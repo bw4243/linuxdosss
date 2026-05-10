@@ -175,18 +175,21 @@ def _is_generic_keyword(keyword: str, weights: WatchSettings) -> bool:
     }
 
 def _rule_threshold_floor(rule: WatchRule, weights: WatchSettings) -> float:
-    """Heuristic floor for broad single-keyword rules.
+    """Heuristic floor for broad generic-keyword-only rules.
 
     Rules made only of low-specificity terms are useful for recall, but
-    they are too noisy if a single title hit can immediately satisfy the
+    they are too noisy if a small number of title hits can satisfy the
     threshold. We keep the authored threshold untouched for precise
-    phrases and only raise the floor for broad generic terms.
+    phrases and only raise the floor for rules whose entire keyword set
+    consists of generic terms.
 
     A lone generic term (for example just ``gpt``) is noisier than a
     small generic phrase set, so we require it to clear at least the
-    same bar as an instant-push-worthy hit. This filters out the common
-    "title + body both echoed the same generic word" cases that are
-    usually low-value watch notifications.
+    same bar as an instant-push-worthy hit. Two or more distinct generic
+    keywords still combine cheaply in short titles, so we scale the floor
+    by the distinct-keyword count — effectively forcing generic-only rules
+    to earn a non-generic signal (regex or non-generic keyword) before
+    they can match.
     """
     floor = max(0.0, float(weights.generic_keyword_floor))
     keywords = [kw.strip() for kw in rule.include_keywords if kw and kw.strip()]
@@ -200,7 +203,11 @@ def _rule_threshold_floor(rule: WatchRule, weights: WatchSettings) -> float:
         }
         if len(distinct_keywords) == 1:
             return max(floor, float(weights.instant_push_score_threshold))
-        return floor
+        # Two or more distinct generic keywords still combine cheaply in
+        # short titles.  Scale the floor by the count so that purely
+        # generic rules must earn a non-generic signal (regex or a
+        # non-generic keyword) before they can match.
+        return floor * len(distinct_keywords)
     return 0.0
 
 

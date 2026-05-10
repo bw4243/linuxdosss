@@ -1,0 +1,4 @@
+{"file": ".trellis/spec/backend/index.md", "reason": "Backend scope for bootstrapping and dependency fixes."}
+{"file": ".trellis/spec/backend/database-guidelines.md", "reason": "DB init and migration handling are central to this task."}
+{"file": ".trellis/spec/backend/error-handling.md", "reason": "Need fail-fast startup semantics instead of swallowed exceptions."}
+{"file": ".trellis/tasks/05-10-web-admin-watch-review-remediation/research/review-findings.md", "reason": "Contains the verified dependency/startup/security defects to repair."}

@@ -1,0 +1,4 @@
+{"file":".trellis/spec/backend/quality-guidelines.md","reason":"Use as the final verification bar for tests and code hygiene."}
+{"file":".trellis/spec/backend/error-handling.md","reason":"Confirm API error behavior stays coherent at the end of the work."}
+{"file":".trellis/spec/backend/logging-guidelines.md","reason":"Verify logging is safe and operationally useful."}
+{"file":".trellis/spec/guides/code-reuse-thinking-guide.md","reason":"Ensure the final solution does not duplicate existing logic."}

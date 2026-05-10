@@ -1,0 +1,4 @@
+{"file":".trellis/spec/backend/error-handling.md","reason":"Auth failures and permission denials need consistent API error handling."}
+{"file":".trellis/spec/backend/logging-guidelines.md","reason":"Login/logout and permission checks should be logged consistently."}
+{"file":".trellis/spec/backend/quality-guidelines.md","reason":"RBAC code must stay small, testable, and avoid duplicated checks."}
+{"file":".trellis/spec/guides/cross-layer-thinking-guide.md","reason":"Auth affects every protected Web Admin route and crosses layers."}

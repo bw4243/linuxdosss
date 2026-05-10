@@ -1,0 +1,4 @@
+{"file": ".trellis/spec/backend/error-handling.md", "reason": "Verify HTTP failure paths and restart behavior are correct."}
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "Review API additions and RBAC fixes against quality expectations."}
+{"file": ".trellis/spec/guides/cross-layer-thinking-guide.md", "reason": "Verify router/store/runtime data flow remains consistent."}
+{"file": ".trellis/tasks/05-10-web-admin-watch-review-remediation/research/review-findings.md", "reason": "Check the audited API gaps are actually closed."}

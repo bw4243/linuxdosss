@@ -1,0 +1,3 @@
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "Review controller and GUI hardening against project quality expectations."}
+{"file": ".trellis/spec/guides/cross-layer-thinking-guide.md", "reason": "Verify rename semantics stay consistent across GUI/controller/store."}
+{"file": ".trellis/tasks/05-10-web-admin-watch-review-remediation/research/review-findings.md", "reason": "Check GUI defects from the audit are closed."}

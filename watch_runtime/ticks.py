@@ -1,0 +1,298 @@
+"""Scan + push tick implementations shared between GUI and Web Admin.
+
+Extracted from ``linux_do_gui._watch_scan_tick`` / ``_watch_push_tick``
+so any entry point can drive the watch loop. The ticks mutate the
+store (rules/items/hits/runs) and update the caller-supplied
+:class:`WatchService` telemetry. They do not touch the GUI.
+"""
+
+from __future__ import annotations
+
+import logging
+from datetime import datetime, timezone
+from typing import Any, Callable, Mapping, Optional
+
+from content_watch.store import WatchStore
+
+logger = logging.getLogger(__name__)
+
+# Callable returning the current :class:`WatchService` (or ``None``
+# before start). Indirected so a listener added *after* the service is
+# constructed still sees telemetry updates.
+ServiceProvider = Callable[[], Optional[Any]]
+
+# Optional hook exposed so the GUI can tick a "log every fetched title"
+# debug button. Pure read — returning ``True`` will cause the scan to
+# emit an extra log line per source.
+DebugTitlesProvider = Callable[[], bool]
+
+
+async def run_scan_tick(
+    *,
+    runtime: Mapping[str, Any],
+    store: WatchStore,
+    service_provider: ServiceProvider,
+    debug_titles: DebugTitlesProvider = lambda: False,
+) -> None:
+    """Run a single scan tick.
+
+    Scans each configured source, enriches candidates through the
+    pipeline, filters via dedup, optionally runs a batch LLM judge,
+    persists hits, and dispatches instant pushes for survivors. Per-
+    source errors are collected and raised at the end so the watch
+    service records the failure without aborting the remaining
+    sources.
+
+    Contract matches the legacy GUI tick implementation so tests that
+    patched the GUI method continue to work when pointed at this one.
+    """
+    # Local imports so this module can be imported without pulling all
+    # of content_watch on to the import graph when it is not needed.
+    from content_watch.dedup import should_dispatch
+    from content_watch.explain import reason_lines
+
+    if store is None:
+        raise RuntimeError("内容监控存储未初始化（请检查 DB_PATH 配置）")
+
+    sources = runtime["parse_sources"](runtime["sources_raw"])
+    if not sources:
+        logger.info("watch scan: no sources configured; skipping")
+        return
+
+    rules = store.list_rules(enabled_only=True)
+    errors: list[str] = []
+    service = service_provider()
+    debug_titles_enabled = False
+    try:
+        debug_titles_enabled = bool(debug_titles())
+    except Exception:  # noqa: BLE001 — UI-side hook must never break scan
+        logger.debug("watch scan: debug_titles hook raised; ignoring")
+
+    logger.info(
+        "watch scan: start (%d source(s), %d enabled rule(s))",
+        len(sources),
+        len(rules),
+    )
+
+    for source in sources:
+        scan_result = await runtime["scanner"].scan(source, rules)
+        run_at = datetime.now(tz=timezone.utc)
+        hit_count = 0
+        notify_count = 0
+
+        if scan_result.error:
+            try:
+                store.record_run(
+                    runtime["watch_run_cls"](
+                        run_at=run_at,
+                        source_key=source.key,
+                        collector=scan_result.collector_kind,
+                        fetched_count=len(scan_result.fetched),
+                        hit_count=0,
+                        notify_count=0,
+                        error=scan_result.error,
+                    )
+                )
+            except Exception:
+                logger.exception("watch scan: failed to record error run")
+            errors.append(f"{source.key}: {scan_result.error}")
+            continue
+
+        if debug_titles_enabled:
+            fetched_titles = [
+                title
+                for title in (
+                    (getattr(item, "title", "") or "").strip()
+                    for item in scan_result.fetched
+                )
+                if title
+            ]
+            logger.info(
+                "watch scan: source %s fetched titles (%d)=%s",
+                source.key,
+                len(fetched_titles),
+                fetched_titles,
+            )
+
+        try:
+            collector = runtime["dispatcher"].get_collector(source)
+            # Phase A: enrich (pure scoring, no LLM)
+            pipeline_result = await runtime["pipeline"].enrich(
+                scan_result.candidates,
+                rules,
+                collector=collector,
+            )
+            # Phase B: dedup — split into dispatchable vs suppressed
+            dedup_hit_pairs: list = []
+            for enriched_hit in pipeline_result.hits:
+                verdicts = runtime["dedup"].evaluate(
+                    enriched_hit.item,
+                    rules,
+                )
+                if any(should_dispatch(v) for v in verdicts):
+                    dedup_hit_pairs.append((enriched_hit, verdicts))
+                else:
+                    for v in verdicts:
+                        runtime["dedup"].register(v)
+
+            # Phase C: batch LLM judge (NEW/REFRESH only)
+            sem_judge = runtime.get("semantic_judge")
+            if sem_judge is not None and dedup_hit_pairs:
+                batch_size = max(
+                    1, int(runtime["watch_settings"].llm_batch_size)
+                )
+                sem_verdicts: dict = {}
+                for chunk_start in range(0, len(dedup_hit_pairs), batch_size):
+                    chunk = dedup_hit_pairs[chunk_start : chunk_start + batch_size]
+                    batch_input = [
+                        (h.item, h.content, h.second_pass) for h, _ in chunk
+                    ]
+                    sem_verdicts.update(await sem_judge.batch_judge(batch_input))
+                approved_pairs: list = []
+                for hit, verdicts in dedup_hit_pairs:
+                    sv = sem_verdicts.get(hit.item.topic_id)
+                    if sv is not None and sv.approved:
+                        approved_pairs.append((hit, verdicts))
+                    else:
+                        reason = sv.reason if sv is not None else "no verdict"
+                        logger.info(
+                            "watch scan: topic %s rejected by LLM (%s)",
+                            hit.item.topic_id,
+                            reason,
+                        )
+                        for v in verdicts:
+                            runtime["dedup"].register(v)
+                dedup_hit_pairs = approved_pairs
+
+            # Phase D: persist + dispatch
+            for enriched_hit, verdicts in dedup_hit_pairs:
+                reasons = tuple(reason_lines(enriched_hit.second_pass))
+                item_id = store.upsert_item(enriched_hit.item)
+                hit_count += len(verdicts)
+                for verdict in verdicts:
+                    hit_id = store.record_hit(
+                        verdict,
+                        item_id=item_id,
+                        score=enriched_hit.second_pass.total_score,
+                        reasons=reasons,
+                    )
+                    if should_dispatch(verdict):
+                        outcome = runtime["push_strategy"].dispatch_one(
+                            hit_id=hit_id,
+                            item=enriched_hit.item,
+                            score=enriched_hit.second_pass.total_score,
+                            reasons=reasons,
+                        )
+                        notify_count += outcome.total_pushed
+                    else:
+                        logger.debug(
+                            "watch scan: suppressed duplicate topic_id=%s rule=%s key=%s",
+                            enriched_hit.item.topic_id,
+                            verdict.rule.name,
+                            verdict.dedup_key,
+                        )
+                    runtime["dedup"].register(verdict)
+
+            if pipeline_result.failed_topic_ids:
+                logger.warning(
+                    "watch scan: source %s had %d topic fetch failure(s)",
+                    source.key,
+                    len(pipeline_result.failed_topic_ids),
+                )
+
+            store.record_run(
+                runtime["watch_run_cls"](
+                    run_at=run_at,
+                    source_key=source.key,
+                    collector=scan_result.collector_kind,
+                    fetched_count=len(scan_result.fetched),
+                    hit_count=hit_count,
+                    notify_count=notify_count,
+                )
+            )
+        except Exception as exc:  # noqa: BLE001 — per-source isolation
+            logger.exception("watch scan: source %s failed", source.key)
+            errors.append(f"{source.key}: {exc}")
+            try:
+                store.record_run(
+                    runtime["watch_run_cls"](
+                        run_at=run_at,
+                        source_key=source.key,
+                        collector=scan_result.collector_kind,
+                        fetched_count=len(scan_result.fetched),
+                        hit_count=0,
+                        notify_count=0,
+                        error=str(exc),
+                    )
+                )
+            except Exception:
+                logger.exception("watch scan: failed to record failed run")
+        finally:
+            summary = None
+            try:
+                summary = store.summarize_status()
+                service = service_provider()
+                if service is not None:
+                    service.update_telemetry(
+                        current_source=source.key,
+                        hits_total=summary.hits_total,
+                        pending_count=summary.pending_count,
+                    )
+            except Exception:
+                logger.exception("watch scan: telemetry refresh failed")
+            logger.info(
+                "watch scan: source %s done (collector=%s, fetched=%d, candidates=%d, hits=%d, pushed=%d, pending=%d)",
+                source.key,
+                scan_result.collector_kind,
+                len(scan_result.fetched),
+                len(scan_result.candidates),
+                hit_count,
+                notify_count,
+                summary.pending_count if summary is not None else -1,
+            )
+
+    if errors:
+        raise RuntimeError("; ".join(errors))
+
+
+def run_push_tick(
+    *,
+    runtime: Mapping[str, Any],
+    store: WatchStore,
+    service_provider: ServiceProvider,
+) -> None:
+    """Run a single batch-push tick.
+
+    Drains pending hits through the push strategy and refreshes
+    telemetry. Mirrors the legacy GUI implementation: the tick raises
+    when the dispatcher reports failures so the service records the
+    error.
+    """
+    if store is None:
+        raise RuntimeError("内容监控存储未初始化（请检查 DB_PATH 配置）")
+
+    outcome = runtime["push_strategy"].dispatch_pending()
+    try:
+        summary = store.summarize_status()
+        service = service_provider()
+        if service is not None:
+            service.update_telemetry(
+                hits_total=summary.hits_total,
+                pending_count=summary.pending_count,
+            )
+        logger.info(
+            "watch push: dispatched=%d failed=%d pending=%d",
+            outcome.total_pushed,
+            outcome.total_failed,
+            summary.pending_count,
+        )
+    except Exception:
+        logger.exception("watch push: telemetry refresh failed")
+
+    if outcome.total_failed > 0:
+        raise RuntimeError(
+            f"watch batch push failed for {outcome.total_failed} hit(s)"
+        )
+
+
+__all__ = ["run_scan_tick", "run_push_tick"]

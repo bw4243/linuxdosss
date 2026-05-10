@@ -1,0 +1,355 @@
+"""High-level watch runtime assembly.
+
+Wraps store + runtime components + :class:`WatchService` behind a
+single object that both GUI and Web Admin consume. Keeps lazy
+construction semantics: the store and runtime are created on first
+access so transient import errors surface to the caller instead of
+blocking process startup.
+
+Typical usage (Web Admin process)::
+
+    config = WatchRuntimeConfig(
+        db_path="/srv/linuxdo/web_admin.db",
+        watch_profile_path=Path("/srv/linuxdo/watch_profile.json"),
+    )
+    assembly = WatchRuntimeAssembly(config)
+    service = assembly.service()
+    service.start()
+
+GUI keeps its existing façade and delegates the heavy lifting here.
+"""
+
+from __future__ import annotations
+
+import logging
+import threading
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Callable, Optional
+
+logger = logging.getLogger(__name__)
+
+
+class WatchRuntimeError(RuntimeError):
+    """Raised when the runtime fails to initialize.
+
+    The message is user-facing (surfaced in GUI status panel / Web
+    Admin error response) so callers do not need to wrap it again.
+    """
+
+
+@dataclass
+class WatchRuntimeConfig:
+    """Configuration for a :class:`WatchRuntimeAssembly` instance.
+
+    Attributes:
+        db_path: SQLite path for the watch tables. GUI points at the
+            existing ``ai_comment_core`` DB; Web Admin uses its own
+            isolated file.
+        watch_profile_path: JSON file that persists the scheduling
+            profile (``scan_interval_minutes`` etc.).
+        settings_loader: Callable returning the resolved settings
+            object. Defaults to
+            :func:`ai_comment_core.settings.get_settings`. Tests can
+            inject a fake.
+        sources_raw_override: Optional override string. When provided,
+            it wins over ``settings.monitoring.monitor_sources_raw``.
+            Useful for server-side configuration where sources come
+            from the Web Admin UI rather than env vars.
+        migrations_dir: Passed through to :class:`WatchStore` so a
+            caller running from a non-standard working directory can
+            still find the migration SQL files.
+        debug_titles_provider: Callable returning ``True`` when the
+            debug titles log line should fire. GUI wires it to the
+            checkbox; Web Admin leaves the default (always False).
+        enable_semantic_judge: Set to ``False`` in minimal environments
+            (e.g. unit tests, trimmed-down Web Admin containers) to
+            skip LLM judge wiring.
+    """
+
+    db_path: str
+    watch_profile_path: Path
+    settings_loader: Optional[Callable[[], Any]] = None
+    sources_raw_override: Optional[str] = None
+    watch_sources_path: Optional[Path] = None
+    migrations_dir: Optional[str] = None
+    debug_titles_provider: Callable[[], bool] = field(
+        default=lambda: False
+    )
+    enable_semantic_judge: bool = True
+
+
+class WatchRuntimeAssembly:
+    """Shared watch runtime assembly object.
+
+    Holds lazy references to the :class:`WatchStore`, the runtime
+    component dict, and a :class:`WatchService`. Calling :meth:`close`
+    tears everything down cleanly.
+
+    Thread-safety: construction is cheap and never touches IO. The
+    lazy accessors guard state with a single lock so simultaneous
+    access from (e.g.) the Web Admin HTTP layer and the background
+    service thread does not race on first construction.
+    """
+
+    def __init__(self, config: WatchRuntimeConfig) -> None:
+        if config is None:
+            raise WatchRuntimeError("WatchRuntimeConfig is required")
+        if not str(config.db_path or "").strip():
+            raise WatchRuntimeError(
+                "WatchRuntimeConfig.db_path must be a non-empty string"
+            )
+        if config.watch_profile_path is None:
+            raise WatchRuntimeError(
+                "WatchRuntimeConfig.watch_profile_path is required"
+            )
+        # If a persistent sources file is configured and readable, it
+        # wins over any constructor-provided override. The Web Admin
+        # process relies on this so PUT /watch/sources survives a
+        # process restart; the GUI passes ``watch_sources_path=None``
+        # and is unaffected.
+        if config.watch_sources_path is not None:
+            from .sources_store import load_sources_config
+
+            persisted = load_sources_config(config.watch_sources_path)
+            if persisted is not None:
+                from dataclasses import replace as _replace
+
+                config = _replace(config, sources_raw_override=persisted)
+        self._config = config
+        self._lock = threading.Lock()
+        self._store: Any = None
+        self._runtime: Optional[dict] = None
+        self._service: Any = None
+        self._last_error: Optional[str] = None
+
+    # ------------------------------------------------------------------
+    # Diagnostics
+    # ------------------------------------------------------------------
+
+    @property
+    def config(self) -> WatchRuntimeConfig:
+        return self._config
+
+    @property
+    def last_error(self) -> Optional[str]:
+        """User-facing message describing the most recent init failure."""
+        return self._last_error
+
+    # ------------------------------------------------------------------
+    # Lazy accessors
+    # ------------------------------------------------------------------
+
+    def store(self) -> Any:
+        """Return the :class:`WatchStore`, creating it on first call."""
+        with self._lock:
+            if self._store is not None:
+                return self._store
+            try:
+                from content_watch.store import WatchStore
+            except Exception as exc:  # noqa: BLE001
+                self._last_error = f"content_watch store 导入失败：{exc}"
+                raise WatchRuntimeError(self._last_error) from exc
+            try:
+                store = WatchStore(
+                    self._config.db_path,
+                    migrations_dir=self._config.migrations_dir,
+                )
+            except Exception as exc:  # noqa: BLE001
+                self._last_error = f"内容监控存储初始化失败：{exc}"
+                raise WatchRuntimeError(self._last_error) from exc
+            self._store = store
+            return store
+
+    def runtime(self) -> dict:
+        """Return the runtime component mapping, creating it on first call."""
+        with self._lock:
+            if self._runtime is not None:
+                return self._runtime
+        store = self.store()
+        settings = self._load_settings()
+        # Build outside the lock: builder uses blocking IO (network
+        # imports, dedup rehydrate) that we do not want serialized
+        # against snapshot() calls.
+        try:
+            from .builder import build_watch_runtime
+
+            runtime = build_watch_runtime(
+                store,
+                settings=settings,
+                raw_sources=self._config.sources_raw_override,
+                enable_semantic_judge=self._config.enable_semantic_judge,
+            )
+        except Exception as exc:  # noqa: BLE001
+            self._last_error = f"内容监控运行时初始化失败：{exc}"
+            raise WatchRuntimeError(self._last_error) from exc
+        with self._lock:
+            if self._runtime is None:
+                self._runtime = runtime
+            return self._runtime
+
+    def service(self) -> Any:
+        """Return the :class:`WatchService`, creating it on first call.
+
+        The service binds scan/push tick callbacks that route through
+        :mod:`watch_runtime.ticks` using the assembly's store and
+        runtime. Callers should ``start()`` the returned service;
+        construction itself does not spin up any background thread.
+        """
+        with self._lock:
+            if self._service is not None:
+                return self._service
+        # Pre-build the runtime; errors bubble to caller.
+        runtime = self.runtime()
+        store = self.store()
+
+        try:
+            from content_watch.service import WatchService
+        except Exception as exc:  # noqa: BLE001
+            self._last_error = f"内容监控服务导入失败：{exc}"
+            raise WatchRuntimeError(self._last_error) from exc
+
+        service_ref: dict = {"service": None}
+
+        async def _scan_tick() -> None:
+            from .ticks import run_scan_tick
+
+            await run_scan_tick(
+                runtime=runtime,
+                store=store,
+                service_provider=lambda: service_ref["service"],
+                debug_titles=self._config.debug_titles_provider,
+            )
+
+        def _push_tick() -> None:
+            from .ticks import run_push_tick
+
+            run_push_tick(
+                runtime=runtime,
+                store=store,
+                service_provider=lambda: service_ref["service"],
+            )
+
+        service = WatchService(
+            schedule_provider=self.schedule_load,
+            enabled_rule_count_provider=self.enabled_rule_count,
+            scan_callback=_scan_tick,
+            push_callback=_push_tick,
+        )
+        service_ref["service"] = service
+        with self._lock:
+            if self._service is None:
+                self._service = service
+                self._last_error = None
+            return self._service
+
+    def enabled_rule_count(self) -> int:
+        """Return the active rule count, or 0 when the store is unavailable."""
+        try:
+            store = self.store()
+        except WatchRuntimeError:
+            return 0
+        try:
+            return int(store.summarize_status().active_rule_count)
+        except Exception:  # noqa: BLE001
+            return 0
+
+    # ------------------------------------------------------------------
+    # Profile / schedule helpers (replace the GUI schedule accessors)
+    # ------------------------------------------------------------------
+
+    def schedule_load(self) -> Any:
+        """Load the watch profile, returning defaults on any error."""
+        try:
+            from content_watch.watch_profile import load_watch_profile
+
+            return load_watch_profile(self._config.watch_profile_path)
+        except Exception:  # noqa: BLE001
+            from content_watch.watch_profile import DEFAULT_PROFILE
+
+            return DEFAULT_PROFILE
+
+    def schedule_save(self, profile: Any) -> Any:
+        """Persist the supplied watch profile atomically."""
+        from content_watch.watch_profile import save_watch_profile
+
+        return save_watch_profile(profile, self._config.watch_profile_path)
+
+    # ------------------------------------------------------------------
+    # Lifecycle
+    # ------------------------------------------------------------------
+
+    def update_sources(self, raw_sources: str) -> None:
+        """Update the sources override and rebuild the runtime.
+
+        If the assembly was constructed with a ``watch_sources_path``,
+        the new value is persisted there atomically before the cached
+        runtime + service are torn down. Subsequent process restarts
+        will pick up the persisted value via :meth:`__init__`.
+        """
+        from dataclasses import replace as _replace
+
+        if self._config.watch_sources_path is not None:
+            from .sources_store import save_sources_config
+
+            save_sources_config(self._config.watch_sources_path, raw_sources)
+        self._config = _replace(self._config, sources_raw_override=raw_sources)
+        self._rebuild_runtime()
+
+    def _rebuild_runtime(self) -> None:
+        """Tear down cached runtime and service so they are rebuilt on next access."""
+        with self._lock:
+            service = self._service
+            self._service = None
+            self._runtime = None
+        if service is not None:
+            try:
+                service.stop()
+            except Exception:  # noqa: BLE001
+                logger.debug("rebuild_runtime: service stop failed (ok)")
+
+    def close(self) -> None:
+        """Stop the service (if running) and close the store."""
+        with self._lock:
+            service = self._service
+            store = self._store
+            self._service = None
+            self._runtime = None
+            self._store = None
+        if service is not None:
+            try:
+                service.stop()
+            except Exception:  # noqa: BLE001
+                logger.exception("WatchRuntimeAssembly.close: service stop failed")
+        if store is not None:
+            try:
+                store.close()
+            except Exception:  # noqa: BLE001
+                logger.exception("WatchRuntimeAssembly.close: store close failed")
+
+    # ------------------------------------------------------------------
+    # Internals
+    # ------------------------------------------------------------------
+
+    def _load_settings(self) -> Any:
+        loader = self._config.settings_loader
+        if loader is None:
+            try:
+                from ai_comment_core.settings import get_settings
+
+                loader = get_settings
+            except Exception as exc:  # noqa: BLE001
+                self._last_error = f"内容监控配置导入失败：{exc}"
+                raise WatchRuntimeError(self._last_error) from exc
+        try:
+            return loader()
+        except Exception as exc:  # noqa: BLE001
+            self._last_error = f"内容监控配置加载失败：{exc}"
+            raise WatchRuntimeError(self._last_error) from exc
+
+
+__all__ = [
+    "WatchRuntimeAssembly",
+    "WatchRuntimeConfig",
+    "WatchRuntimeError",
+]

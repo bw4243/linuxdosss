@@ -1,0 +1,3 @@
+{"file":".trellis/spec/guides/cross-layer-thinking-guide.md","reason":"Verify the extracted runtime remains consistent across callers."}
+{"file":".trellis/spec/backend/quality-guidelines.md","reason":"Check the new runtime module stays testable and avoids forbidden patterns."}
+{"file":".trellis/tasks/05-10-web-admin-watch-platform/research/architecture-boundaries.md","reason":"Validate extracted boundaries against the research notes."}

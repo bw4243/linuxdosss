@@ -168,6 +168,19 @@ class _FakeStringVar:
         self._value = value
 
 
+class _FakeBoolVar:
+    """Tk-free stand-in for tk.BooleanVar."""
+
+    def __init__(self, value: bool = False) -> None:
+        self._value = value
+
+    def get(self) -> bool:
+        return self._value
+
+    def set(self, value: bool) -> None:
+        self._value = bool(value)
+
+
 class _FakeAfter:
     """Captures scheduled callbacks instead of running them on a loop."""
 
@@ -212,6 +225,36 @@ class _FakeTree:
         row_id = None if iid is None else str(iid)
         self.rows.append((row_id, tuple(values)))
         return row_id
+
+
+class WatchTabFormSyncTests(unittest.TestCase):
+    def test_sync_form_to_controller_uses_live_var_values(self) -> None:
+        store = WatchStore(":memory:")
+        self.addCleanup(store.close)
+        controller = WatchTabController(lambda: store)
+        state = _WatchTabViewState(controller=controller)
+
+        # Simulate a stale controller draft before save: the visible GUI
+        # has the latest keyword text, but the draft has not received it
+        # yet via trace_add.
+        controller.update_field("name", "gemini")
+        controller.update_field("source_expr", "latest")
+        controller.update_field("include_keywords", "")
+
+        state.name_var = _FakeStringVar("gemini")  # type: ignore[assignment]
+        state.enabled_var = _FakeBoolVar(True)  # type: ignore[assignment]
+        state.source_var = _FakeStringVar("latest")  # type: ignore[assignment]
+        state.include_var = _FakeStringVar("gemini, ai studio")  # type: ignore[assignment]
+        state.exclude_var = _FakeStringVar("")  # type: ignore[assignment]
+        state.regex_var = _FakeStringVar("")  # type: ignore[assignment]
+        state.blacklist_var = _FakeStringVar("")  # type: ignore[assignment]
+        state.threshold_var = _FakeStringVar("1.0")  # type: ignore[assignment]
+        state.weight_var = _FakeStringVar("1.0")  # type: ignore[assignment]
+
+        state.sync_form_to_controller()
+        saved = controller.save()
+
+        self.assertEqual(saved.include_keywords, ("gemini", "ai studio"))
 
 
 class WatchTabPollingTests(unittest.TestCase):

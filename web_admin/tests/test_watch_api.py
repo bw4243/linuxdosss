@@ -1,0 +1,732 @@
+"""Tests for watch management API endpoints."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from typing import Optional
+from unittest.mock import MagicMock, patch
+
+import pytest
+from fastapi.testclient import TestClient
+
+from web_admin.app import create_app
+from web_admin.config import WebAdminConfig
+
+
+# --- Mock objects ---
+
+
+@dataclass(frozen=True)
+class FakeWatchSnapshot:
+    state: str = "stopped"
+    started_at: Optional[datetime] = None
+    last_run_at: Optional[datetime] = None
+    last_error: Optional[str] = None
+    current_source: Optional[str] = None
+    hits_total: int = 0
+    pending_count: int = 0
+    scan_interval_minutes: int = 10
+    batch_push_interval_minutes: int = 60
+
+
+@dataclass(frozen=True)
+class FakeSchedule:
+    scan_interval_minutes: int = 10
+    batch_push_interval_minutes: int = 60
+
+
+@dataclass(frozen=True)
+class FakeProfile:
+    schema_version: int = 1
+    schedule: FakeSchedule = FakeSchedule()
+
+    def to_payload(self):
+        return {
+            "schema_version": self.schema_version,
+            "schedule": {
+                "scan_interval_minutes": self.schedule.scan_interval_minutes,
+                "batch_push_interval_minutes": self.schedule.batch_push_interval_minutes,
+            },
+        }
+
+
+@dataclass(frozen=True)
+class FakeRule:
+    name: str = "test-rule"
+    enabled: bool = True
+    source_expr: str = "latest"
+    include_keywords: tuple = ("python",)
+    exclude_keywords: tuple = ()
+    regex_patterns: tuple = ()
+    author_blacklist: tuple = ()
+    threshold: float = 1.0
+    weight: float = 1.0
+
+
+def _make_mock_assembly():
+    assembly = MagicMock()
+    store = MagicMock()
+    service = MagicMock()
+
+    store.list_rules.return_value = [FakeRule()]
+    store.get_rule_by_name.return_value = None
+    store.upsert_rule.return_value = 1
+    store.delete_rule.return_value = True
+
+    service.snapshot.return_value = FakeWatchSnapshot()
+    service.start.return_value = None
+    service.stop.return_value = None
+    service.restart.return_value = None
+
+    assembly.store.return_value = store
+    assembly.service.return_value = service
+    assembly.schedule_load.return_value = FakeProfile()
+    assembly.schedule_save.return_value = None
+    assembly.close.return_value = None
+
+    return assembly
+
+
+# --- Fixtures ---
+
+
+@pytest.fixture
+def mock_assembly():
+    return _make_mock_assembly()
+
+
+@pytest.fixture
+def client(tmp_path, mock_assembly):
+    import os
+
+    config = WebAdminConfig(
+        db_path=str(tmp_path / "test.db"),
+        secret_key="test-secret",
+        dev_mode=True,
+        migrations_dir=str(
+            os.path.join(os.path.dirname(__file__), "..", "..", "ai_comment_core", "migrations")
+        ),
+    )
+    # Patch the WatchRuntimeAssembly creation in lifespan
+    with patch("web_admin.app.WatchRuntimeAssembly", return_value=mock_assembly):
+        with patch("web_admin.app.WatchRuntimeConfig"):
+            app = create_app(config)
+            with TestClient(app) as c:
+                yield c
+
+
+@pytest.fixture
+def admin_token(client):
+    resp = client.post("/auth/login", json={"username": "admin", "password": "admin123"})
+    return resp.json()["access_token"]
+
+
+@pytest.fixture
+def operator_token(client):
+    from web_admin.auth.service import create_user
+    from web_admin.auth.models import Role
+
+    config = client.app.state.config
+    create_user(config.db_path, "operator1", "pass123", Role.operator)
+    resp = client.post("/auth/login", json={"username": "operator1", "password": "pass123"})
+    return resp.json()["access_token"]
+
+
+@pytest.fixture
+def viewer_token(client):
+    from web_admin.auth.service import create_user
+    from web_admin.auth.models import Role
+
+    config = client.app.state.config
+    create_user(config.db_path, "viewer1", "pass123", Role.viewer)
+    resp = client.post("/auth/login", json={"username": "viewer1", "password": "pass123"})
+    return resp.json()["access_token"]
+
+
+def _auth(token):
+    return {"Authorization": f"Bearer {token}"}
+
+
+# --- Rules CRUD tests ---
+
+
+class TestListRules:
+    def test_list_rules_as_viewer(self, client, viewer_token):
+        resp = client.get("/watch/rules", headers=_auth(viewer_token))
+        assert resp.status_code == 200
+        data = resp.json()
+        assert len(data) == 1
+        assert data[0]["name"] == "test-rule"
+
+    def test_list_rules_unauthenticated(self, client):
+        resp = client.get("/watch/rules")
+        assert resp.status_code == 401
+
+
+class TestCreateRule:
+    def test_create_rule_as_operator(self, client, operator_token, mock_assembly):
+        body = {
+            "name": "new-rule",
+            "enabled": True,
+            "source_expr": "latest",
+            "include_keywords": ["test"],
+            "threshold": 2.0,
+            "weight": 1.5,
+        }
+        with patch("web_admin.routers.watch._validate_rule_data") as mock_validate:
+            mock_validate.return_value = FakeRule(
+                name="new-rule", threshold=2.0, weight=1.5, include_keywords=("test",)
+            )
+            resp = client.post("/watch/rules", json=body, headers=_auth(operator_token))
+        assert resp.status_code == 201
+        assert resp.json()["name"] == "new-rule"
+
+    def test_create_rule_as_viewer_forbidden(self, client, viewer_token):
+        body = {"name": "x", "source_expr": "latest"}
+        resp = client.post("/watch/rules", json=body, headers=_auth(viewer_token))
+        assert resp.status_code == 403
+
+    def test_create_duplicate_rule(self, client, admin_token, mock_assembly):
+        mock_assembly.store().get_rule_by_name.return_value = FakeRule()
+        body = {"name": "test-rule", "source_expr": "latest"}
+        resp = client.post("/watch/rules", json=body, headers=_auth(admin_token))
+        assert resp.status_code == 409
+
+
+class TestUpdateRule:
+    def test_update_rule_as_admin(self, client, admin_token, mock_assembly):
+        mock_assembly.store().get_rule_by_name.return_value = FakeRule()
+        body = {"enabled": False}
+        with patch("web_admin.routers.watch._validate_rule_data") as mock_validate:
+            mock_validate.return_value = FakeRule(enabled=False)
+            resp = client.put("/watch/rules/test-rule", json=body, headers=_auth(admin_token))
+        assert resp.status_code == 200
+
+    def test_update_nonexistent_rule(self, client, admin_token, mock_assembly):
+        mock_assembly.store().get_rule_by_name.return_value = None
+        resp = client.put("/watch/rules/nope", json={"enabled": True}, headers=_auth(admin_token))
+        assert resp.status_code == 404
+
+    def test_update_rule_as_viewer_forbidden(self, client, viewer_token):
+        resp = client.put("/watch/rules/x", json={"enabled": True}, headers=_auth(viewer_token))
+        assert resp.status_code == 403
+
+
+class TestDeleteRule:
+    def test_delete_rule_as_admin(self, client, admin_token, mock_assembly):
+        mock_assembly.store().delete_rule.return_value = True
+        resp = client.delete("/watch/rules/test-rule", headers=_auth(admin_token))
+        assert resp.status_code == 204
+
+    def test_delete_rule_as_operator_forbidden(self, client, operator_token):
+        resp = client.delete("/watch/rules/test-rule", headers=_auth(operator_token))
+        assert resp.status_code == 403
+
+    def test_delete_nonexistent_rule(self, client, admin_token, mock_assembly):
+        mock_assembly.store().delete_rule.return_value = False
+        resp = client.delete("/watch/rules/nope", headers=_auth(admin_token))
+        assert resp.status_code == 404
+
+    def test_delete_rule_as_viewer_forbidden(self, client, viewer_token):
+        resp = client.delete("/watch/rules/x", headers=_auth(viewer_token))
+        assert resp.status_code == 403
+
+
+# --- Schedule tests ---
+
+
+class TestSchedule:
+    def test_get_schedule(self, client, viewer_token):
+        resp = client.get("/watch/schedule", headers=_auth(viewer_token))
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["scan_interval_minutes"] == 10
+        assert data["batch_push_interval_minutes"] == 60
+
+    def test_update_schedule_as_operator(self, client, operator_token, mock_assembly):
+        from content_watch.watch_profile import WatchProfile, WatchSchedule
+
+        real_profile = WatchProfile(schema_version=1, schedule=WatchSchedule())
+        mock_assembly.schedule_load.return_value = real_profile
+        resp = client.put(
+            "/watch/schedule",
+            json={"scan_interval_minutes": 5, "batch_push_interval_minutes": 30},
+            headers=_auth(operator_token),
+        )
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["scan_interval_minutes"] == 5
+        assert data["batch_push_interval_minutes"] == 30
+
+    def test_update_schedule_as_viewer_forbidden(self, client, viewer_token):
+        resp = client.put(
+            "/watch/schedule",
+            json={"scan_interval_minutes": 5},
+            headers=_auth(viewer_token),
+        )
+        assert resp.status_code == 403
+
+
+# --- Lifecycle tests ---
+
+
+class TestLifecycle:
+    def test_get_status(self, client, viewer_token):
+        resp = client.get("/watch/status", headers=_auth(viewer_token))
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["running"] is False
+        assert data["hits_total"] == 0
+
+    def test_start_as_operator(self, client, operator_token, mock_assembly):
+        resp = client.post("/watch/start", headers=_auth(operator_token))
+        assert resp.status_code == 200
+        mock_assembly.service().start.assert_called_once()
+
+    def test_stop_as_admin(self, client, admin_token, mock_assembly):
+        resp = client.post("/watch/stop", headers=_auth(admin_token))
+        assert resp.status_code == 200
+        mock_assembly.service().stop.assert_called_once()
+
+    def test_restart_as_operator(self, client, operator_token, mock_assembly):
+        resp = client.post("/watch/restart", headers=_auth(operator_token))
+        assert resp.status_code == 200
+        mock_assembly.service().restart.assert_called_once()
+
+    def test_start_as_viewer_forbidden(self, client, viewer_token):
+        resp = client.post("/watch/start", headers=_auth(viewer_token))
+        assert resp.status_code == 403
+
+    def test_stop_as_viewer_forbidden(self, client, viewer_token):
+        resp = client.post("/watch/stop", headers=_auth(viewer_token))
+        assert resp.status_code == 403
+
+    def test_status_unauthenticated(self, client):
+        resp = client.get("/watch/status")
+        assert resp.status_code == 401
+
+
+# --- Observability tests ---
+
+
+class TestRunHistory:
+    def test_list_runs(self, client, viewer_token, mock_assembly):
+        from datetime import datetime, timezone
+
+        mock_run = MagicMock()
+        mock_run.run_at = datetime(2026, 1, 1, 12, 0, 0, tzinfo=timezone.utc)
+        mock_run.source_key = "src1"
+        mock_run.collector = "api"
+        mock_run.fetched_count = 10
+        mock_run.hit_count = 2
+        mock_run.notify_count = 1
+        mock_run.error = None
+        mock_assembly.store().list_recent_runs.return_value = [mock_run]
+
+        resp = client.get("/watch/runs", headers=_auth(viewer_token))
+        assert resp.status_code == 200
+        data = resp.json()
+        assert len(data) == 1
+        assert data[0]["source_key"] == "src1"
+        assert data[0]["hit_count"] == 2
+
+    def test_list_runs_with_source_key(self, client, viewer_token, mock_assembly):
+        mock_assembly.store().list_recent_runs.return_value = []
+        resp = client.get("/watch/runs?source_key=foo&limit=10", headers=_auth(viewer_token))
+        assert resp.status_code == 200
+        mock_assembly.store().list_recent_runs.assert_called_with(source_key="foo", limit=10)
+
+    def test_list_runs_unauthenticated(self, client):
+        resp = client.get("/watch/runs")
+        assert resp.status_code == 401
+
+
+class TestHitHistory:
+    def test_list_hits(self, client, viewer_token, mock_assembly):
+        mock_assembly.store().list_recent_hits_with_details.return_value = [
+            {
+                "rule_name": "my-rule",
+                "topic_id": 42,
+                "title": "Test Topic",
+                "first_seen_at": "2026-01-01T10:00:00+00:00",
+                "last_seen_at": "2026-01-01T11:00:00+00:00",
+                "status": "notified",
+                "score": 3.5,
+            }
+        ]
+
+        resp = client.get("/watch/hits", headers=_auth(viewer_token))
+        assert resp.status_code == 200
+        data = resp.json()
+        assert len(data) == 1
+        assert data[0]["rule_name"] == "my-rule"
+        assert data[0]["topic_id"] == 42
+        assert data[0]["title"] == "Test Topic"
+        assert data[0]["score"] == 3.5
+
+    def test_list_hits_unauthenticated(self, client):
+        resp = client.get("/watch/hits")
+        assert resp.status_code == 401
+
+
+class TestSummary:
+    def test_get_summary(self, client, viewer_token, mock_assembly):
+        from datetime import datetime, timezone
+
+        mock_summary = MagicMock()
+        mock_summary.rule_name = "my-rule"
+        mock_summary.enabled = True
+        mock_summary.hits_total = 5
+        mock_summary.last_seen_at = datetime(2026, 1, 1, 12, 0, 0, tzinfo=timezone.utc)
+        mock_assembly.store().list_rule_summaries.return_value = [mock_summary]
+
+        resp = client.get("/watch/summary", headers=_auth(viewer_token))
+        assert resp.status_code == 200
+        data = resp.json()
+        assert len(data) == 1
+        assert data[0]["name"] == "my-rule"
+        assert data[0]["hit_count"] == 5
+        assert data[0]["last_hit_at"] is not None
+
+    def test_get_summary_unauthenticated(self, client):
+        resp = client.get("/watch/summary")
+        assert resp.status_code == 401
+
+
+class TestExport:
+    def test_export_rules(self, client, viewer_token, mock_assembly):
+        mock_assembly.store().list_rules.return_value = [FakeRule()]
+        resp = client.get("/watch/export", headers=_auth(viewer_token))
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["version"] == 1
+        assert isinstance(data["rules"], list)
+        assert len(data["rules"]) == 1
+
+    def test_export_unauthenticated(self, client):
+        resp = client.get("/watch/export")
+        assert resp.status_code == 401
+
+
+class TestImport:
+    def test_import_rules_as_operator(self, client, operator_token, mock_assembly):
+        body = {"rules": [{"name": "imported", "source_expr": "latest"}]}
+        resp = client.post("/watch/import", json=body, headers=_auth(operator_token))
+        assert resp.status_code == 200
+        assert resp.json()["imported"] == 1
+
+    def test_import_rules_as_viewer_forbidden(self, client, viewer_token):
+        body = {"rules": [{"name": "x", "source_expr": "latest"}]}
+        resp = client.post("/watch/import", json=body, headers=_auth(viewer_token))
+        assert resp.status_code == 403
+
+
+class TestSources:
+    def test_get_sources(self, client, viewer_token, mock_assembly):
+        mock_assembly.config.sources_raw_override = "latest"
+        resp = client.get("/watch/sources", headers=_auth(viewer_token))
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["raw"] == "latest"
+        assert isinstance(data["normalized"], list)
+
+    def test_update_sources(self, client, operator_token, mock_assembly):
+        mock_assembly.config.sources_raw_override = "latest"
+        mock_assembly.update_sources = MagicMock()
+        resp = client.put("/watch/sources", json={"raw": "tag:lottery"}, headers=_auth(operator_token))
+        assert resp.status_code == 200
+        mock_assembly.update_sources.assert_called_once_with("tag:lottery")
+
+    def test_update_sources_viewer_forbidden(self, client, viewer_token):
+        resp = client.put("/watch/sources", json={"raw": "latest"}, headers=_auth(viewer_token))
+        assert resp.status_code == 403
+
+    def test_update_sources_blank_falls_back_to_latest(self, client, operator_token, mock_assembly):
+        mock_assembly.config.sources_raw_override = "latest"
+        mock_assembly.update_sources = MagicMock()
+        resp = client.put("/watch/sources", json={"raw": "   "}, headers=_auth(operator_token))
+        assert resp.status_code == 200
+        mock_assembly.update_sources.assert_called_once_with("latest")
+
+
+class TestLogs:
+    def test_get_logs(self, client, viewer_token):
+        resp = client.get("/watch/logs", headers=_auth(viewer_token))
+        assert resp.status_code == 200
+        assert isinstance(resp.json(), list)
+
+    def test_get_logs_unauthenticated(self, client):
+        resp = client.get("/watch/logs")
+        assert resp.status_code == 401
+
+    def test_watch_runtime_info_log_reaches_buffer(self, client, viewer_token):
+        """End-to-end: emitting an INFO log on watch_runtime must surface
+        in /watch/logs. Guards against the previous bug where the
+        handler had setLevel(INFO) but the logger still inherited
+        WARNING from root, silently dropping the record.
+        """
+        import logging
+
+        from web_admin._log_buffer import reset_for_tests, install_log_handler
+
+        reset_for_tests()
+        install_log_handler()
+        logging.getLogger("watch_runtime").info("probe-XYZ-marker")
+
+        resp = client.get("/watch/logs", headers=_auth(viewer_token))
+        assert resp.status_code == 200
+        messages = [entry["message"] for entry in resp.json()]
+        assert any("probe-XYZ-marker" in m for m in messages), messages
+
+    def test_install_log_handler_is_idempotent(self, client, viewer_token):
+        import logging
+
+        from web_admin._log_buffer import (
+            reset_for_tests,
+            install_log_handler,
+            WatchLogHandler,
+        )
+
+        reset_for_tests()
+        install_log_handler()
+        install_log_handler()
+        install_log_handler()
+
+        target = logging.getLogger("watch_runtime")
+        watch_handlers = [
+            h for h in target.handlers
+            if getattr(h, WatchLogHandler._MARKER, False)
+        ]
+        assert len(watch_handlers) == 1, watch_handlers
+
+        logging.getLogger("watch_runtime").info("probe-once-please")
+        resp = client.get("/watch/logs", headers=_auth(viewer_token))
+        matches = [
+            e for e in resp.json() if "probe-once-please" in e["message"]
+        ]
+        assert len(matches) == 1, matches
+
+
+class TestScheduleRestart:
+    def test_schedule_update_restarts_running_service(self, client, operator_token, mock_assembly):
+        from unittest.mock import MagicMock as MM
+        mock_profile = MM()
+        mock_profile.schedule.scan_interval_minutes = 5
+        mock_profile.schedule.batch_push_interval_minutes = 10
+        mock_assembly.schedule_load.return_value = mock_profile
+        mock_assembly.schedule_save.return_value = None
+        mock_assembly.service().is_running.return_value = True
+        mock_assembly.service().restart.return_value = None
+
+        with patch("content_watch.watch_profile.replace_schedule", return_value=mock_profile):
+            resp = client.put(
+                "/watch/schedule",
+                json={"scan_interval_minutes": 10},
+                headers=_auth(operator_token),
+            )
+        assert resp.status_code == 200
+        assert resp.json()["restart_status"] == "restarted"
+        mock_assembly.service().restart.assert_called()
+
+    def test_schedule_update_when_not_running(self, client, operator_token, mock_assembly):
+        from unittest.mock import MagicMock as MM
+        mock_profile = MM()
+        mock_profile.schedule.scan_interval_minutes = 5
+        mock_profile.schedule.batch_push_interval_minutes = 10
+        mock_assembly.schedule_load.return_value = mock_profile
+        mock_assembly.schedule_save.return_value = None
+        mock_assembly.service().is_running.return_value = False
+
+        with patch("content_watch.watch_profile.replace_schedule", return_value=mock_profile):
+            resp = client.put(
+                "/watch/schedule",
+                json={"scan_interval_minutes": 10},
+                headers=_auth(operator_token),
+            )
+        assert resp.status_code == 200
+        assert resp.json()["restart_status"] == "not_running"
+        mock_assembly.service().restart.assert_not_called()
+
+    def test_schedule_update_running_but_restart_fails(self, client, operator_token, mock_assembly):
+        from unittest.mock import MagicMock as MM
+        mock_profile = MM()
+        mock_profile.schedule.scan_interval_minutes = 5
+        mock_profile.schedule.batch_push_interval_minutes = 10
+        mock_assembly.schedule_load.return_value = mock_profile
+        mock_assembly.schedule_save.return_value = None
+        mock_assembly.service().is_running.return_value = True
+        mock_assembly.service().restart.side_effect = RuntimeError("kaboom")
+
+        with patch("content_watch.watch_profile.replace_schedule", return_value=mock_profile):
+            resp = client.put(
+                "/watch/schedule",
+                json={"scan_interval_minutes": 10},
+                headers=_auth(operator_token),
+            )
+        # Schedule was saved, so HTTP stays 200; but the field surfaces failure
+        assert resp.status_code == 200
+        assert resp.json()["restart_status"] == "failed"
+
+
+class TestStatusFallback:
+    def test_status_returns_503_when_runtime_error(self, client, viewer_token, mock_assembly):
+        """When assembly.service() raises WatchRuntimeError (e.g. settings
+        load fails), the route must return 503 with last_error rather
+        than letting the exception bubble up as 500.
+        """
+        from watch_runtime.assembly import WatchRuntimeError
+
+        mock_assembly.service.side_effect = WatchRuntimeError("boom")
+        mock_assembly.last_error = "boom"
+
+        resp = client.get("/watch/status", headers=_auth(viewer_token))
+        assert resp.status_code == 503
+        detail = resp.json()["detail"]
+        assert detail["state"] == "error"
+        assert "boom" in detail["last_error"]
+
+
+class TestRouterDecoupling:
+    """Static guards: Web Admin must not import from GUI modules and
+    must not reach into private assembly attributes.
+    """
+
+    def test_no_gui_imports_in_routers(self):
+        from pathlib import Path
+
+        router_path = Path(__file__).resolve().parent.parent / "routers" / "watch.py"
+        text = router_path.read_text(encoding="utf-8")
+        assert "from watch_tab_controller" not in text, (
+            "Web Admin router must not depend on GUI module watch_tab_controller"
+        )
+        assert "from watch_tab_exports" not in text, (
+            "Web Admin router must not depend on GUI module watch_tab_exports (except via export endpoint)"
+        )
+
+    def test_no_private_assembly_access_in_routers(self):
+        from pathlib import Path
+
+        router_path = Path(__file__).resolve().parent.parent / "routers" / "watch.py"
+        text = router_path.read_text(encoding="utf-8")
+        assert "assembly._config" not in text, (
+            "Web Admin router must use the public assembly.config property"
+        )
+
+
+class TestRuleValidation:
+    """Validation now flows through WatchRule.__post_init__, not GUI."""
+
+    def test_create_rule_with_empty_name_returns_422(self, client, admin_token, mock_assembly):
+        body = {"name": "  ", "source_expr": "latest"}
+        # the path is /watch/rules but Pydantic requires non-empty name only at WatchRule level
+        # here we POST with a whitespace-only name (Pydantic accepts; WatchRule rejects)
+        resp = client.post("/watch/rules", json=body, headers=_auth(admin_token))
+        assert resp.status_code == 422
+
+    def test_create_rule_with_negative_threshold_returns_422(self, client, admin_token, mock_assembly):
+        mock_assembly.store().get_rule_by_name.return_value = None
+        body = {"name": "ok-name", "source_expr": "latest", "threshold": -1.0}
+        resp = client.post("/watch/rules", json=body, headers=_auth(admin_token))
+        assert resp.status_code == 422
+
+
+class TestRulePatchRename:
+    """PATCH /watch/rules/{name} supports rename via body.new_name."""
+
+    def test_patch_without_new_name_acts_like_put(self, client, operator_token, mock_assembly):
+        existing = FakeRule(name="alpha", enabled=True, source_expr="latest")
+        # Only the path-name lookup should hit; the rename collision check
+        # must NOT execute (no new_name supplied).
+        mock_assembly.store().get_rule_by_name.return_value = existing
+        resp = client.patch(
+            "/watch/rules/alpha",
+            json={"enabled": False},
+            headers=_auth(operator_token),
+        )
+        assert resp.status_code == 200
+        # delete must not happen on a no-rename PATCH
+        mock_assembly.store().delete_rule.assert_not_called()
+
+    def test_patch_with_same_new_name_acts_like_put(self, client, operator_token, mock_assembly):
+        existing = FakeRule(name="alpha", enabled=True, source_expr="latest")
+        mock_assembly.store().get_rule_by_name.return_value = existing
+        resp = client.patch(
+            "/watch/rules/alpha",
+            json={"new_name": "alpha", "enabled": False},
+            headers=_auth(operator_token),
+        )
+        assert resp.status_code == 200
+        mock_assembly.store().delete_rule.assert_not_called()
+
+    def test_patch_rename_when_target_free(self, client, operator_token, mock_assembly):
+        existing = FakeRule(name="alpha", enabled=True, source_expr="latest")
+        # First lookup returns existing; second (rename collision check) returns None
+        mock_assembly.store().get_rule_by_name.side_effect = [existing, None]
+        resp = client.patch(
+            "/watch/rules/alpha",
+            json={"new_name": "beta"},
+            headers=_auth(operator_token),
+        )
+        assert resp.status_code == 200
+        assert resp.json()["name"] == "beta"
+        mock_assembly.store().delete_rule.assert_called_once_with("alpha")
+        mock_assembly.store().upsert_rule.assert_called()
+
+    def test_patch_rename_to_existing_returns_409(self, client, operator_token, mock_assembly):
+        existing = FakeRule(name="alpha", enabled=True, source_expr="latest")
+        clash = FakeRule(name="beta", enabled=True, source_expr="latest")
+        mock_assembly.store().get_rule_by_name.side_effect = [existing, clash]
+        resp = client.patch(
+            "/watch/rules/alpha",
+            json={"new_name": "beta"},
+            headers=_auth(operator_token),
+        )
+        assert resp.status_code == 409
+        mock_assembly.store().delete_rule.assert_not_called()
+
+    def test_patch_rename_with_blank_new_name_returns_422(self, client, operator_token, mock_assembly):
+        existing = FakeRule(name="alpha", enabled=True, source_expr="latest")
+        mock_assembly.store().get_rule_by_name.return_value = existing
+        resp = client.patch(
+            "/watch/rules/alpha",
+            json={"new_name": "   "},
+            headers=_auth(operator_token),
+        )
+        # Explicit whitespace-only new_name is malformed: user supplied a
+        # value but it would rename to nothing. 422 is correct, and the
+        # old row must NOT be deleted.
+        assert resp.status_code == 422
+        mock_assembly.store().delete_rule.assert_not_called()
+
+    def test_patch_rename_to_invalid_name_returns_422(self, client, operator_token, mock_assembly):
+        # New name that survives strip but is rejected by WatchRule
+        # (e.g. all-whitespace inside the dataclass _require_non_empty).
+        # Here we use a single valid name but with negative threshold to
+        # confirm 422 path on the renamed-construct flow.
+        existing = FakeRule(name="alpha", enabled=True, source_expr="latest")
+        mock_assembly.store().get_rule_by_name.side_effect = [existing, None]
+        resp = client.patch(
+            "/watch/rules/alpha",
+            json={"new_name": "beta", "threshold": -1.0},
+            headers=_auth(operator_token),
+        )
+        assert resp.status_code == 422
+        mock_assembly.store().delete_rule.assert_not_called()
+
+    def test_patch_as_viewer_forbidden(self, client, viewer_token):
+        resp = client.patch(
+            "/watch/rules/alpha",
+            json={"new_name": "beta"},
+            headers=_auth(viewer_token),
+        )
+        assert resp.status_code == 403
+
+    def test_patch_nonexistent_returns_404(self, client, operator_token, mock_assembly):
+        mock_assembly.store().get_rule_by_name.return_value = None
+        resp = client.patch(
+            "/watch/rules/nope",
+            json={"new_name": "beta"},
+            headers=_auth(operator_token),
+        )
+        assert resp.status_code == 404

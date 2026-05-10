@@ -1,0 +1,4 @@
+{"file":".trellis/spec/backend/directory-structure.md","reason":"Check app layout and package boundaries."}
+{"file":".trellis/spec/backend/database-guidelines.md","reason":"Verify database bootstrapping and migration conventions."}
+{"file":".trellis/spec/backend/quality-guidelines.md","reason":"Verify the skeleton remains small, testable, and maintainable."}
+{"file":".trellis/spec/backend/logging-guidelines.md","reason":"Check startup / health logging stays within project conventions."}

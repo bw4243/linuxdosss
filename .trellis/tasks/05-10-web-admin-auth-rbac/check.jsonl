@@ -1,0 +1,4 @@
+{"file":".trellis/spec/backend/error-handling.md","reason":"Verify auth error responses are consistent and explicit."}
+{"file":".trellis/spec/backend/logging-guidelines.md","reason":"Check auth events are logged without leaking secrets."}
+{"file":".trellis/spec/backend/quality-guidelines.md","reason":"Verify RBAC rules and tests are maintainable."}
+{"file":".trellis/spec/guides/code-reuse-thinking-guide.md","reason":"Prevent duplicating authorization checks across endpoints."}

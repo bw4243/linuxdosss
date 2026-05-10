@@ -1,0 +1,5 @@
+{"file": ".trellis/spec/backend/index.md", "reason": "Backend scope reference for final verification."}
+{"file": ".trellis/spec/backend/error-handling.md", "reason": "Check startup and API failures are surfaced instead of swallowed."}
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "Check remediation changes against project quality expectations."}
+{"file": ".trellis/spec/guides/cross-layer-thinking-guide.md", "reason": "Verify data flow consistency across runtime/API/store/GUI boundaries."}
+{"file": ".trellis/tasks/05-10-web-admin-watch-review-remediation/research/review-findings.md", "reason": "Regression checklist from the audit baseline."}

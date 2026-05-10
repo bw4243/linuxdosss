@@ -1,0 +1,5 @@
+{"file": ".trellis/spec/backend/index.md", "reason": "Backend scope for router/API parity fixes."}
+{"file": ".trellis/spec/backend/error-handling.md", "reason": "API validation and runtime restart flows need explicit error semantics."}
+{"file": ".trellis/spec/guides/code-reuse-thinking-guide.md", "reason": "Prefer reusing existing rule parsing/validation primitives instead of duplicating logic."}
+{"file": ".trellis/spec/guides/cross-layer-thinking-guide.md", "reason": "API fixes span router, store queries, runtime lifecycle, and auth boundaries."}
+{"file": ".trellis/tasks/05-10-web-admin-watch-review-remediation/research/review-findings.md", "reason": "Contains the verified missing endpoints and semantic bugs."}

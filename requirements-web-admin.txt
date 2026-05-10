@@ -1,0 +1,7 @@
+# Web Admin 后端依赖
+# 安装：pip install -r requirements-web-admin.txt
+fastapi>=0.100.0
+uvicorn>=0.20.0
+pydantic>=2.0.0
+PyJWT>=2.8.0
+python-dotenv>=1.0.1

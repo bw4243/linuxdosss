@@ -1,0 +1,4 @@
+{"file":".trellis/spec/guides/cross-layer-thinking-guide.md","reason":"This feature spans multiple layers and needs cross-layer consistency checks during verification."}
+{"file":".trellis/spec/guides/code-reuse-thinking-guide.md","reason":"Check that the implementation reuses shared watch logic instead of duplicating GUI behavior."}
+{"file":".trellis/spec/backend/quality-guidelines.md","reason":"Use during verification to keep the Web Admin implementation maintainable and testable."}
+{"file":".trellis/tasks/05-10-web-admin-watch-platform/research/architecture-boundaries.md","reason":"Verify implementation boundaries match the researched reuse plan."}

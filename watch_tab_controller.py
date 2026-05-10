@@ -372,12 +372,19 @@ class WatchTabController:
     def save(self) -> WatchRule:
         """Validate the draft and upsert it into the store.
 
-        The rule list is reloaded so the GUI sees the new ordering and
-        the baseline is rebuilt from the persisted shape (which may
-        differ in whitespace / parsed weights from what the user typed).
+        If the rule name changed (rename), the old rule is deleted first
+        to avoid leaving a stale entry. The rule list is reloaded so the
+        GUI sees the new ordering.
         """
         rule = self._draft.to_rule()
         store = self._store_provider()
+        # Detect rename: selected_name differs from the draft's name
+        old_name = self._selected_name
+        if old_name and old_name != rule.name:
+            # Reject rename if target name already exists (would silently overwrite)
+            if store.get_rule_by_name(rule.name) is not None:
+                raise ValueError(f"规则名 '{rule.name}' 已存在，无法重命名")
+            store.delete_rule(old_name)
         store.upsert_rule(rule)
         self._selected_name = rule.name
         self.reload()

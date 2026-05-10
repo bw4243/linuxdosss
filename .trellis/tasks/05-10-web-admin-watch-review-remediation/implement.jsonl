@@ -1,0 +1,6 @@
+{"file": ".trellis/spec/backend/index.md", "reason": "Backend scope index for remediation tasks touching web_admin/watch runtime."}
+{"file": ".trellis/spec/backend/error-handling.md", "reason": "Startup, DB init, and API failure semantics need explicit error-handling review."}
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "Use the project quality checklist during remediation work."}
+{"file": ".trellis/spec/guides/code-reuse-thinking-guide.md", "reason": "Avoid duplicating GUI/watch validation while fixing web_admin parity gaps."}
+{"file": ".trellis/spec/guides/cross-layer-thinking-guide.md", "reason": "Repairs span config, runtime assembly, API, store, and GUI layers."}
+{"file": ".trellis/tasks/05-10-web-admin-watch-review-remediation/research/review-findings.md", "reason": "Concrete local audit findings that define the remediation scope."}

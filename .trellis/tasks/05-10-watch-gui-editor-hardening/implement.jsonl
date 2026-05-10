@@ -1,0 +1,4 @@
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "Use quality checklist while tightening controller/runtime glue."}
+{"file": ".trellis/spec/guides/code-reuse-thinking-guide.md", "reason": "Avoid duplicate helper drift between GUI and shared runtime."}
+{"file": ".trellis/spec/guides/cross-layer-thinking-guide.md", "reason": "Rename fix crosses widget/controller/store identity semantics."}
+{"file": ".trellis/tasks/05-10-web-admin-watch-review-remediation/research/review-findings.md", "reason": "Contains the verified GUI rename/dead-code defects."}

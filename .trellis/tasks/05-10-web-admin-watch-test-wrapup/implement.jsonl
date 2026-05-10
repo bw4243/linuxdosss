@@ -1,0 +1,4 @@
+{"file":".trellis/spec/backend/quality-guidelines.md","reason":"Use the project quality bar to validate the final Web Admin implementation."}
+{"file":".trellis/spec/backend/error-handling.md","reason":"Final checks should confirm errors are handled consistently."}
+{"file":".trellis/spec/backend/logging-guidelines.md","reason":"Finalize logging and operational notes."}
+{"file":".trellis/spec/guides/cross-layer-thinking-guide.md","reason":"The wrap-up must verify cross-layer consistency end to end."}

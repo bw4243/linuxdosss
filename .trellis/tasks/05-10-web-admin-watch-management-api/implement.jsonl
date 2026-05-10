@@ -1,0 +1,4 @@
+{"file":".trellis/spec/guides/cross-layer-thinking-guide.md","reason":"Watch management touches API, service, store, and runtime layers."}
+{"file":".trellis/spec/guides/code-reuse-thinking-guide.md","reason":"Reuse existing watch rule validation and avoid duplicate form logic."}
+{"file":".trellis/spec/backend/database-guidelines.md","reason":"Watch configuration persistence depends on the server-side database."}
+{"file":".trellis/spec/backend/error-handling.md","reason":"CRUD and lifecycle endpoints need predictable validation errors."}

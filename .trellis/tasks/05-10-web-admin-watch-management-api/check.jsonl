@@ -1,0 +1,4 @@
+{"file":".trellis/spec/guides/cross-layer-thinking-guide.md","reason":"Verify data flow between Web endpoints and watch service/store."}
+{"file":".trellis/spec/guides/code-reuse-thinking-guide.md","reason":"Check the implementation reuses watch_tab_controller validation."}
+{"file":".trellis/spec/backend/quality-guidelines.md","reason":"Verify API boundaries, tests, and code structure stay clean."}
+{"file":".trellis/spec/backend/database-guidelines.md","reason":"Check persistence logic and migrations for watch settings."}

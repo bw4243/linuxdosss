@@ -853,6 +853,13 @@ class WatchStore:
                         # First-ever sighting for SUPPRESS / REFRESH (rare
                         # but possible if the in-memory dedup state is
                         # rehydrated from somewhere lossy).
+                        # For SUPPRESS, force status to 'skipped' so the
+                        # batch sweep does not pick it up for dispatch.
+                        insert_status = (
+                            "skipped"
+                            if verdict.action == DedupAction.SUPPRESS
+                            else status
+                        )
                         cursor = conn.execute(
                             """
                             INSERT INTO watch_hits
@@ -866,7 +873,7 @@ class WatchStore:
                                 verdict.dedup_key,
                                 _iso(verdict.first_seen_at),
                                 _iso(verdict.last_seen_at),
-                                status,
+                                insert_status,
                                 _iso(notified_at) if notified_at else None,
                                 score,
                                 _json_list(reasons),
@@ -1172,6 +1179,41 @@ class WatchStore:
                 (rule_name, int(limit)),
             ).fetchall()
         return [str(row["title"]) for row in rows if str(row["title"]).strip()]
+
+    def list_recent_hits_with_details(
+        self, *, limit: int = 50
+    ) -> List[dict]:
+        """Return recent hits with rule name, item title, score, status."""
+        with self._lock:
+            rows = self._conn.execute(
+                """
+                SELECT r.name AS rule_name,
+                       i.topic_id,
+                       i.title,
+                       h.first_seen_at,
+                       h.last_seen_at,
+                       h.status,
+                       h.score
+                  FROM watch_hits h
+                  JOIN watch_items i ON i.id = h.item_id
+                  JOIN watch_rules r ON r.rule_hash = h.rule_id
+              ORDER BY h.last_seen_at DESC, h.id DESC
+                 LIMIT ?
+                """,
+                (int(limit),),
+            ).fetchall()
+        return [
+            {
+                "rule_name": row["rule_name"],
+                "topic_id": int(row["topic_id"]),
+                "title": str(row["title"]),
+                "first_seen_at": str(row["first_seen_at"]),
+                "last_seen_at": str(row["last_seen_at"]),
+                "status": str(row["status"]),
+                "score": float(row["score"]) if row["score"] is not None else 0.0,
+            }
+            for row in rows
+        ]
 
 
 # ---------------------------------------------------------------------------

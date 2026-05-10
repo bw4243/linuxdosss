@@ -214,16 +214,29 @@ class TestKeywordMatching:
         )
         assert verdict.matched is False
 
-    def test_multiple_generic_keywords_can_clear_generic_floor(self, weights) -> None:
+    def test_multiple_generic_keywords_blocked_by_scaled_floor(self, weights) -> None:
         rule = WatchRule(
-            name="gpt-codex",
+            name="gpt-ai",
             enabled=True,
             source_expr="latest",
-            include_keywords=("gpt", "codex"),
+            include_keywords=("gpt", "ai"),
             threshold=0.0,
         )
-        verdict = evaluate_rule(rule, _item(title="GPT Codex 配额问题"), weights)
+        verdict = evaluate_rule(rule, _item(title="GPT and AI 热门讨论"), weights)
         assert verdict.score == pytest.approx(weights.score_title_weight * 2)
+        # Two generic keywords → floor scales to 8.0, score 6.0 < 8.0.
+        assert verdict.matched is False
+
+    def test_generic_plus_non_generic_still_matches(self, weights) -> None:
+        rule = WatchRule(
+            name="gpt-vps",
+            enabled=True,
+            source_expr="latest",
+            include_keywords=("gpt", "VPS"),
+            threshold=0.0,
+        )
+        # "VPS" is not generic, so the floor does not apply.
+        verdict = evaluate_rule(rule, _item(title="GPT VPS benchmark"), weights)
         assert verdict.matched is True
 
     def test_no_keywords_no_score(self, weights) -> None:

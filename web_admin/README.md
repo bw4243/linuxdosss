@@ -1,0 +1,169 @@
+# Web Admin — 内容监控管理后台
+
+独立的 Web 后端，提供内容监控（watch）的远程管理能力：规则配置、调度、启停、状态查看、历史与导入导出。
+
+## 快速启动
+
+### Linux / macOS
+
+```bash
+# 安装依赖
+pip install -r requirements-web-admin.txt
+
+# 开发模式启动（使用默认 admin/admin123）
+WEB_ADMIN_DEV_MODE=1 WEB_ADMIN_SECRET_KEY=dev-secret python -m web_admin.main
+
+# 生产模式启动（必须配置 SECRET_KEY 和 ADMIN 凭据）
+WEB_ADMIN_SECRET_KEY=your-strong-secret-key \
+WEB_ADMIN_ADMIN_USER=myadmin \
+WEB_ADMIN_ADMIN_PASSWORD=strong-password \
+python -m web_admin.main
+```
+
+### Windows (cmd / venv312)
+
+```bat
+:: 安装依赖
+venv312\Scripts\python.exe -m pip install -r requirements-web-admin.txt
+
+:: 开发模式启动
+set WEB_ADMIN_DEV_MODE=1
+set WEB_ADMIN_SECRET_KEY=dev-secret
+venv312\Scripts\python.exe -m web_admin.main
+
+:: 生产模式启动
+set WEB_ADMIN_SECRET_KEY=your-strong-secret-key
+set WEB_ADMIN_ADMIN_USER=myadmin
+set WEB_ADMIN_ADMIN_PASSWORD=strong-password
+venv312\Scripts\python.exe -m web_admin.main
+```
+
+## 环境变量
+
+| 变量 | 默认值 | 说明 |
+|------|--------|------|
+| `WEB_ADMIN_DB_PATH` | `user_data/web_admin.db` | 独立 SQLite 数据库路径 |
+| `WEB_ADMIN_SECRET_KEY` | *(必填)* | JWT 签名密钥（生产环境必须设置） |
+| `WEB_ADMIN_HOST` | `127.0.0.1` | 监听地址 |
+| `WEB_ADMIN_PORT` | `8100` | 监听端口 |
+| `WEB_ADMIN_MIGRATIONS_DIR` | `ai_comment_core/migrations/` | 数据库迁移文件目录 |
+| `WEB_ADMIN_WATCH_PROFILE_PATH` | `user_data/web_admin_watch_profile.json` | 调度配置文件（独立于 GUI） |
+| `WEB_ADMIN_WATCH_SOURCES_PATH` | `user_data/web_admin_watch_sources.json` | 监控源持久化文件（PUT /watch/sources 写入此文件） |
+| `WEB_ADMIN_WATCH_SOURCES` | `latest` | 监控源初始默认值；仅在 sources 文件不存在/损坏时生效 |
+| `WEB_ADMIN_ADMIN_USER` | *(需配置)* | 初始管理员用户名 |
+| `WEB_ADMIN_ADMIN_PASSWORD` | *(需配置)* | 初始管理员密码 |
+| `WEB_ADMIN_TOKEN_EXPIRE_HOURS` | `24` | JWT 令牌过期时间（小时） |
+| `WEB_ADMIN_DEV_MODE` | `false` | 开发模式（允许弱默认凭据） |
+
+## API 端点
+
+### 认证
+
+| 方法 | 路径 | 说明 | 权限 |
+|------|------|------|------|
+| POST | `/auth/login` | 登录获取 JWT | 公开 |
+| POST | `/auth/logout` | 退出（客户端丢弃 token） | 已登录 |
+| GET | `/auth/me` | 当前用户信息 | 已登录 |
+
+### 监控管理
+
+| 方法 | 路径 | 说明 | 权限 |
+|------|------|------|------|
+| GET | `/watch/rules` | 列出所有规则 | viewer+ |
+| POST | `/watch/rules` | 新增规则 | operator+ |
+| PUT | `/watch/rules/{name}` | 编辑规则（**不支持重命名**，需 PATCH） | operator+ |
+| PATCH | `/watch/rules/{name}` | 编辑规则；`body.new_name` 触发重命名 | operator+ |
+| DELETE | `/watch/rules/{name}` | 删除规则 | **admin** |
+| GET | `/watch/sources` | 查看监控源配置 | viewer+ |
+| PUT | `/watch/sources` | 修改监控源（写入 `web_admin_watch_sources.json`，重启仍生效） | operator+ |
+| GET | `/watch/schedule` | 查看调度配置 | viewer+ |
+| PUT | `/watch/schedule` | 修改调度（response 含 `restart_status`：`not_running` / `restarted` / `failed`） | operator+ |
+| POST | `/watch/start` | 启动监控 | operator+ |
+| POST | `/watch/stop` | 停止监控 | operator+ |
+| POST | `/watch/restart` | 重启监控 | operator+ |
+| GET | `/watch/status` | 当前运行状态（runtime 初始化失败时返回 503 + `last_error`） | viewer+ |
+
+### 观测与导入导出
+
+| 方法 | 路径 | 说明 | 权限 |
+|------|------|------|------|
+| GET | `/watch/runs` | 运行历史 | viewer+ |
+| GET | `/watch/hits` | 命中记录（含规则名） | viewer+ |
+| GET | `/watch/logs` | 最近日志（捕获 `watch_runtime` / `content_watch` logger 的 INFO+ 记录） | viewer+ |
+| GET | `/watch/summary` | 规则摘要统计 | viewer+ |
+| GET | `/watch/export` | 导出规则 JSON | viewer+ |
+| POST | `/watch/import` | 导入规则 | operator+ |
+
+### 系统
+
+| 方法 | 路径 | 说明 | 权限 |
+|------|------|------|------|
+| GET | `/health` | 健康检查 | 公开 |
+
+## 角色权限
+
+| 角色 | 能力 |
+|------|------|
+| `viewer` | 只读：查看规则、状态、历史、日志、导出 |
+| `operator` | 读写：新增/编辑/重命名规则、修改调度/源、启停监控、导入 |
+| `admin` | 全部：包括删除规则。注：用户管理 API 暂未提供，需直接 DB 操作。 |
+
+## 架构说明
+
+```
+web_admin/          ← Web 服务层（FastAPI）
+├── auth/           ← 认证与 RBAC
+├── routers/        ← HTTP 端点
+├── _log_buffer.py  ← 内存日志环形缓冲
+├── config.py       ← 配置加载（含安全校验）
+├── database.py     ← 独立 DB 初始化（fail-fast）
+└── app.py          ← 应用工厂
+
+watch_runtime/      ← 共享装配层（GUI + Web 共用）
+├── assembly.py     ← WatchRuntimeAssembly
+├── builder.py      ← 运行时组件构建
+├── sources_store.py ← Web Admin 监控源持久化
+└── ticks.py        ← scan/push tick 实现
+
+content_watch/      ← 监控核心（扫描、去重、推送、存储）
+└── rule_io.py      ← 规则导入/导出 JSON 转换（GUI + Web 共用）
+```
+
+## 数据库与状态隔离
+
+- Web Admin 使用独立 SQLite 文件（默认 `user_data/web_admin.db`），与桌面 GUI 完全隔离。
+- 调度配置存储在 `user_data/web_admin_watch_profile.json`（不共享 GUI 的 `watch_profile.json`）。
+- 监控源持久化在 `user_data/web_admin_watch_sources.json`：PUT 后立即写入，进程重启后自动从文件读回；`WEB_ADMIN_WATCH_SOURCES` 环境变量仅作为初始默认值与文件损坏时的回落。
+- 启动时自动运行迁移；迁移失败时服务拒绝启动（fail-fast）。
+
+## 安全说明
+
+- 生产环境**必须**设置 `WEB_ADMIN_SECRET_KEY`（≥32 字符推荐）。
+- 初始管理员凭据通过环境变量配置，不再有硬编码弱默认。
+- 开发模式（`WEB_ADMIN_DEV_MODE=1`）允许使用默认 admin/admin123，仅限本地开发。
+- 回滚方案：删除 `web_admin.db` 文件即可重置。
+
+## 测试
+
+```bash
+# 安装依赖
+pip install -r requirements-web-admin.txt
+
+# 运行全部测试
+python -m pytest watch_runtime/tests/ web_admin/tests/ content_watch/tests/ -q
+```
+
+Windows / venv312：
+
+```bat
+venv312\Scripts\python.exe -m pytest watch_runtime/tests/ web_admin/tests/ content_watch/tests/ -q
+```
+
+## 依赖
+
+见 `requirements-web-admin.txt`：
+- fastapi ≥ 0.100.0
+- uvicorn ≥ 0.20.0
+- pydantic ≥ 2.0.0
+- PyJWT ≥ 2.8.0
+- python-dotenv ≥ 1.0.1

@@ -11,6 +11,12 @@ from datetime import datetime
 from typing import Any, Iterable, Optional
 
 from content_watch.models import WatchRule
+from content_watch.rule_io import (
+    export_rules_json,
+    export_rules_payload,
+    import_rules_json,
+    rules_from_export_payload,
+)
 from content_watch.store import WatchRuleSummary, WatchRuleVersion, WatchRuleVersionSummary
 
 _RULE_EXPORT_VERSION = 1
@@ -99,69 +105,11 @@ def _csv_tuple_from_json(value: Any) -> tuple[str, ...]:
     raise ValueError(f"不支持的关键词字段类型：{type(value).__name__}")
 
 
-def _rule_to_dict(rule: WatchRule) -> dict[str, Any]:
-    return {
-        "name": rule.name,
-        "enabled": rule.enabled,
-        "source_expr": rule.source_expr,
-        "include_keywords": list(rule.include_keywords),
-        "exclude_keywords": list(rule.exclude_keywords),
-        "regex_patterns": list(rule.regex_patterns),
-        "author_blacklist": list(rule.author_blacklist),
-        "threshold": rule.threshold,
-        "weight": rule.weight,
-    }
-
-
-def _rule_from_dict(data: Any) -> WatchRule:
-    if not isinstance(data, dict):
-        raise ValueError("规则导入文件格式不正确：规则项必须是对象")
-    try:
-        return WatchRule(
-            name=str(data["name"]),
-            enabled=bool(data.get("enabled", True)),
-            source_expr=str(data["source_expr"]),
-            include_keywords=_csv_tuple_from_json(data.get("include_keywords")),
-            exclude_keywords=_csv_tuple_from_json(data.get("exclude_keywords")),
-            regex_patterns=_csv_tuple_from_json(data.get("regex_patterns")),
-            author_blacklist=_csv_tuple_from_json(data.get("author_blacklist")),
-            threshold=float(data.get("threshold", 1.0)),
-            weight=float(data.get("weight", 1.0)),
-        )
-    except KeyError as exc:
-        raise ValueError(f"规则导入文件缺少字段：{exc.args[0]}") from exc
-
-
-def export_rules_payload(rules: Iterable[WatchRule]) -> dict[str, Any]:
-    rules_list = list(rules)
-    return {
-        "version": _RULE_EXPORT_VERSION,
-        "rules": [_rule_to_dict(rule) for rule in rules_list],
-    }
-
-
-def rules_from_export_payload(payload: Any) -> tuple[WatchRule, ...]:
-    if isinstance(payload, list):
-        items = payload
-    elif isinstance(payload, dict):
-        items = payload.get("rules", [])
-    else:
-        raise ValueError("规则导入文件格式不正确：顶层必须是对象或数组")
-    if not isinstance(items, list):
-        raise ValueError("规则导入文件格式不正确：rules 必须是数组")
-    return tuple(_rule_from_dict(item) for item in items)
-
-
-def export_rules_json(rules: Iterable[WatchRule]) -> str:
-    return json.dumps(export_rules_payload(rules), ensure_ascii=False, indent=2)
-
-
-def import_rules_json(text: str) -> tuple[WatchRule, ...]:
-    try:
-        payload = json.loads(text)
-    except json.JSONDecodeError as exc:
-        raise ValueError(f"规则导入失败：JSON 解析失败（{exc.msg}）") from exc
-    return rules_from_export_payload(payload)
+# Note: ``export_rules_payload`` / ``rules_from_export_payload`` /
+# ``export_rules_json`` / ``import_rules_json`` are re-exported from
+# ``content_watch.rule_io`` (see top-of-file imports). Web Admin
+# imports them directly from ``content_watch.rule_io``; GUI keeps the
+# pre-existing ``watch_tab_exports`` import surface.
 
 
 def suggest_exclude_keywords_from_titles(

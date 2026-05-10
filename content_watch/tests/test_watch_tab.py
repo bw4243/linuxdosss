@@ -188,6 +188,7 @@ class WatchTabControllerTests(unittest.TestCase):
         self.controller.update_field("name", "alpha")
         self.controller.update_field("source_expr", "latest")
         self.controller.save()
+        self.controller.begin_new()
         self.controller.update_field("name", "beta")
         self.controller.update_field("source_expr", "tag:bar")
         self.controller.save()
@@ -611,6 +612,50 @@ class WatchTabControllerTests(unittest.TestCase):
         self.assertIn("rule_name", csv_text)
         self.assertIn("hot", csv_text)
         self.assertIn("补排除词", export_rule_report_text(summaries, format="md"))
+
+    def test_save_rename_deletes_old_rule(self) -> None:
+        """Renaming a rule via save() must not leave the old name behind."""
+        self.controller.update_field("name", "original")
+        self.controller.update_field("source_expr", "latest")
+        self.controller.save()
+        self.assertEqual(len(self.controller.rules), 1)
+        self.assertEqual(self.controller.rules[0].name, "original")
+
+        # Now rename: select the rule, change name, save
+        self.controller.select("original")
+        self.controller.update_field("name", "renamed")
+        self.controller.save()
+
+        # Should have exactly one rule with the new name
+        self.assertEqual(len(self.controller.rules), 1)
+        self.assertEqual(self.controller.rules[0].name, "renamed")
+        # Old name must not exist
+        store = self.controller._store_provider()
+        self.assertIsNone(store.get_rule_by_name("original"))
+
+    def test_save_rename_to_existing_name_raises(self) -> None:
+        """Renaming a rule to an already-existing name must raise ValueError."""
+        # Create two rules
+        self.controller.update_field("name", "alpha")
+        self.controller.update_field("source_expr", "latest")
+        self.controller.save()
+        self.controller.begin_new()
+        self.controller.update_field("name", "beta")
+        self.controller.update_field("source_expr", "tag:foo")
+        self.controller.save()
+        self.assertEqual(len(self.controller.rules), 2)
+
+        # Try to rename beta -> alpha (collision)
+        self.controller.select("beta")
+        self.controller.update_field("name", "alpha")
+        with self.assertRaises(ValueError) as ctx:
+            self.controller.save()
+        self.assertIn("已存在", str(ctx.exception))
+
+        # Both rules should still exist unchanged
+        self.assertEqual(len(self.controller.rules), 2)
+        names = {r.name for r in self.controller.rules}
+        self.assertEqual(names, {"alpha", "beta"})
 
 
 if __name__ == "__main__":

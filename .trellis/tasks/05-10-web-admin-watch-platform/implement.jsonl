@@ -1,0 +1,4 @@
+{"file":".trellis/spec/guides/cross-layer-thinking-guide.md","reason":"This task crosses auth, service, storage, and UI layers; keep data flow consistent across boundaries."}
+{"file":".trellis/spec/guides/code-reuse-thinking-guide.md","reason":"The Web Admin must reuse watch core and avoid duplicating validation / CRUD logic."}
+{"file":".trellis/spec/backend/index.md","reason":"Backend guideline index for module layout, persistence, errors, logging, and quality conventions."}
+{"file":".trellis/tasks/05-10-web-admin-watch-platform/research/architecture-boundaries.md","reason":"Repository-inspection notes describing reusable watch core vs GUI-specific code."}

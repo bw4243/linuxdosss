@@ -1,0 +1,4 @@
+{"file": ".trellis/spec/backend/index.md", "reason": "Backend scope for runtime/config isolation work."}
+{"file": ".trellis/spec/backend/directory-structure.md", "reason": "Keep new config persistence pieces organized and minimal."}
+{"file": ".trellis/spec/guides/cross-layer-thinking-guide.md", "reason": "Isolation touches config, runtime assembly, service lifecycle, and API usage."}
+{"file": ".trellis/tasks/05-10-web-admin-watch-review-remediation/research/review-findings.md", "reason": "Contains the verified GUI/Web shared-state regression to eliminate."}

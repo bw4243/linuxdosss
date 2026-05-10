@@ -1,0 +1,562 @@
+"""Watch management API endpoints."""
+
+from __future__ import annotations
+
+import logging
+from typing import Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import BaseModel, Field
+
+from ..auth.dependencies import get_current_user, require_role
+from ..auth.models import Role, User
+
+router = APIRouter(prefix="/watch", tags=["watch"])
+logger = logging.getLogger(__name__)
+
+# --- Pydantic schemas ---
+
+
+class RuleCreate(BaseModel):
+    name: str
+    enabled: bool = True
+    source_expr: str = "latest"
+    include_keywords: list[str] = Field(default_factory=list)
+    exclude_keywords: list[str] = Field(default_factory=list)
+    regex_patterns: list[str] = Field(default_factory=list)
+    author_blacklist: list[str] = Field(default_factory=list)
+    threshold: float = 1.0
+    weight: float = 1.0
+
+
+class RuleUpdate(BaseModel):
+    enabled: Optional[bool] = None
+    source_expr: Optional[str] = None
+    include_keywords: Optional[list[str]] = None
+    exclude_keywords: Optional[list[str]] = None
+    regex_patterns: Optional[list[str]] = None
+    author_blacklist: Optional[list[str]] = None
+    threshold: Optional[float] = None
+    weight: Optional[float] = None
+
+
+class RulePatch(RuleUpdate):
+    """PATCH body: same as RuleUpdate but accepts an optional ``new_name``.
+
+    When ``new_name`` is provided and differs from the path ``name``,
+    the rule is renamed by deleting the old row and upserting the
+    merged rule under the new name. RBAC stays at ``operator+`` to
+    keep parity with PUT (rename is "edit", not "delete").
+    """
+
+    new_name: Optional[str] = None
+
+
+class RuleResponse(BaseModel):
+    name: str
+    enabled: bool
+    source_expr: str
+    include_keywords: list[str]
+    exclude_keywords: list[str]
+    regex_patterns: list[str]
+    author_blacklist: list[str]
+    threshold: float
+    weight: float
+
+
+class ScheduleResponse(BaseModel):
+    scan_interval_minutes: int
+    batch_push_interval_minutes: int
+    restart_status: Optional[str] = None
+
+
+class ScheduleUpdate(BaseModel):
+    scan_interval_minutes: Optional[int] = None
+    batch_push_interval_minutes: Optional[int] = None
+
+
+class WatchStatusResponse(BaseModel):
+    running: bool
+    current_source: Optional[str] = None
+    hits_total: int = 0
+    pending_count: int = 0
+    last_scan_at: Optional[str] = None
+    last_error: Optional[str] = None
+
+
+class SourcesResponse(BaseModel):
+    raw: str
+    normalized: list[str]
+
+
+class SourcesUpdate(BaseModel):
+    raw: str
+
+
+class HitResponse(BaseModel):
+    rule_name: str
+    topic_id: int
+    title: str
+    first_seen_at: str
+    last_seen_at: str
+    status: str
+    score: float
+
+
+class RunResponse(BaseModel):
+    run_at: str
+    source_key: str
+    collector: str
+    fetched_count: int
+    hit_count: int
+    notify_count: int
+    error: Optional[str] = None
+
+
+class RuleSummaryResponse(BaseModel):
+    name: str
+    enabled: bool
+    hit_count: int
+    last_hit_at: Optional[str] = None
+
+
+class LogEntry(BaseModel):
+    timestamp: str
+    level: str
+    message: str
+
+
+class ImportRequest(BaseModel):
+    rules: list[dict]
+
+
+class ExportResponse(BaseModel):
+    version: int
+    rules: list[dict]
+
+
+# --- Helpers ---
+
+
+def _get_assembly(request: Request):
+    assembly = getattr(request.app.state, "watch_assembly", None)
+    if assembly is None:
+        raise HTTPException(status_code=503, detail="Watch runtime not initialized")
+    return assembly
+
+
+def _rule_to_response(rule) -> RuleResponse:
+    return RuleResponse(
+        name=rule.name,
+        enabled=rule.enabled,
+        source_expr=rule.source_expr,
+        include_keywords=list(rule.include_keywords),
+        exclude_keywords=list(rule.exclude_keywords),
+        regex_patterns=list(rule.regex_patterns),
+        author_blacklist=list(rule.author_blacklist),
+        threshold=rule.threshold,
+        weight=rule.weight,
+    )
+
+
+def _validate_rule_data(name: str, data: dict):
+    """Construct a WatchRule directly from a dict payload.
+
+    The Web Admin layer must not depend on the GUI's WatchRuleFormDraft —
+    that controller's contract is ``CSV string in / WatchRule out``,
+    while the API already receives proper lists. We construct
+    :class:`WatchRule` directly and let its ``__post_init__`` enforce
+    name / source_expr / numeric / tuple invariants.
+    """
+    from content_watch.models import WatchRule
+
+    def _coerce_strings(value, field_name: str) -> tuple:
+        if value is None:
+            return ()
+        if not isinstance(value, (list, tuple)):
+            raise HTTPException(
+                status_code=422,
+                detail=f"{field_name} must be a list of strings",
+            )
+        out = []
+        for item in value:
+            if not isinstance(item, str):
+                raise HTTPException(
+                    status_code=422,
+                    detail=f"{field_name} entries must be strings",
+                )
+            stripped = item.strip()
+            if stripped:
+                out.append(stripped)
+        return tuple(out)
+
+    try:
+        return WatchRule(
+            name=name,
+            enabled=bool(data.get("enabled", True)),
+            source_expr=str(data.get("source_expr", "latest")),
+            include_keywords=_coerce_strings(
+                data.get("include_keywords"), "include_keywords"
+            ),
+            exclude_keywords=_coerce_strings(
+                data.get("exclude_keywords"), "exclude_keywords"
+            ),
+            regex_patterns=_coerce_strings(
+                data.get("regex_patterns"), "regex_patterns"
+            ),
+            author_blacklist=_coerce_strings(
+                data.get("author_blacklist"), "author_blacklist"
+            ),
+            threshold=float(data.get("threshold", 1.0)),
+            weight=float(data.get("weight", 1.0)),
+        )
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+# --- Role dependencies ---
+
+_read_dep = require_role(Role.viewer, Role.operator, Role.admin)
+_write_dep = require_role(Role.operator, Role.admin)
+_admin_dep = require_role(Role.admin)
+
+
+# --- Rules CRUD ---
+
+
+@router.get("/rules", response_model=list[RuleResponse])
+def list_rules(request: Request, user: User = Depends(_read_dep)):
+    assembly = _get_assembly(request)
+    rules = assembly.store().list_rules()
+    return [_rule_to_response(r) for r in rules]
+
+
+@router.post("/rules", response_model=RuleResponse, status_code=201)
+def create_rule(body: RuleCreate, request: Request, user: User = Depends(_write_dep)):
+    assembly = _get_assembly(request)
+    store = assembly.store()
+    if store.get_rule_by_name(body.name):
+        raise HTTPException(status_code=409, detail=f"Rule '{body.name}' already exists")
+    rule = _validate_rule_data(body.name, body.model_dump())
+    store.upsert_rule(rule)
+    return _rule_to_response(rule)
+
+
+@router.put("/rules/{name}", response_model=RuleResponse)
+def update_rule(name: str, body: RuleUpdate, request: Request, user: User = Depends(_write_dep)):
+    assembly = _get_assembly(request)
+    store = assembly.store()
+    existing = store.get_rule_by_name(name)
+    if existing is None:
+        raise HTTPException(status_code=404, detail=f"Rule '{name}' not found")
+    merged = _merge_rule_update(existing, body)
+    rule = _validate_rule_data(name, merged)
+    store.upsert_rule(rule)
+    return _rule_to_response(rule)
+
+
+def _merge_rule_update(existing, body: "RuleUpdate") -> dict:
+    """Build a dict suitable for :func:`_validate_rule_data` from
+    an existing :class:`WatchRule` plus a partial update body.
+
+    ``None`` fields on the body inherit the existing value; lists are
+    replaced wholesale (matching the previous PUT semantics).
+    """
+    return {
+        "enabled": body.enabled if body.enabled is not None else existing.enabled,
+        "source_expr": body.source_expr if body.source_expr is not None else existing.source_expr,
+        "include_keywords": body.include_keywords if body.include_keywords is not None else list(existing.include_keywords),
+        "exclude_keywords": body.exclude_keywords if body.exclude_keywords is not None else list(existing.exclude_keywords),
+        "regex_patterns": body.regex_patterns if body.regex_patterns is not None else list(existing.regex_patterns),
+        "author_blacklist": body.author_blacklist if body.author_blacklist is not None else list(existing.author_blacklist),
+        "threshold": body.threshold if body.threshold is not None else existing.threshold,
+        "weight": body.weight if body.weight is not None else existing.weight,
+    }
+
+
+@router.patch("/rules/{name}", response_model=RuleResponse)
+def patch_rule(name: str, body: RulePatch, request: Request, user: User = Depends(_write_dep)):
+    """Edit a rule with optional rename.
+
+    If ``body.new_name`` is omitted or equals ``name``, the route
+    behaves exactly like PUT. If ``new_name`` is non-empty and differs,
+    the rule is renamed: the merged payload is validated under the new
+    name, the old row is deleted, and the new one is upserted. A
+    pre-existing rule under ``new_name`` returns 409. RBAC is
+    ``operator+`` (semantics: edit, not delete).
+    """
+    assembly = _get_assembly(request)
+    store = assembly.store()
+    existing = store.get_rule_by_name(name)
+    if existing is None:
+        raise HTTPException(status_code=404, detail=f"Rule '{name}' not found")
+
+    new_name = (body.new_name or "").strip() if body.new_name is not None else None
+    rename_requested = new_name is not None and new_name != name
+
+    merged = _merge_rule_update(existing, body)
+    target_name = new_name if rename_requested else name
+
+    if rename_requested:
+        if not new_name:
+            raise HTTPException(status_code=422, detail="new_name 不能为空")
+        if store.get_rule_by_name(new_name) is not None:
+            raise HTTPException(
+                status_code=409,
+                detail=f"Rule '{new_name}' already exists",
+            )
+
+    rule = _validate_rule_data(target_name, merged)
+
+    if rename_requested:
+        store.delete_rule(name)
+    store.upsert_rule(rule)
+    return _rule_to_response(rule)
+
+
+@router.delete("/rules/{name}", status_code=204)
+def delete_rule(name: str, request: Request, user: User = Depends(_admin_dep)):
+    """Delete a rule. Admin-only."""
+    assembly = _get_assembly(request)
+    deleted = assembly.store().delete_rule(name)
+    if not deleted:
+        raise HTTPException(status_code=404, detail=f"Rule '{name}' not found")
+
+
+# --- Sources ---
+
+
+@router.get("/sources", response_model=SourcesResponse)
+def get_sources(request: Request, user: User = Depends(_read_dep)):
+    """Return the current watch source expression and its parsed form."""
+    assembly = _get_assembly(request)
+    raw = assembly.config.sources_raw_override or "latest"
+    try:
+        from ai_comment_core.monitor_source_parser import parse_sources
+        parsed = parse_sources(raw)
+        normalized = [s.key for s in parsed]
+    except Exception:
+        normalized = [raw]
+    return SourcesResponse(raw=raw, normalized=normalized)
+
+
+@router.put("/sources", response_model=SourcesResponse)
+def update_sources(body: SourcesUpdate, request: Request, user: User = Depends(_write_dep)):
+    """Update the watch source expression. Persists via the assembly so
+    the value survives process restarts (see WatchRuntimeAssembly.update_sources).
+    """
+    assembly = _get_assembly(request)
+    raw = body.raw.strip() or "latest"
+    assembly.update_sources(raw)
+    try:
+        from ai_comment_core.monitor_source_parser import parse_sources
+        parsed = parse_sources(raw)
+        normalized = [s.key for s in parsed]
+    except Exception:
+        normalized = [raw]
+    return SourcesResponse(raw=raw, normalized=normalized)
+
+
+# --- Schedule ---
+
+
+@router.get("/schedule", response_model=ScheduleResponse)
+def get_schedule(request: Request, user: User = Depends(_read_dep)):
+    assembly = _get_assembly(request)
+    profile = assembly.schedule_load()
+    return ScheduleResponse(
+        scan_interval_minutes=profile.schedule.scan_interval_minutes,
+        batch_push_interval_minutes=profile.schedule.batch_push_interval_minutes,
+    )
+
+
+@router.put("/schedule", response_model=ScheduleResponse)
+def update_schedule(body: ScheduleUpdate, request: Request, user: User = Depends(_write_dep)):
+    """Update schedule and restart watch service if running.
+
+    The ``restart_status`` field reports which branch was taken so
+    callers can distinguish "schedule saved but service was idle" from
+    "schedule saved AND service restarted" from "schedule saved but
+    restart failed". A failed restart no longer silently swallows;
+    schedule_save has succeeded so the HTTP response stays 200, but
+    the field surfaces the failure.
+    """
+    assembly = _get_assembly(request)
+    from content_watch.watch_profile import replace_schedule, WatchProfileError
+
+    profile = assembly.schedule_load()
+    try:
+        updated = replace_schedule(
+            profile,
+            scan_interval_minutes=body.scan_interval_minutes,
+            batch_push_interval_minutes=body.batch_push_interval_minutes,
+        )
+    except WatchProfileError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    assembly.schedule_save(updated)
+
+    restart_status = "not_running"
+    try:
+        service = assembly.service()
+        if service.is_running():
+            try:
+                service.restart()
+                restart_status = "restarted"
+                logger.info("Watch service restarted after schedule update")
+            except Exception as exc:  # noqa: BLE001
+                restart_status = "failed"
+                logger.warning("Schedule saved but service restart failed: %s", exc)
+    except Exception as exc:  # noqa: BLE001
+        # service() itself unavailable (e.g. WatchRuntimeError); schedule
+        # is still persisted so we keep 200 + report the state.
+        restart_status = "not_running"
+        logger.debug("Schedule saved but service unavailable: %s", exc)
+
+    return ScheduleResponse(
+        scan_interval_minutes=updated.schedule.scan_interval_minutes,
+        batch_push_interval_minutes=updated.schedule.batch_push_interval_minutes,
+        restart_status=restart_status,
+    )
+
+
+# --- Lifecycle ---
+
+
+@router.get("/status", response_model=WatchStatusResponse)
+def get_status(request: Request, user: User = Depends(_read_dep)):
+    """Return current watch state.
+
+    If the runtime fails to initialize (network client unreachable,
+    settings load error, etc.) the assembly raises ``WatchRuntimeError``
+    on first ``service()`` access. Surface that as 503 + ``last_error``
+    instead of letting it bubble up as a generic 500.
+    """
+    from watch_runtime.assembly import WatchRuntimeError
+
+    assembly = _get_assembly(request)
+    try:
+        snap = assembly.service().snapshot()
+    except WatchRuntimeError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "state": "error",
+                "last_error": assembly.last_error or str(exc),
+            },
+        ) from exc
+    return WatchStatusResponse(
+        running=snap.state == "running",
+        current_source=snap.current_source,
+        hits_total=snap.hits_total,
+        pending_count=snap.pending_count,
+        last_scan_at=snap.last_run_at.isoformat() if snap.last_run_at else None,
+        last_error=snap.last_error,
+    )
+
+
+@router.post("/start", status_code=200)
+def start_watch(request: Request, user: User = Depends(_write_dep)):
+    assembly = _get_assembly(request)
+    assembly.service().start()
+    return {"detail": "Watch started"}
+
+
+@router.post("/stop", status_code=200)
+def stop_watch(request: Request, user: User = Depends(_write_dep)):
+    assembly = _get_assembly(request)
+    assembly.service().stop()
+    return {"detail": "Watch stopped"}
+
+
+@router.post("/restart", status_code=200)
+def restart_watch(request: Request, user: User = Depends(_write_dep)):
+    assembly = _get_assembly(request)
+    assembly.service().restart()
+    return {"detail": "Watch restarted"}
+
+
+# --- Observability ---
+
+
+@router.get("/runs", response_model=list[RunResponse])
+def list_runs(
+    request: Request,
+    source_key: Optional[str] = None,
+    limit: int = 50,
+    user: User = Depends(_read_dep),
+):
+    assembly = _get_assembly(request)
+    runs = assembly.store().list_recent_runs(source_key=source_key, limit=limit)
+    return [
+        RunResponse(
+            run_at=r.run_at.isoformat(),
+            source_key=r.source_key,
+            collector=r.collector,
+            fetched_count=r.fetched_count,
+            hit_count=r.hit_count,
+            notify_count=r.notify_count,
+            error=r.error,
+        )
+        for r in runs
+    ]
+
+
+@router.get("/hits", response_model=list[HitResponse])
+def list_hits(
+    request: Request,
+    limit: int = 50,
+    user: User = Depends(_read_dep),
+):
+    """Return recent hit history with correct rule names (not pending-only)."""
+    assembly = _get_assembly(request)
+    hits = assembly.store().list_recent_hits_with_details(limit=limit)
+    return [HitResponse(**h) for h in hits]
+
+
+@router.get("/logs", response_model=list[LogEntry])
+def list_logs(
+    request: Request,
+    limit: int = 100,
+    user: User = Depends(_read_dep),
+):
+    """Return recent watch log entries from the in-memory log buffer."""
+    from web_admin._log_buffer import get_recent_logs
+    entries = get_recent_logs(limit=limit)
+    return [LogEntry(**e) for e in entries]
+
+
+@router.get("/summary", response_model=list[RuleSummaryResponse])
+def get_summary(request: Request, user: User = Depends(_read_dep)):
+    assembly = _get_assembly(request)
+    summaries = assembly.store().list_rule_summaries()
+    return [
+        RuleSummaryResponse(
+            name=s.rule_name,
+            enabled=s.enabled,
+            hit_count=s.hits_total,
+            last_hit_at=s.last_seen_at.isoformat() if s.last_seen_at else None,
+        )
+        for s in summaries
+    ]
+
+
+@router.get("/export", response_model=ExportResponse)
+def export_rules(request: Request, user: User = Depends(_read_dep)):
+    from content_watch.rule_io import export_rules_payload
+
+    assembly = _get_assembly(request)
+    rules = assembly.store().list_rules()
+    payload = export_rules_payload(rules)
+    return ExportResponse(version=payload["version"], rules=payload["rules"])
+
+
+@router.post("/import", status_code=200)
+def import_rules(body: ImportRequest, request: Request, user: User = Depends(_write_dep)):
+    from content_watch.rule_io import rules_from_export_payload
+
+    assembly = _get_assembly(request)
+    store = assembly.store()
+    parsed = rules_from_export_payload(body.rules)
+    for rule in parsed:
+        store.upsert_rule(rule)
+    return {"imported": len(parsed)}
