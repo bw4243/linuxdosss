@@ -1,0 +1,4 @@
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "Final verification + commit boundaries must follow the project quality bar."}
+{"file": ".trellis/spec/guides/cross-layer-thinking-guide.md", "reason": "README/接口/RBAC 同步覆盖前/后端边界。"}
+{"file": ".trellis/tasks/05-10-watch-review-remediation-followup/prd.md", "reason": "本轮父 prd R6 + R7 + R8 范围与 AC8/AC9/AC10。"}
+{"file": ".trellis/tasks/05-10-web-admin-watch-review-remediation/research/review-findings.md", "reason": "上一轮 review 留下的 dirty file 列表，需要在本任务收口决策。"}

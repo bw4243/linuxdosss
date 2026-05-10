@@ -1,0 +1,4 @@
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "Atomic commit + tests + py_compile required for the persistence change."}
+{"file": ".trellis/spec/backend/error-handling.md", "reason": "Corrupt sources.json fall-back should match watch_profile fail-soft convention."}
+{"file": ".trellis/tasks/05-10-watch-review-remediation-followup/prd.md", "reason": "Parent prd D1 决策与 R1 范围。"}
+{"file": ".trellis/tasks/05-10-web-admin-watch-review-remediation/research/review-findings.md", "reason": "Original bug evidence: assembly.update_sources docstring vs reality."}

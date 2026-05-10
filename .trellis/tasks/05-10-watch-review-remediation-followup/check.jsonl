@@ -1,0 +1,6 @@
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "Final verification matrix uses the project quality checklist."}
+{"file": ".trellis/spec/backend/error-handling.md", "reason": "Verify 503 fallback / restart_status semantics across routers."}
+{"file": ".trellis/spec/backend/logging-guidelines.md", "reason": "Verify log buffer e2e + handler idempotency."}
+{"file": ".trellis/spec/guides/cross-layer-thinking-guide.md", "reason": "Cross-layer audit for Web Admin / watch_runtime / content_watch / GUI 解耦验证。"}
+{"file": ".trellis/tasks/05-10-web-admin-watch-review-remediation/research/review-findings.md", "reason": "Use the upstream review baseline as the regression checklist."}
+{"file": ".trellis/tasks/05-10-watch-review-remediation-followup/prd.md", "reason": "本轮父 prd 的 AC1–AC10 是 check 阶段的最终标尺。"}

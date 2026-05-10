@@ -1,0 +1,7 @@
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "Multi-PR remediation must follow project quality bar (atomic commits, tests, lint)."}
+{"file": ".trellis/spec/backend/error-handling.md", "reason": "503 fallback / restart_status / WatchRuntimeError handling needs to follow project error patterns."}
+{"file": ".trellis/spec/backend/logging-guidelines.md", "reason": "_log_buffer setLevel + handler idempotency must align with logging conventions."}
+{"file": ".trellis/spec/guides/cross-layer-thinking-guide.md", "reason": "Web Admin / watch_runtime / content_watch / GUI 四层边界（解 Web→GUI 反向依赖）。"}
+{"file": ".trellis/spec/guides/code-reuse-thinking-guide.md", "reason": "校验下沉到 content_watch 共享层；rename 复用 store delete + upsert 序列。"}
+{"file": ".trellis/tasks/05-10-web-admin-watch-review-remediation/research/review-findings.md", "reason": "上一轮 review 的代码证据，本轮 5 个子任务的根因输入。"}
+{"file": ".trellis/tasks/05-10-web-admin-watch-review-remediation/prd.md", "reason": "上一轮父 prd，理解 AC 历史与未闭环点。"}

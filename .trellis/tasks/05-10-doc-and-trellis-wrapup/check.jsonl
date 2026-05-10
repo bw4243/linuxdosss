@@ -1,0 +1,2 @@
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "Final test matrix + commit edges + Trellis state closure."}
+{"file": ".trellis/tasks/05-10-watch-review-remediation-followup/prd.md", "reason": "Parent prd AC8/AC9/AC10 是最终验收标尺。"}

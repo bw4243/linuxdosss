@@ -70,3 +70,9 @@ watch 子系统的特性约束（不要在后续工作中破坏）：
 - **M8 (Watch sprint) ✅** — 2026-05-05；内容监控子系统全部 21 个任务完成；
   `content_watch/tests` 回归 = 310 passed。详见
   [`Plans.archive.md`](Plans.archive.md#watch-sprint--gui-原生内容监控2026-05-05-完)。
+- **M9 (Web Admin + watch review remediation) ✅** — 2026-05-10；
+  `web_admin/` 重新引入并补齐运行时持久化、日志可见性、router cleanup、
+  rule rename、文档/状态闭环。两轮任务（`05-10-web-admin-watch-review-remediation`
+  + `05-10-watch-review-remediation-followup`）合计 5 + 5 + 2 = 12 个 task；
+  `pytest watch_runtime/tests web_admin/tests content_watch/tests -q` = 499 passed。
+  详见 `.trellis/tasks/05-10-watch-review-remediation-followup/`。

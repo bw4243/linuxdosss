@@ -1,0 +1,2 @@
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "Verify PATCH endpoint behavior + RBAC enforcement."}
+{"file": ".trellis/tasks/05-10-watch-review-remediation-followup/prd.md", "reason": "AC1–AC7 in the parent prd is the verification ruler."}

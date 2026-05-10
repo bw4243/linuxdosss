@@ -1,0 +1,2 @@
+{"file": ".trellis/spec/backend/logging-guidelines.md", "reason": "Verify the e2e log capture follows project logging contract."}
+{"file": ".trellis/tasks/05-10-watch-review-remediation-followup/prd.md", "reason": "AC2 in the followup parent prd is the verification ruler."}

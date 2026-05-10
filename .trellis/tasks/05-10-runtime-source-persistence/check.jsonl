@@ -1,0 +1,2 @@
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "Round-trip + persistence regression must clear quality bar before commit."}
+{"file": ".trellis/tasks/05-10-watch-review-remediation-followup/prd.md", "reason": "AC1–AC6 in the followup parent prd is the verification ruler."}

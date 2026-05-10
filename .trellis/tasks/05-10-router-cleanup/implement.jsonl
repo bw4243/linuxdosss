@@ -1,0 +1,5 @@
+{"file": ".trellis/spec/backend/error-handling.md", "reason": "503 fallback + restart_status semantics for FastAPI routers."}
+{"file": ".trellis/spec/guides/cross-layer-thinking-guide.md", "reason": "Web Admin → GUI 反向依赖是层次错位，需依此原则解耦。"}
+{"file": ".trellis/spec/guides/code-reuse-thinking-guide.md", "reason": "校验下沉到 content_watch 共享层；GUI 与 Web Admin 共用同一校验入口。"}
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "Multiple-target refactor must respect atomic commit + tests."}
+{"file": ".trellis/tasks/05-10-watch-review-remediation-followup/prd.md", "reason": "Parent prd R3 + R4 + R5 范围与 AC1–AC8。"}
