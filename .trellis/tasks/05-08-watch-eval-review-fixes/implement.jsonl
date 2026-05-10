@@ -1,0 +1,5 @@
+{"file": ".trellis/spec/backend/index.md", "reason": "Backend checklist for the follow-up watch eval fixes."}
+{"file": ".trellis/spec/backend/database-guidelines.md", "reason": "Read DB access and schema expectations before changing store usage."}
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "Keep the fixes minimal and regression-covered."}
+{"file": ".trellis/spec/guides/code-reuse-thinking-guide.md", "reason": "Prefer extending the existing store/eval path instead of introducing duplicate query logic."}
+{"file": ".trellis/spec/guides/cross-layer-thinking-guide.md", "reason": "Source scoping changes affect store -> evaluator -> report flow."}

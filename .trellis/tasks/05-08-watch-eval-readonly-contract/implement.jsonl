@@ -1,0 +1,4 @@
+{"file": ".trellis/spec/backend/index.md", "reason": "Backend checklist for readonly-contract changes."}
+{"file": ".trellis/spec/backend/database-guidelines.md", "reason": "Read-only DB access and migration expectations are relevant here."}
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "Keep the fix minimal and test-backed."}
+{"file": ".trellis/spec/guides/code-reuse-thinking-guide.md", "reason": "Reuse the existing WatchStore constructor/options instead of adding a parallel loader."}

@@ -1,0 +1,5 @@
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "Disposition + commit decision must follow project quality bar."}
+{"file": ".trellis/tasks/05-08-watch-eval-readonly-contract/prd.md", "reason": "AC for readonly contract — used as evidence in disposition调查 phase."}
+{"file": ".trellis/tasks/05-08-watch-eval-review-fixes/prd.md", "reason": "AC for review fixes — used as evidence in disposition调查 phase."}
+{"file": ".trellis/tasks/05-08-watch-eval-source-scoping/prd.md", "reason": "AC for source scoping — used as evidence in disposition调查 phase."}
+{"file": ".trellis/tasks/05-10-doc-and-trellis-wrapup/dirty-files.md", "reason": "本任务需要在最终把这 3 行从 dirty-files 清单移除。"}

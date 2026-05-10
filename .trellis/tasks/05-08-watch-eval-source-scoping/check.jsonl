@@ -1,0 +1,4 @@
+{"file": ".trellis/spec/backend/index.md", "reason": "Verification checklist for source-scoping fixes."}
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "Confirm tests cover the report correctness edge cases."}
+{"file": ".trellis/spec/guides/code-reuse-thinking-guide.md", "reason": "Check that filtering/dedup logic is not copied into multiple places."}
+{"file": ".trellis/spec/guides/cross-layer-thinking-guide.md", "reason": "Verify counts remain consistent across item loading, scoring, and formatting."}

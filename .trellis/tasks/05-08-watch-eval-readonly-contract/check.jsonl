@@ -1,0 +1,3 @@
+{"file": ".trellis/spec/backend/index.md", "reason": "Verify readonly-contract changes stay in scope."}
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "Confirm regression coverage and no unrelated edits."}
+{"file": ".trellis/spec/guides/code-reuse-thinking-guide.md", "reason": "Check for a single DB-opening path."}

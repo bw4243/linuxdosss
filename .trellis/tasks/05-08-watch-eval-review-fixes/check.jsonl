@@ -1,0 +1,4 @@
+{"file": ".trellis/spec/backend/index.md", "reason": "Verification checklist for the follow-up eval fixes."}
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "Confirm focused tests and no unrelated churn."}
+{"file": ".trellis/spec/guides/code-reuse-thinking-guide.md", "reason": "Check that DB/read helpers were reused instead of duplicated."}
+{"file": ".trellis/spec/guides/cross-layer-thinking-guide.md", "reason": "Verify source scoping is correct in both per-rule and per-source summaries."}
