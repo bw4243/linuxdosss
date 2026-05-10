@@ -1,0 +1,18 @@
+# MySQL 数据库依赖
+# 用于生产环境 MySQL 部署
+
+# 选项 1: PyMySQL (纯 Python 实现，推荐)
+pymysql>=1.1.0
+
+# 选项 2: MySQL Connector (官方驱动，可选)
+# 如果使用此选项，请注释掉 pymysql
+# mysql-connector-python>=8.0.0
+
+# 连接池增强 (可选但推荐)
+DBUtils>=3.0.0
+
+# 注意：
+# 1. pymysql 和 mysql-connector-python 二选一即可
+# 2. pymysql 是纯 Python 实现，安装简单，推荐使用
+# 3. mysql-connector-python 是官方驱动，功能更全
+# 4. DBUtils 提供更高级的连接池管理

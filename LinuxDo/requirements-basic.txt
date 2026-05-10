@@ -1,0 +1,14 @@
+# 基础依赖
+# 项目运行所需的核心依赖
+
+curl-cffi==0.7.3
+google-generativeai==0.7.2
+python-dotenv==1.0.1
+requests==2.32.3
+filelock==3.16.1
+structlog==24.1.0
+psutil>=5.9.0
+beautifulsoup4==4.12.3
+lxml==6.0.2
+pytz==2024.1
+cryptography>=41.0.0
