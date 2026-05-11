@@ -1,0 +1,7 @@
+{"file":".trellis/spec/backend/index.md","reason":"Backend spec index for Phase 3 implementation/check context."}
+
+{"file":".trellis/spec/backend/quality-guidelines.md","reason":"Project-specific backend contracts for hot-reload, audit, source profiles, and tests."}
+
+{"file":".trellis/spec/guides/cross-layer-thinking-guide.md","reason":"Phase 3 tasks span API, service, DB, runtime, metrics, and docs."}
+
+{"file":".trellis/spec/guides/code-reuse-thinking-guide.md","reason":"Avoid duplicate settings, telemetry, feedback feature, source parsing, and store logic."}
