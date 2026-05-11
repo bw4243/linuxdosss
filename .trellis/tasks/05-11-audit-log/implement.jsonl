@@ -1,0 +1,5 @@
+{"file": ".trellis/spec/backend/database-guidelines.md", "reason": "web_admin_audit_log 表 schema + 截断策略。"}
+{"file": ".trellis/spec/backend/logging-guidelines.md", "reason": "audit 与业务 logger 的边界。"}
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "middleware 设计 + 异步写 + 不阻塞业务。"}
+{"file": ".trellis/spec/guides/cross-layer-thinking-guide.md", "reason": "middleware 在 ASGI 层拦截，需照顾全部 router。"}
+{"file": ".trellis/tasks/05-11-watch-admin-extensions-phase1/prd.md", "reason": "本任务覆盖前 5 个子任务的所有写路径。"}

@@ -1,0 +1,148 @@
+"""Tests for audit middleware + /admin/audit-log."""
+
+from __future__ import annotations
+
+import os
+
+import pytest
+from fastapi.testclient import TestClient
+
+from web_admin.app import create_app
+from web_admin.config import WebAdminConfig
+
+
+@pytest.fixture
+def client(tmp_path):
+    config = WebAdminConfig(
+        db_path=str(tmp_path / "test.db"),
+        secret_key="test-secret",
+        dev_mode=True,
+        migrations_dir=str(
+            os.path.join(os.path.dirname(__file__), "..", "..", "ai_comment_core", "migrations")
+        ),
+    )
+    app = create_app(config)
+    with TestClient(app) as c:
+        yield c
+
+
+@pytest.fixture
+def admin_token(client):
+    resp = client.post("/auth/login", json={"username": "admin", "password": "admin123"})
+    return resp.json()["access_token"]
+
+
+@pytest.fixture
+def viewer_token(client):
+    from web_admin.auth.service import create_user
+    from web_admin.auth.models import Role
+    create_user(client.app.state.config.db_path, "v", "p", Role.viewer)
+    resp = client.post("/auth/login", json={"username": "v", "password": "p"})
+    return resp.json()["access_token"]
+
+
+def _auth(t):
+    return {"Authorization": f"Bearer {t}"}
+
+
+def _audit_rows(client, admin_token, **params):
+    resp = client.get(
+        "/admin/audit-log",
+        headers=_auth(admin_token),
+        params=params,
+    )
+    assert resp.status_code == 200
+    return resp.json()["entries"]
+
+
+class TestAuditMiddleware:
+    def test_login_failure_recorded(self, client, admin_token):
+        client.post("/auth/login", json={"username": "admin", "password": "wrong"})
+        rows = _audit_rows(client, admin_token, target_kind="auth", action="login")
+        assert any(
+            r["path"] == "/auth/login"
+            and r["status_code"] == 401
+            and r["user"] == "admin"
+            for r in rows
+        )
+
+    def test_settings_put_recorded(self, client, admin_token):
+        resp = client.put(
+            "/admin/settings/WATCH_DEDUP_COOLDOWN_HOURS",
+            headers=_auth(admin_token),
+            json={"value": 48.0},
+        )
+        assert resp.status_code == 200
+        rows = _audit_rows(client, admin_token, target_kind="setting")
+        assert rows
+        latest = rows[0]
+        assert latest["target_id"] == "WATCH_DEDUP_COOLDOWN_HOURS"
+        assert latest["user"] == "admin"
+        assert latest["role"] == "admin"
+        assert latest["status_code"] == 200
+        assert "48" in (latest["payload"] or "")
+        assert latest["before"] is not None
+        assert latest["after"] is not None
+        assert '"source": "default"' in latest["before"]
+        assert '"source": "db"' in latest["after"]
+
+    def test_password_masked_in_payload(self, client, admin_token):
+        # Login attempt body contains "password" → middleware should mask
+        client.post(
+            "/auth/login",
+            json={"username": "admin", "password": "supersecret"},
+        )
+        rows = _audit_rows(client, admin_token, target_kind="auth", action="login")
+        for r in rows:
+            assert "supersecret" not in (r["payload"] or "")
+        # The masked stub appears in at least one of those rows
+        assert any('"****"' in (r["payload"] or "") for r in rows)
+
+    def test_get_not_recorded(self, client, admin_token):
+        # GET /admin/settings — should NOT enter audit log
+        client.get("/admin/settings", headers=_auth(admin_token))
+        rows = _audit_rows(client, admin_token, target_kind="setting")
+        assert all(r["method"] != "GET" for r in rows)
+
+    def test_request_id_in_response_header(self, client, admin_token):
+        resp = client.put(
+            "/admin/settings/WATCH_DEDUP_COOLDOWN_HOURS",
+            headers=_auth(admin_token),
+            json={"value": 36.0},
+        )
+        assert resp.status_code == 200
+        assert "X-Request-ID" in resp.headers
+        rid = resp.headers["X-Request-ID"]
+        rows = _audit_rows(client, admin_token, target_kind="setting")
+        assert any(r["request_id"] == rid for r in rows)
+
+
+class TestAuditLogQuery:
+    def test_filter_by_user(self, client, admin_token):
+        # Generate an event as admin
+        client.put(
+            "/admin/settings/WATCH_DEDUP_COOLDOWN_HOURS",
+            headers=_auth(admin_token),
+            json={"value": 24.0},
+        )
+        rows = _audit_rows(client, admin_token, user_filter="admin")
+        assert rows
+        assert all(r["user"] == "admin" for r in rows)
+
+    def test_admin_only(self, client, viewer_token):
+        resp = client.get("/admin/audit-log", headers=_auth(viewer_token))
+        assert resp.status_code == 403
+
+    def test_unauthenticated_rejected(self, client):
+        assert client.get("/admin/audit-log").status_code == 401
+
+    def test_limit_clamp(self, client, admin_token):
+        # Generate 5 events
+        for i in range(5):
+            client.put(
+                "/admin/settings/WATCH_DEDUP_COOLDOWN_HOURS",
+                headers=_auth(admin_token),
+                json={"value": 10.0 + i},
+            )
+        rows = _audit_rows(client, admin_token, limit=2)
+        assert len(rows) <= 2

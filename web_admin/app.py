@@ -12,10 +12,12 @@ from watch_runtime import WatchRuntimeAssembly, WatchRuntimeConfig
 
 from .config import WebAdminConfig, load_config
 from .database import init_db
+from .middleware.audit import AuditMiddleware
 from .routers.admin import router as admin_router
 from .routers.auth import router as auth_router
 from .routers.health import router as health_router
 from .routers.watch import router as watch_router
+from .services.audit_log import AuditLog
 from .services.llm_telemetry import LLMTelemetry, TelemetryRecord
 from .services.notifier_service import NotifierService
 from .services.push_log import PushLog
@@ -28,6 +30,7 @@ def create_app(config: WebAdminConfig | None = None) -> FastAPI:
     if config is None:
         config = load_config()
 
+    audit_log = AuditLog(db_path=config.db_path)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -78,6 +81,7 @@ def create_app(config: WebAdminConfig | None = None) -> FastAPI:
         assembly.close()
 
     app = FastAPI(title="LinuxDo Web Admin", version="0.1.0", lifespan=lifespan)
+    app.add_middleware(AuditMiddleware, audit_log=audit_log)
     app.state.config = config
     app.include_router(health_router)
     app.include_router(auth_router)

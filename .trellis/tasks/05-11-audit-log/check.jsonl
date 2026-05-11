@@ -1,0 +1,2 @@
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "AC1–AC7 验收，覆盖前 5 子任务的写路径全表。"}
+{"file": ".trellis/tasks/05-11-audit-log/prd.md", "reason": "本任务 AC 是 check 阶段的标尺。"}

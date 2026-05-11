@@ -1,14 +1,22 @@
-"""Admin-only endpoints for settings, LLM, and notifier controls."""
+"""Admin-only endpoints (settings, llm-config, notifier, audit log, ...).
+
+This router groups admin-level operations that affect process-wide
+behaviour rather than individual rules / hits. RBAC is uniformly
+``require_role(Role.admin)`` — operators read the watch surface,
+admins tune the runtime.
+"""
 
 from __future__ import annotations
 
+import logging
 from typing import Any, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel
 
 from ..auth.dependencies import require_role
 from ..auth.models import Role, User
+from ..services.audit_log import AuditLog
 from ..services.llm_telemetry import LLMTelemetry
 from ..services.notifier_service import NotifierService
 from ..services.push_log import PushLog
@@ -23,12 +31,14 @@ from ..services.settings import (
 )
 
 router = APIRouter(prefix="/admin", tags=["admin"])
-logger = __import__("logging").getLogger(__name__)
+logger = logging.getLogger(__name__)
 
 _admin_dep = require_role(Role.admin)
 _read_dep = require_role(Role.viewer, Role.operator, Role.admin)
 
 
+# ---------------------------------------------------------------------------
+# Schemas
 # ---------------------------------------------------------------------------
 
 
@@ -561,3 +571,61 @@ def get_push_log(
     )
 
 
+# ---------------------------------------------------------------------------
+# Audit log (#5)
+# ---------------------------------------------------------------------------
+
+
+def _get_audit_log(request: Request) -> AuditLog:
+    log = getattr(request.app.state, "audit_log", None)
+    if log is None:
+        raise HTTPException(status_code=503, detail="Audit log not initialized")
+    return log
+
+
+class AuditEntry(BaseModel):
+    id: int
+    timestamp: str
+    user: Optional[str] = None
+    role: Optional[str] = None
+    method: str
+    path: str
+    target_kind: Optional[str] = None
+    target_id: Optional[str] = None
+    action: Optional[str] = None
+    before: Optional[str] = None
+    after: Optional[str] = None
+    status_code: int
+    payload: Optional[str] = None
+    request_id: Optional[str] = None
+
+
+class AuditLogResponse(BaseModel):
+    entries: list[AuditEntry]
+
+
+@router.get("/audit-log", response_model=AuditLogResponse)
+def get_audit_log(
+    request: Request,
+    user_filter: Optional[str] = Query(None, alias="user"),
+    legacy_user_filter: Optional[str] = Query(None, alias="user_filter"),
+    target_kind: Optional[str] = None,
+    action: Optional[str] = None,
+    since: Optional[str] = None,
+    until: Optional[str] = None,
+    limit: int = 100,
+    user: User = Depends(_admin_dep),
+) -> AuditLogResponse:
+    log = _get_audit_log(request)
+    rows = log.query(
+        user=user_filter or legacy_user_filter,
+        target_kind=target_kind,
+        action=action,
+        since=since,
+        until=until,
+        limit=limit,
+    )
+    return AuditLogResponse(entries=[AuditEntry(**r.__dict__) for r in rows])
+
+
+__all__ = ["router"]
