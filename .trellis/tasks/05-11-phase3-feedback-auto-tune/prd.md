@@ -11,11 +11,31 @@
 
 ## 现状
 
-* `web_admin/routers/watch.py` 已有 `POST /watch/hits/{hit_id}/feedback`；表 `watch_hit_feedback(hit_id, verdict, reason, created_at)`。
+* `web_admin/routers/watch.py` 已有 `POST /watch/hits/{hit_id}/feedback`；表 `web_admin_hit_feedback(hit_id, user, label, note, created_at)`，`label CHECK IN ('good', 'bad')`（见 migration 010）。
+* `POST /watch/hits/{hit_id}/skip` 是**独立端点**，更新 `watch_hits.status = 'skipped'`（非 `web_admin_hit_feedback.label`）。skip 语义存在 hit 行上，而非 feedback 表上。
 * `content_watch/store.py::list_recent_hits_with_details` 返回命中 + 规则 + 分数。
 * 规则版本历史：`list_rule_versions`、`rollback_rule_version`。
 * `watch_tab_exports.py::suggest_exclude_keywords_from_titles` 已有朴素启发式（按词频），可复用。
 * 当前没有"反馈分析"管道；反馈只在 hit detail 单点展示。
+
+## 现状澄清（Phase 1 补）
+
+PRD 最初写的 "与 `web_admin_hit_feedback.label` schema 一致（good/bad/skip）" 与实际代码不符：
+
+1. **表名**：实际表是 `web_admin_hit_feedback`（非 `watch_hit_feedback`），列名是 `label`（非 `verdict`）。
+2. **三值去向**：`good` / `bad` 存在 `web_admin_hit_feedback.label`（CHECK 约束只允许这两个值）；`skip` 存在 `watch_hits.status = 'skipped'`，由独立端点 `POST /watch/hits/{hit_id}/skip` → `store.mark_hit_skipped()` 写入。
+3. **autotune 服务实现方向**：不新增 migration 改 CHECK 约束；改为在查询时 JOIN `watch_hits.status` 得出 skip 计数：
+   ```sql
+   SELECT
+     SUM(CASE WHEN f.label = 'good' THEN 1 ELSE 0 END) AS good_count,
+     SUM(CASE WHEN f.label = 'bad'  THEN 1 ELSE 0 END) AS bad_count,
+     SUM(CASE WHEN h.status = 'skipped' AND f.label IS NULL THEN 1 ELSE 0 END) AS skip_count
+   FROM watch_hits h
+   LEFT JOIN web_admin_hit_feedback f ON f.hit_id = h.id
+   WHERE h.rule_id IN (<versions of rule>)
+   ```
+   skip 与 good/bad 互斥（同一 hit 若已 feedback，不重复计为 skip），避免双重计数。
+4. **权重**：`precision = good / (good + bad)` 严格只看 feedback 表；`weak_negative_signal = bad + WATCH_AUTOTUNE_SKIP_WEIGHT * skip_count`，skip_count 来自 watch_hits.status。
 
 ## 问题 / 触发点
 
