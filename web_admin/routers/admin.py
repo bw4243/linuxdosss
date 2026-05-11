@@ -674,4 +674,94 @@ def list_backups(request: Request, user: User = Depends(_admin_dep)):
     return svc.list_backups()
 
 
+# ---------------------------------------------------------------------------
+# User management (#user-mgmt)
+# ---------------------------------------------------------------------------
+
+from ..auth.service import list_users, create_user, update_role, update_password, deactivate_user
+from ..auth.passwords import verify_password
+
+
+class UserResponse(BaseModel):
+    username: str
+    role: str
+    created_at: str
+    is_active: bool
+
+
+class CreateUserRequest(BaseModel):
+    username: str
+    password: str
+    role: str
+
+
+class UpdateRoleRequest(BaseModel):
+    role: str
+
+
+class UpdatePasswordRequest(BaseModel):
+    password: str
+
+
+def _check_password_strength(password: str, request: Request) -> None:
+    config = request.app.state.config
+    if not config.dev_mode and len(password) < 8:
+        raise HTTPException(status_code=422, detail="Password must be at least 8 characters")
+
+
+@router.get("/users", response_model=list[UserResponse])
+def admin_list_users(request: Request, user: User = Depends(_admin_dep)) -> list[UserResponse]:
+    config = request.app.state.config
+    users = list_users(config.db_path)
+    return [UserResponse(username=u.username, role=u.role.value, created_at=u.created_at, is_active=u.is_active) for u in users]
+
+
+@router.post("/users", response_model=UserResponse, status_code=201)
+def admin_create_user(body: CreateUserRequest, request: Request, user: User = Depends(_admin_dep)) -> UserResponse:
+    _check_password_strength(body.password, request)
+    config = request.app.state.config
+    from ..auth.service import get_user_by_username
+    if get_user_by_username(config.db_path, body.username):
+        raise HTTPException(status_code=409, detail="User already exists")
+    try:
+        role = Role(body.role)
+    except ValueError:
+        raise HTTPException(status_code=422, detail=f"Invalid role: {body.role}")
+    new_user = create_user(config.db_path, body.username, body.password, role)
+    return UserResponse(username=new_user.username, role=new_user.role.value, created_at=new_user.created_at, is_active=new_user.is_active)
+
+
+@router.put("/users/{username}/role", response_model=UserResponse)
+def admin_update_role(username: str, body: UpdateRoleRequest, request: Request, user: User = Depends(_admin_dep)) -> UserResponse:
+    try:
+        role = Role(body.role)
+    except ValueError:
+        raise HTTPException(status_code=422, detail=f"Invalid role: {body.role}")
+    config = request.app.state.config
+    if not update_role(config.db_path, username, role):
+        raise HTTPException(status_code=404, detail="User not found")
+    from ..auth.service import get_user_by_username
+    u = get_user_by_username(config.db_path, username)
+    return UserResponse(username=u.username, role=u.role.value, created_at=u.created_at, is_active=u.is_active)
+
+
+@router.put("/users/{username}/password")
+def admin_update_password(username: str, body: UpdatePasswordRequest, request: Request, user: User = Depends(_admin_dep)):
+    _check_password_strength(body.password, request)
+    config = request.app.state.config
+    if not update_password(config.db_path, username, body.password):
+        raise HTTPException(status_code=404, detail="User not found")
+    return {"detail": "Password updated"}
+
+
+@router.delete("/users/{username}")
+def admin_deactivate_user(username: str, request: Request, user: User = Depends(_admin_dep)):
+    if user.username == username:
+        raise HTTPException(status_code=409, detail="Cannot deactivate yourself")
+    config = request.app.state.config
+    if not deactivate_user(config.db_path, username):
+        raise HTTPException(status_code=404, detail="User not found")
+    return {"detail": "User deactivated"}
+
+
 __all__ = ["router"]

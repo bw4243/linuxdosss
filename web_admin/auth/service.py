@@ -61,6 +61,54 @@ def create_user(db_path: str, username: str, password: str, role: Role) -> User:
     )
 
 
+def list_users(db_path: str) -> list[User]:
+    """Return all users."""
+    conn = sqlite3.connect(db_path)
+    cur = conn.execute(
+        "SELECT id, username, password_hash, role, created_at, is_active FROM users"
+    )
+    users = [_row_to_user(row) for row in cur.fetchall()]
+    conn.close()
+    return users
+
+
+def update_role(db_path: str, username: str, role: Role) -> bool:
+    """Update a user's role. Returns True if user existed."""
+    conn = sqlite3.connect(db_path)
+    cur = conn.execute(
+        "UPDATE users SET role = ? WHERE username = ?", (role.value, username)
+    )
+    conn.commit()
+    changed = cur.rowcount > 0
+    conn.close()
+    return changed
+
+
+def update_password(db_path: str, username: str, new_password: str) -> bool:
+    """Update a user's password. Returns True if user existed."""
+    pw_hash = hash_password(new_password)
+    conn = sqlite3.connect(db_path)
+    cur = conn.execute(
+        "UPDATE users SET password_hash = ? WHERE username = ?", (pw_hash, username)
+    )
+    conn.commit()
+    changed = cur.rowcount > 0
+    conn.close()
+    return changed
+
+
+def deactivate_user(db_path: str, username: str) -> bool:
+    """Deactivate a user. Returns True if user existed."""
+    conn = sqlite3.connect(db_path)
+    cur = conn.execute(
+        "UPDATE users SET is_active = 0 WHERE username = ?", (username,)
+    )
+    conn.commit()
+    changed = cur.rowcount > 0
+    conn.close()
+    return changed
+
+
 def seed_admin(config) -> None:
     """Seed initial admin user if no users exist.
 
