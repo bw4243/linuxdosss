@@ -161,6 +161,31 @@ class ExportResponse(BaseModel):
     rules: list[dict]
 
 
+# --- Batch / template schemas ---
+
+
+class BulkRulesRequest(BaseModel):
+    rules: list[dict]
+
+
+class BulkDeleteRequest(BaseModel):
+    names: list[str]
+
+
+class ToggleItem(BaseModel):
+    name: str
+    enabled: bool
+
+
+class BulkToggleRequest(BaseModel):
+    rules: list[ToggleItem]
+
+
+class TemplateApplyRequest(BaseModel):
+    name: str
+    overrides: dict = Field(default_factory=dict)
+
+
 # --- Helpers ---
 
 
@@ -255,6 +280,95 @@ def list_rules(request: Request, user: User = Depends(_read_dep)):
     assembly = _get_assembly(request)
     rules = assembly.store().list_rules()
     return [_rule_to_response(r) for r in rules]
+
+
+# --- Batch operations (must be before /rules/{name} routes) ---
+
+
+@router.post("/rules/bulk", status_code=200)
+def bulk_upsert_rules(body: BulkRulesRequest, request: Request, user: User = Depends(_write_dep)):
+    assembly = _get_assembly(request)
+    store = assembly.store()
+    created = 0
+    updated = 0
+    errors: list[dict] = []
+    for rule_data in body.rules:
+        name = rule_data.get("name", "")
+        if not name:
+            errors.append({"name": "", "error": "name is required"})
+            continue
+        try:
+            rule = _validate_rule_data(name, rule_data)
+        except HTTPException as exc:
+            errors.append({"name": name, "error": exc.detail})
+            continue
+        existing = store.get_rule_by_name(name)
+        store.upsert_rule(rule)
+        if existing:
+            updated += 1
+        else:
+            created += 1
+    return {"created": created, "updated": updated, "errors": errors}
+
+
+@router.delete("/rules/bulk", status_code=200)
+def bulk_delete_rules(body: BulkDeleteRequest, request: Request, user: User = Depends(_admin_dep)):
+    assembly = _get_assembly(request)
+    store = assembly.store()
+    deleted = 0
+    not_found: list[str] = []
+    for name in body.names:
+        if store.delete_rule(name):
+            deleted += 1
+        else:
+            not_found.append(name)
+    return {"deleted": deleted, "not_found": not_found}
+
+
+@router.patch("/rules/bulk", status_code=200)
+def bulk_toggle_rules(body: BulkToggleRequest, request: Request, user: User = Depends(_write_dep)):
+    assembly = _get_assembly(request)
+    store = assembly.store()
+    updated = 0
+    not_found: list[str] = []
+    for item in body.rules:
+        existing = store.get_rule_by_name(item.name)
+        if existing is None:
+            not_found.append(item.name)
+            continue
+        from dataclasses import replace
+        toggled = replace(existing, enabled=item.enabled)
+        store.upsert_rule(toggled)
+        updated += 1
+    return {"updated": updated, "not_found": not_found}
+
+
+# --- Templates ---
+
+
+@router.get("/templates")
+def list_templates(user: User = Depends(_read_dep)):
+    from ..templates import TEMPLATES
+    return TEMPLATES
+
+
+@router.post("/templates/{template_id}/apply", response_model=RuleResponse)
+def apply_template(
+    template_id: str,
+    body: TemplateApplyRequest,
+    request: Request,
+    user: User = Depends(_write_dep),
+):
+    from ..templates import get_template_by_id
+
+    tpl = get_template_by_id(template_id)
+    if tpl is None:
+        raise HTTPException(status_code=404, detail=f"Template '{template_id}' not found")
+    rule_data = {**tpl["rule"], **body.overrides}
+    rule = _validate_rule_data(body.name, rule_data)
+    assembly = _get_assembly(request)
+    assembly.store().upsert_rule(rule)
+    return _rule_to_response(rule)
 
 
 @router.post("/rules", response_model=RuleResponse, status_code=201)
@@ -1101,3 +1215,4 @@ def import_rules(body: ImportRequest, request: Request, user: User = Depends(_wr
     for rule in parsed:
         store.upsert_rule(rule)
     return {"imported": len(parsed)}
+
