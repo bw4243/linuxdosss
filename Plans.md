@@ -80,3 +80,27 @@ watch 子系统的特性约束（不要在后续工作中破坏）：
   Web Admin 补齐动态 settings、LLM 配置与 telemetry、规则版本史、hit 详情与反馈、
   notifier 配置/测试/push log、audit log。主合同见
   `.trellis/tasks/05-11-watch-admin-extensions-phase1/`。
+- **M11 (Phase 3 Long-term Roadmap) 🚧** — 2026-05-11 开跑；
+  umbrella `.trellis/tasks/05-11-watch-admin-phase3-longterm/`；按 Wave A→B→C→(G1 gate)→D 顺序推进 10 项。
+  Wave A—安全与数据驱动质量：
+  - A1 `phase3-jwt-refresh-sessions` — cc:完了 [911a88f]
+  - A2 `phase3-feedback-auto-tune` — cc:TODO
+  - A3 `phase3-rule-recommendation` — cc:TODO
+
+  Wave B—实验与智能匹配：
+  - B1 `phase3-ab-testing` — cc:TODO
+  - B2 `phase3-llm-first-matching` — cc:TODO
+
+  Wave C—高级能力：
+  - C1 `phase3-semantic-dedup` — cc:TODO
+  - C2 `phase3-pwa-notification-center` — cc:TODO
+
+  Wave D 启动前置门（必须先合入）：
+  - G1 修改 `.claude/rules/project-rules.md` §7 与 `Plans.md::Anti-goals` 放行 multi-site plugin — cc:TODO
+  - G2 ha-deployment PRD 标注 HA=PG 必选 — 已满足
+  - G3 Wave A–C 数据模型冻结 — 待
+
+  Wave D—平台演进：
+  - D1 `phase3-multi-user-workspace` — cc:TODO
+  - D2 `phase3-multi-site-support` — cc:TODO
+  - D3 `phase3-ha-deployment` — cc:TODO
