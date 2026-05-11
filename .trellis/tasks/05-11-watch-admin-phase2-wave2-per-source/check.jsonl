@@ -1,5 +1,0 @@
-﻿{"file": ".trellis/spec/backend/index.md", "reason": "Backend conventions index."}
-{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "Verify runtime/source contracts and tests."}
-{"file": ".trellis/spec/backend/error-handling.md", "reason": "Verify fail-open and API errors."}
-{"file": ".trellis/spec/guides/cross-layer-thinking-guide.md", "reason": "Verify source schema flows across layers."}
-{"file": ".trellis/spec/guides/code-reuse-thinking-guide.md", "reason": "Verify parsing/persistence reuse."}
