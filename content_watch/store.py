@@ -1003,6 +1003,167 @@ class WatchStore:
             )
         return cursor.rowcount > 0
 
+    def mark_hit_pending(self, hit_id: int) -> bool:
+        """Set a hit's status back to ``pending`` so the next batch flush retries it.
+
+        Used by ``POST /watch/hits/{id}/repush``. ``notified_at`` is
+        cleared so the push log treats the re-push as a fresh event.
+        """
+        with self._txn() as conn:
+            cursor = conn.execute(
+                "UPDATE watch_hits SET status = 'pending', notified_at = NULL WHERE id = ?",
+                (hit_id,),
+            )
+        return cursor.rowcount > 0
+
+    def set_hit_judge_status(
+        self,
+        hit_id: int,
+        *,
+        status: str,
+        confidence: Optional[float] = None,
+        reason: Optional[str] = None,
+    ) -> bool:
+        """Persist the LLM judge verdict for a hit.
+
+        ``status`` is a short tag like ``approved``, ``rejected``,
+        ``skipped_no_content``, ``fail_open_timeout``. Callers should
+        treat unknown values as opaque so the column can evolve without
+        a schema change.
+        """
+        with self._txn() as conn:
+            cursor = conn.execute(
+                """
+                UPDATE watch_hits
+                   SET judge_status = ?,
+                       judge_confidence = ?,
+                       judge_reason = ?
+                 WHERE id = ?
+                """,
+                (status, confidence, reason, hit_id),
+            )
+        return cursor.rowcount > 0
+
+    def get_hit_detail(self, hit_id: int) -> Optional[dict]:
+        """Return a full hit row joined with rule + item for /watch/hits/{id}.
+
+        Returns ``None`` when the hit row does not exist. The dict is
+        intentionally shaped for direct JSON serialisation in the API
+        layer — Pydantic models do the final coercion.
+        """
+        with self._lock:
+            row = self._conn.execute(
+                """
+                SELECT h.id              AS h_id,
+                       h.item_id         AS h_item_id,
+                       h.rule_id         AS h_rule_id,
+                       h.first_seen_at   AS h_first_seen_at,
+                       h.last_seen_at    AS h_last_seen_at,
+                       h.status          AS h_status,
+                       h.notified_at     AS h_notified_at,
+                       h.score           AS h_score,
+                       h.reasons         AS h_reasons,
+                       h.judge_status    AS h_judge_status,
+                       h.judge_confidence AS h_judge_confidence,
+                       h.judge_reason    AS h_judge_reason,
+                       i.topic_id        AS i_topic_id,
+                       i.source_key      AS i_source_key,
+                       i.title           AS i_title,
+                       i.url             AS i_url,
+                       i.author          AS i_author,
+                       i.excerpt         AS i_excerpt,
+                       r.name            AS r_name
+                  FROM watch_hits h
+                  JOIN watch_items i ON i.id = h.item_id
+             LEFT JOIN watch_rules r ON r.rule_hash = h.rule_id
+                 WHERE h.id = ?
+                """,
+                (int(hit_id),),
+            ).fetchone()
+        if row is None:
+            return None
+        try:
+            reasons = json.loads(row["h_reasons"]) if row["h_reasons"] else []
+        except Exception:  # noqa: BLE001
+            reasons = []
+        return {
+            "id": int(row["h_id"]),
+            "rule_name": (row["r_name"] or "") if row["r_name"] is not None else "",
+            "rule_hash": row["h_rule_id"],
+            "topic_id": int(row["i_topic_id"]),
+            "source_key": row["i_source_key"],
+            "title": row["i_title"],
+            "url": row["i_url"],
+            "author": row["i_author"],
+            "excerpt": row["i_excerpt"],
+            "first_seen_at": str(row["h_first_seen_at"]),
+            "last_seen_at": str(row["h_last_seen_at"]),
+            "status": str(row["h_status"]),
+            "notified_at": None if row["h_notified_at"] is None else str(row["h_notified_at"]),
+            "score": float(row["h_score"] or 0.0),
+            "reasons": reasons,
+            "judge_status": None if row["h_judge_status"] is None else str(row["h_judge_status"]),
+            "judge_confidence": None if row["h_judge_confidence"] is None else float(row["h_judge_confidence"]),
+            "judge_reason": None if row["h_judge_reason"] is None else str(row["h_judge_reason"]),
+        }
+
+    def upsert_hit_feedback(
+        self,
+        *,
+        hit_id: int,
+        user: str,
+        label: str,
+        note: Optional[str] = None,
+    ) -> dict:
+        """Insert or update (hit_id, user) feedback row.
+
+        Each user has at most one feedback per hit; re-submitting
+        overwrites the previous label / note.
+        """
+        if label not in ("good", "bad"):
+            raise ValueError("label must be 'good' or 'bad'")
+        with self._txn() as conn:
+            conn.execute(
+                """
+                INSERT INTO web_admin_hit_feedback (hit_id, user, label, note, created_at)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(hit_id, user) DO UPDATE SET
+                    label = excluded.label,
+                    note = excluded.note,
+                    created_at = excluded.created_at
+                """,
+                (
+                    int(hit_id),
+                    str(user),
+                    label,
+                    note,
+                    datetime.now(tz=timezone.utc).isoformat(),
+                ),
+            )
+        return {"hit_id": int(hit_id), "user": user, "label": label, "note": note}
+
+    def list_hit_feedback(self, hit_id: int) -> List[dict]:
+        with self._lock:
+            rows = self._conn.execute(
+                """
+                SELECT hit_id, user, label, note, created_at
+                  FROM web_admin_hit_feedback
+                 WHERE hit_id = ?
+              ORDER BY created_at DESC
+                """,
+                (int(hit_id),),
+            ).fetchall()
+        return [
+            {
+                "hit_id": int(r["hit_id"]),
+                "user": r["user"],
+                "label": r["label"],
+                "note": r["note"],
+                "created_at": r["created_at"],
+            }
+            for r in rows
+        ]
+
     def get_hit_by_dedup_key(self, dedup_key: str) -> Optional[WatchHit]:
         with self._lock:
             row = self._conn.execute(

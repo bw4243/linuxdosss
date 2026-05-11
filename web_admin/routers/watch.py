@@ -721,6 +721,135 @@ def get_watch_llm_recent(
 
 
 
+# --- Hit details + feedback (#4) ---
+
+
+class HitDetail(BaseModel):
+    id: int
+    rule_name: str
+    rule_hash: str
+    topic_id: int
+    source_key: str
+    title: str
+    url: str
+    author: str
+    excerpt: str
+    first_seen_at: str
+    last_seen_at: str
+    status: str
+    notified_at: Optional[str] = None
+    score: float
+    # ``reasons`` is stored as a flat ``list[str]`` (post-render lines)
+    # by ``bulk_record_hits``. Structured per-matcher reasons live in
+    # the rule engine's ``ItemScore.reasons`` but are not persisted in
+    # the hit row today; future schema bump can swap this to dicts.
+    reasons: list[str]
+    judge_status: Optional[str] = None
+    judge_confidence: Optional[float] = None
+    judge_reason: Optional[str] = None
+    item: dict = Field(default_factory=dict)
+    push_history: list[dict] = Field(default_factory=list)
+    feedback: list[dict] = Field(default_factory=list)
+
+
+class HitFeedbackRequest(BaseModel):
+    label: str
+    note: Optional[str] = None
+
+
+class HitFeedbackResponse(BaseModel):
+    hit_id: int
+    user: str
+    label: str
+    note: Optional[str] = None
+    created_at: Optional[str] = None
+
+
+@router.get("/hits/{hit_id}", response_model=HitDetail)
+def get_hit_detail(
+    hit_id: int,
+    request: Request,
+    user: User = Depends(_read_dep),
+):
+    assembly = _get_assembly(request)
+    detail = assembly.store().get_hit_detail(hit_id)
+    if detail is None:
+        raise HTTPException(status_code=404, detail=f"Hit {hit_id} not found")
+    detail["item"] = {
+        "topic_id": detail["topic_id"],
+        "source_key": detail["source_key"],
+        "title": detail["title"],
+        "url": detail["url"],
+        "author": detail["author"],
+        "excerpt": detail["excerpt"],
+    }
+    push_log = getattr(request.app.state, "push_log", None)
+    if push_log is not None:
+        detail["push_history"] = [
+            entry.__dict__ for entry in push_log.list_recent(limit=50)
+            if entry.hit_id == hit_id
+        ]
+    detail["feedback"] = assembly.store().list_hit_feedback(hit_id)
+    return HitDetail(**detail)
+
+
+@router.post("/hits/{hit_id}/feedback", response_model=HitFeedbackResponse)
+def post_hit_feedback(
+    hit_id: int,
+    body: HitFeedbackRequest,
+    request: Request,
+    user: User = Depends(_write_dep),
+):
+    if body.label not in ("good", "bad"):
+        raise HTTPException(status_code=422, detail="label must be 'good' or 'bad'")
+    assembly = _get_assembly(request)
+    store = assembly.store()
+    if store.get_hit_detail(hit_id) is None:
+        raise HTTPException(status_code=404, detail=f"Hit {hit_id} not found")
+    try:
+        row = store.upsert_hit_feedback(
+            hit_id=hit_id, user=user.username, label=body.label, note=body.note,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return HitFeedbackResponse(**row)
+
+
+@router.get("/hits/{hit_id}/feedback", response_model=list[HitFeedbackResponse])
+def get_hit_feedback(
+    hit_id: int,
+    request: Request,
+    user: User = Depends(_read_dep),
+):
+    assembly = _get_assembly(request)
+    return [HitFeedbackResponse(**f) for f in assembly.store().list_hit_feedback(hit_id)]
+
+
+@router.post("/hits/{hit_id}/skip", status_code=200)
+def skip_hit(
+    hit_id: int,
+    request: Request,
+    user: User = Depends(_write_dep),
+):
+    assembly = _get_assembly(request)
+    ok = assembly.store().mark_hit_skipped(hit_id)
+    if not ok:
+        raise HTTPException(status_code=404, detail=f"Hit {hit_id} not found")
+    return {"id": hit_id, "status": "skipped"}
+
+
+@router.post("/hits/{hit_id}/repush", status_code=200)
+def repush_hit(
+    hit_id: int,
+    request: Request,
+    user: User = Depends(_write_dep),
+):
+    assembly = _get_assembly(request)
+    ok = assembly.store().mark_hit_pending(hit_id)
+    if not ok:
+        raise HTTPException(status_code=404, detail=f"Hit {hit_id} not found")
+    return {"id": hit_id, "status": "pending"}
+
 
 @router.get("/logs", response_model=list[LogEntry])
 def list_logs(

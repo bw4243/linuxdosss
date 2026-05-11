@@ -1,0 +1,4 @@
+{"file": ".trellis/spec/backend/database-guidelines.md", "reason": "watch_hits 加列 + web_admin_hit_feedback 新表设计。"}
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "新 endpoint + 测试覆盖。"}
+{"file": ".trellis/spec/guides/cross-layer-thinking-guide.md", "reason": "judge_status 写入跨 content_watch ↔ store；feedback 在 web_admin 层。"}
+{"file": ".trellis/tasks/05-11-watch-admin-extensions-phase1/prd.md", "reason": "父 prd 子任务 #4 的范围。"}

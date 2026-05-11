@@ -1,0 +1,2 @@
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "AC1–AC7 验收 + RBAC + LLM judge 写入路径回归。"}
+{"file": ".trellis/tasks/05-11-hit-details-and-feedback/prd.md", "reason": "本任务 AC 是 check 阶段的标尺。"}

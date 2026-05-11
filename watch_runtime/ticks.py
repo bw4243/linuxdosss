@@ -137,37 +137,36 @@ async def run_scan_tick(
 
             # Phase C: batch LLM judge (NEW/REFRESH only)
             sem_judge = runtime.get("semantic_judge")
+            sem_verdicts: dict = {}
             if sem_judge is not None and dedup_hit_pairs:
                 batch_size = max(
                     1, int(runtime["watch_settings"].llm_batch_size)
                 )
-                sem_verdicts: dict = {}
                 for chunk_start in range(0, len(dedup_hit_pairs), batch_size):
                     chunk = dedup_hit_pairs[chunk_start : chunk_start + batch_size]
                     batch_input = [
                         (h.item, h.content, h.second_pass) for h, _ in chunk
                     ]
                     sem_verdicts.update(await sem_judge.batch_judge(batch_input))
-                approved_pairs: list = []
                 for hit, verdicts in dedup_hit_pairs:
                     sv = sem_verdicts.get(hit.item.topic_id)
-                    if sv is not None and sv.approved:
-                        approved_pairs.append((hit, verdicts))
-                    else:
+                    if sv is not None and not sv.approved:
                         reason = sv.reason if sv is not None else "no verdict"
                         logger.info(
                             "watch scan: topic %s rejected by LLM (%s)",
                             hit.item.topic_id,
                             reason,
                         )
-                        for v in verdicts:
-                            runtime["dedup"].register(v)
-                dedup_hit_pairs = approved_pairs
 
             # Phase D: persist + dispatch
             for enriched_hit, verdicts in dedup_hit_pairs:
                 reasons = tuple(reason_lines(enriched_hit.second_pass))
                 item_id = store.upsert_item(enriched_hit.item)
+                semantic_verdict = sem_verdicts.get(enriched_hit.item.topic_id)
+                semantic_approved = (
+                    semantic_verdict is None or bool(semantic_verdict.approved)
+                )
+                hit_status = "pending" if semantic_approved else "skipped"
                 hit_count += len(verdicts)
                 for verdict in verdicts:
                     hit_id = store.record_hit(
@@ -175,8 +174,16 @@ async def run_scan_tick(
                         item_id=item_id,
                         score=enriched_hit.second_pass.total_score,
                         reasons=reasons,
+                        status=hit_status,
                     )
-                    if should_dispatch(verdict):
+                    if semantic_verdict is not None:
+                        store.set_hit_judge_status(
+                            hit_id,
+                            status=_semantic_status(semantic_verdict),
+                            confidence=semantic_verdict.confidence,
+                            reason=semantic_verdict.reason,
+                        )
+                    if semantic_approved and should_dispatch(verdict):
                         outcome = runtime["push_strategy"].dispatch_one(
                             hit_id=hit_id,
                             item=enriched_hit.item,
@@ -184,6 +191,13 @@ async def run_scan_tick(
                             reasons=reasons,
                         )
                         notify_count += outcome.total_pushed
+                    elif not semantic_approved:
+                        logger.debug(
+                            "watch scan: skipped LLM-rejected topic_id=%s rule=%s key=%s",
+                            enriched_hit.item.topic_id,
+                            verdict.rule.name,
+                            verdict.dedup_key,
+                        )
                     else:
                         logger.debug(
                             "watch scan: suppressed duplicate topic_id=%s rule=%s key=%s",
@@ -253,6 +267,21 @@ async def run_scan_tick(
 
     if errors:
         raise RuntimeError("; ".join(errors))
+
+
+def _semantic_status(verdict: Any) -> str:
+    reason = (getattr(verdict, "reason", "") or "").lower()
+    if "no content" in reason or "no full content" in reason:
+        return "skipped_no_content"
+    if "unavailable" in reason or "fail-open" in reason:
+        if "timeout" in reason:
+            return "fail_open_timeout"
+        if "parse" in reason or "json" in reason:
+            return "fail_open_parse"
+        if "api" in reason or "http" in reason:
+            return "fail_open_api_error"
+        return "fail_open_unknown"
+    return "approved" if bool(getattr(verdict, "approved", False)) else "rejected"
 
 
 def run_push_tick(
