@@ -223,6 +223,17 @@ def _build_registry() -> Dict[str, SettingDescriptor]:
                           "WEB_UI_DOMAIN", "http://localhost:8080"),
         SettingDescriptor("WEB_UI_PORT", "int",
                           "WEB_UI_PORT", 8080),
+        # --- Extra notify channels -------------------------------------------
+        SettingDescriptor("TELEGRAM_BOT_TOKEN", "str",
+                          "TELEGRAM_BOT_TOKEN", "", sensitive=True),
+        SettingDescriptor("TELEGRAM_CHAT_ID", "str",
+                          "TELEGRAM_CHAT_ID", ""),
+        SettingDescriptor("DISCORD_WEBHOOK_URL", "str",
+                          "DISCORD_WEBHOOK_URL", "", sensitive=True),
+        SettingDescriptor("BARK_SERVER_URL", "str",
+                          "BARK_SERVER_URL", ""),
+        SettingDescriptor("BARK_DEVICE_KEY", "str",
+                          "BARK_DEVICE_KEY", "", sensitive=True),
     ]
     return {d.key: d for d in items}
 

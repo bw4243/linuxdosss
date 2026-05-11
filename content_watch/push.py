@@ -169,6 +169,7 @@ class PushStrategy:
         item: WatchItem,
         score: float,
         reasons: Sequence[str],
+        notify_channels: Sequence[str] = (),
     ) -> DispatchOutcome:
         """Single-hit fast path used when the runner already holds the data.
 
@@ -184,7 +185,8 @@ class PushStrategy:
         )
         if score >= self._settings.instant_push_score_threshold:
             payload = render_instant_payload(self._to_summary(ph))
-            result = self._notifier.notify(payload)
+            channel_filter = set(notify_channels) if notify_channels else None
+            result = self._notifier.notify(payload, channel_filter=channel_filter)
             self._record_push_result(hit_ids=(hit_id,), payload_title=payload.title, result=result)
             if result.delivered_count > 0:
                 outcome.instant_pushed = 1

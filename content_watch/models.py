@@ -69,6 +69,7 @@ class WatchRule:
     author_blacklist: tuple[str, ...] = ()
     threshold: float = 1.0
     weight: float = 1.0
+    notify_channels: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         _require_non_empty(self.name, "WatchRule.name")
@@ -82,6 +83,7 @@ class WatchRule:
             "exclude_keywords",
             "regex_patterns",
             "author_blacklist",
+            "notify_channels",
         ):
             value = getattr(self, tup_name)
             if not isinstance(value, tuple):

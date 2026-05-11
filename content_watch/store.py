@@ -257,6 +257,7 @@ class WatchStore:
               threshold REAL NOT NULL DEFAULT 1.0,
               weight REAL NOT NULL DEFAULT 1.0,
               rule_hash TEXT NOT NULL,
+              notify_channels TEXT NOT NULL DEFAULT '[]',
               created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
               updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
             );
@@ -366,8 +367,8 @@ class WatchStore:
                 INSERT INTO watch_rules
                   (name, enabled, source_expr, include_keywords, exclude_keywords,
                    regex_patterns, author_blacklist, threshold, weight, rule_hash,
-                   created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                   notify_channels, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(name) DO UPDATE SET
                     enabled=excluded.enabled,
                     source_expr=excluded.source_expr,
@@ -378,6 +379,7 @@ class WatchStore:
                     threshold=excluded.threshold,
                     weight=excluded.weight,
                     rule_hash=excluded.rule_hash,
+                    notify_channels=excluded.notify_channels,
                     updated_at=excluded.updated_at
                 """,
                 (
@@ -391,6 +393,7 @@ class WatchStore:
                     rule.threshold,
                     rule.weight,
                     rule_hash,
+                    _json_list(rule.notify_channels),
                     now,
                     now,
                 ),
@@ -556,6 +559,7 @@ class WatchStore:
 
     @staticmethod
     def _row_to_rule(row: sqlite3.Row) -> WatchRule:
+        notify_channels_raw = row["notify_channels"] if "notify_channels" in row.keys() else "[]"
         return WatchRule(
             name=row["name"],
             enabled=bool(row["enabled"]),
@@ -566,6 +570,7 @@ class WatchStore:
             author_blacklist=_from_json_list(row["author_blacklist"]),
             threshold=float(row["threshold"]),
             weight=float(row["weight"]),
+            notify_channels=_from_json_list(notify_channels_raw or "[]"),
         )
 
     @staticmethod

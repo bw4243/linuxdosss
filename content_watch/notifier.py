@@ -426,6 +426,94 @@ class EmailChannel(NotifyChannel):
 
 
 # ---------------------------------------------------------------------------
+# Extra channels (urllib-based, no new deps)
+# ---------------------------------------------------------------------------
+
+
+def _urllib_post_json(url: str, body: Dict[str, Any], *, headers: Optional[Dict[str, str]] = None) -> int:
+    """POST JSON using urllib.request — shared by Telegram/Discord/Bark."""
+    import urllib.request
+
+    data = json.dumps(body, ensure_ascii=False).encode()
+    req = urllib.request.Request(url, data=data, method="POST")
+    req.add_header("Content-Type", "application/json")
+    for k, v in (headers or {}).items():
+        req.add_header(k, v)
+    with urllib.request.urlopen(req, timeout=10) as resp:
+        return int(resp.status)
+
+
+class TelegramChannel(NotifyChannel):
+    """Telegram Bot API push."""
+
+    name = "telegram"
+
+    def __init__(self, bot_token: str, chat_id: str) -> None:
+        self._bot_token = (bot_token or "").strip()
+        self._chat_id = (chat_id or "").strip()
+
+    def is_available(self) -> bool:
+        return bool(self._bot_token and self._chat_id)
+
+    def send(self, payload: NotifyPayload) -> None:
+        url = f"https://api.telegram.org/bot{self._bot_token}/sendMessage"
+        text = f"{payload.title}\n{payload.body}"
+        if payload.url:
+            text += f"\n{payload.url}"
+        body = {"chat_id": self._chat_id, "text": text, "parse_mode": "HTML"}
+        status = _urllib_post_json(url, body)
+        if status >= 400:
+            raise NotifierTransportError(f"telegram HTTP {status}")
+
+
+class DiscordChannel(NotifyChannel):
+    """Discord webhook push."""
+
+    name = "discord"
+
+    def __init__(self, webhook_url: str) -> None:
+        self._webhook_url = (webhook_url or "").strip()
+
+    def is_available(self) -> bool:
+        return bool(self._webhook_url)
+
+    def send(self, payload: NotifyPayload) -> None:
+        content = f"**{payload.title}**\n{payload.body}"
+        if payload.url:
+            content += f"\n{payload.url}"
+        body = {"content": content}
+        status = _urllib_post_json(self._webhook_url, body)
+        if status >= 400:
+            raise NotifierTransportError(f"discord HTTP {status}")
+
+
+class BarkChannel(NotifyChannel):
+    """Bark (iOS) push."""
+
+    name = "bark"
+
+    def __init__(self, server_url: str, device_key: str) -> None:
+        self._server_url = (server_url or "").strip().rstrip("/")
+        self._device_key = (device_key or "").strip()
+
+    def is_available(self) -> bool:
+        return bool(self._server_url and self._device_key)
+
+    def send(self, payload: NotifyPayload) -> None:
+        import urllib.parse
+
+        url = f"{self._server_url}/{self._device_key}/{urllib.parse.quote(payload.title)}/{urllib.parse.quote(payload.body)}"
+        if payload.url:
+            url += f"?url={urllib.parse.quote(payload.url, safe='')}"
+        import urllib.request
+
+        req = urllib.request.Request(url, method="GET")
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            if resp.status >= 400:
+                raise NotifierTransportError(f"bark HTTP {resp.status}")
+
+
+# ---------------------------------------------------------------------------
 # Errors / orchestration
 # ---------------------------------------------------------------------------
 
@@ -492,9 +580,11 @@ class Notifier:
         """Replace channel instances used by subsequent notifications."""
         self._channels = list(channels)
 
-    def notify(self, payload: NotifyPayload) -> NotifyResult:
+    def notify(self, payload: NotifyPayload, *, channel_filter: Optional[set] = None) -> NotifyResult:
         result = NotifyResult()
         for channel in self._channels:
+            if channel_filter and channel.name not in channel_filter:
+                continue
             outcome = self._send_one(channel, payload)
             result.outcomes.append(outcome)
         if result.attempted_count and not result.delivered_count:
@@ -625,11 +715,28 @@ def build_channels_from_settings(
         )
     )
 
+    # --- Extra channels (configured via settings attrs) ---
+    telegram_token = getattr(publisher, "telegram_bot_token", "") or ""
+    telegram_chat = getattr(publisher, "telegram_chat_id", "") or ""
+    if telegram_token or telegram_chat:
+        channels.append(TelegramChannel(bot_token=telegram_token, chat_id=telegram_chat))
+
+    discord_url = getattr(publisher, "discord_webhook_url", "") or ""
+    if discord_url:
+        channels.append(DiscordChannel(webhook_url=discord_url))
+
+    bark_server = getattr(publisher, "bark_server_url", "") or ""
+    bark_key = getattr(publisher, "bark_device_key", "") or ""
+    if bark_server or bark_key:
+        channels.append(BarkChannel(server_url=bark_server, device_key=bark_key))
+
     return channels
 
 
 __all__ = [
+    "BarkChannel",
     "ChannelOutcome",
+    "DiscordChannel",
     "EmailChannel",
     "HitSummary",
     "Notifier",
@@ -637,6 +744,7 @@ __all__ = [
     "NotifyChannel",
     "NotifyPayload",
     "NotifyResult",
+    "TelegramChannel",
     "WebhookChannel",
     "WecomAppChannel",
     "build_channels_from_settings",
