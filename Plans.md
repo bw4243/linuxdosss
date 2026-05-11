@@ -84,7 +84,7 @@ watch 子系统的特性约束（不要在后续工作中破坏）：
   umbrella `.trellis/tasks/05-11-watch-admin-phase3-longterm/`；按 Wave A→B→C→(G1 gate)→D 顺序推进 10 项。
   Wave A—安全与数据驱动质量：
   - A1 `phase3-jwt-refresh-sessions` — cc:完了 [911a88f]
-  - A2 `phase3-feedback-auto-tune` — cc:TODO
+  - A2 `phase3-feedback-auto-tune` — cc:完了 [b2672bc]
   - A3 `phase3-rule-recommendation` — cc:TODO
 
   Wave B—实验与智能匹配：
