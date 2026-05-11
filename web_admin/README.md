@@ -126,10 +126,12 @@ venv312\Scripts\python.exe -m web_admin.main
 ## 动态配置、LLM 与 Notifier 管理
 
 - `web_admin_setting` 保存运行时 override；读取顺序为 **DB > env > default**。
-- watch runtime 通过 `SettingsService` 构造 `AppSettings` 快照；修改 watch / LLM / publisher 配置会重建 runtime，运行中服务会自动重启以应用新配置。
+- watch runtime 通过 `SettingsService` 构造 `AppSettings` 快照；修改 watch / LLM / publisher 配置会热更新到已构造的 scanner / pipeline / dedup / push / semantic judge / notifier。调度和监控源仍沿用现有重建/重启机制。
 - LLM judge telemetry 写入 `web_admin_llm_telemetry`，包括 backend、model、token usage、latency、success、error_kind、batch_size。
 - Notifier 测试推送与真实 watch 推送都会写入 `web_admin_push_log`；查询首选 `/watch/push/log`，`/admin/push-log` 保留为兼容别名。
-- `web_admin_audit_log` 记录所有非只读 `/watch/*`、`/admin/*`、`/auth/login` 请求，包含 user、action、target、payload、before、after、status_code、request_id；敏感字段在入库前 mask。
+- `WECOM_AGENT_ID=0` 会被视为未配置（运行时映射为 `None`），企业微信自建应用推送必须填写真实 agent id 才会发送。
+- `web_admin_audit_log` 记录所有非只读 `/watch/*`、`/admin/*`、`/auth/login` 请求，包含 user、action、target、payload、status_code、request_id；敏感字段在入库前 mask。审计写入通过进程内队列异步落 SQLite，降低写请求尾延迟。
+- Audit log 当前**不记录 before/after 快照**。这是 Phase 2 明确保留的长期 trade-off：避免每个写请求额外读取/序列化业务对象；如需深度差异记录，应作为独立任务按路由逐项设计。
 
 ### 系统
 

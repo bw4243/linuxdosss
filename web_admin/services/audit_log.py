@@ -9,7 +9,10 @@ also excluded.
 from __future__ import annotations
 
 import logging
+import queue
 import sqlite3
+import threading
+import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import List, Optional
@@ -33,6 +36,22 @@ class AuditRow:
     status_code: int
     payload: Optional[str]
     request_id: Optional[str]
+
+
+@dataclass(frozen=True)
+class AuditRecord:
+    user: Optional[str]
+    role: Optional[str]
+    method: str
+    path: str
+    target_kind: Optional[str]
+    target_id: Optional[str]
+    action: Optional[str]
+    status_code: int
+    before: Optional[str] = None
+    after: Optional[str] = None
+    payload: Optional[str] = None
+    request_id: Optional[str] = None
 
 
 class AuditLog:
@@ -149,4 +168,184 @@ class AuditLog:
         ]
 
 
-__all__ = ["AuditLog", "AuditRow"]
+class AuditLogQueue:
+    """In-process async writer for audit rows.
+
+    ``record`` only enqueues an immutable row and returns; the worker
+    thread owns the blocking SQLite insert.  ``query`` drains first so
+    tests and the admin UI can read their own recent writes
+    deterministically without making write requests wait on SQLite.
+    """
+
+    def __init__(
+        self,
+        sink: AuditLog,
+        *,
+        maxsize: int = 1000,
+        poll_interval_seconds: float = 0.01,
+    ) -> None:
+        self._sink = sink
+        self._queue: queue.Queue[AuditRecord | None] = queue.Queue(maxsize=maxsize)
+        self._poll_interval_seconds = poll_interval_seconds
+        self._lock = threading.Lock()
+        self._worker: Optional[threading.Thread] = None
+        self._closed = False
+
+    def start(self) -> None:
+        with self._lock:
+            if self._worker is not None and self._worker.is_alive():
+                return
+            self._closed = False
+            self._worker = threading.Thread(
+                target=self._run,
+                name="web-admin-audit-log",
+                daemon=True,
+            )
+            self._worker.start()
+
+    def record(
+        self,
+        *,
+        user: Optional[str],
+        role: Optional[str],
+        method: str,
+        path: str,
+        target_kind: Optional[str],
+        target_id: Optional[str],
+        action: Optional[str],
+        status_code: int,
+        before: Optional[str] = None,
+        after: Optional[str] = None,
+        payload: Optional[str] = None,
+        request_id: Optional[str] = None,
+    ) -> None:
+        record = AuditRecord(
+            user=user,
+            role=role,
+            method=method,
+            path=path,
+            target_kind=target_kind,
+            target_id=target_id,
+            action=action,
+            status_code=int(status_code),
+            before=before,
+            after=after,
+            payload=payload,
+            request_id=request_id,
+        )
+        with self._lock:
+            if self._closed:
+                logger.warning("AuditLogQueue: dropping record after shutdown")
+                return
+            try:
+                self._queue.put_nowait(record)
+            except queue.Full:
+                logger.warning("AuditLogQueue: queue full; dropping audit record path=%s", path)
+
+    def query(
+        self,
+        *,
+        user: Optional[str] = None,
+        target_kind: Optional[str] = None,
+        action: Optional[str] = None,
+        since: Optional[str] = None,
+        until: Optional[str] = None,
+        limit: int = 100,
+    ) -> List[AuditRow]:
+        self.drain(timeout=2.0)
+        return self._sink.query(
+            user=user,
+            target_kind=target_kind,
+            action=action,
+            since=since,
+            until=until,
+            limit=limit,
+        )
+
+    def drain(self, *, timeout: Optional[float] = 5.0) -> bool:
+        """Best-effort wait until all currently queued records are written."""
+        worker = self._worker
+        if worker is None or not worker.is_alive():
+            self._drain_synchronously()
+            return True
+
+        deadline = None if timeout is None else time.monotonic() + timeout
+        while self._unfinished_count() > 0:
+            if deadline is not None and time.monotonic() >= deadline:
+                return False
+            time.sleep(self._poll_interval_seconds)
+        return True
+
+    def shutdown(self, *, timeout: Optional[float] = 5.0) -> bool:
+        with self._lock:
+            worker = self._worker
+            if worker is None or not worker.is_alive():
+                self._closed = True
+                self._drain_synchronously()
+                self._worker = None
+                return True
+            self._closed = True
+
+        try:
+            if timeout is None:
+                self._queue.put(None)
+            else:
+                self._queue.put(None, timeout=max(0.0, timeout))
+        except queue.Full:
+            logger.warning("AuditLogQueue: shutdown sentinel enqueue timed out")
+            return False
+
+        worker.join(timeout=timeout)
+        if worker.is_alive():
+            return False
+        self._drain_synchronously()
+        with self._lock:
+            if self._worker is worker:
+                self._worker = None
+        return True
+
+    def _run(self) -> None:
+        while True:
+            record = self._queue.get()
+            try:
+                if record is None:
+                    return
+                self._write(record)
+            except Exception:  # noqa: BLE001 - audit must not crash process
+                logger.exception("AuditLogQueue: worker failed")
+            finally:
+                self._queue.task_done()
+
+    def _write(self, record: AuditRecord) -> None:
+        self._sink.record(
+            user=record.user,
+            role=record.role,
+            method=record.method,
+            path=record.path,
+            target_kind=record.target_kind,
+            target_id=record.target_id,
+            action=record.action,
+            status_code=record.status_code,
+            before=record.before,
+            after=record.after,
+            payload=record.payload,
+            request_id=record.request_id,
+        )
+
+    def _drain_synchronously(self) -> None:
+        while True:
+            try:
+                record = self._queue.get_nowait()
+            except queue.Empty:
+                return
+            try:
+                if record is not None:
+                    self._write(record)
+            finally:
+                self._queue.task_done()
+
+    def _unfinished_count(self) -> int:
+        return int(getattr(self._queue, "unfinished_tasks", 0))
+
+
+__all__ = ["AuditLog", "AuditLogQueue", "AuditRecord", "AuditRow"]

@@ -16,7 +16,7 @@ from pydantic import BaseModel
 
 from ..auth.dependencies import require_role
 from ..auth.models import Role, User
-from ..services.audit_log import AuditLog
+from ..services.audit_log import AuditLog, AuditLogQueue
 from ..services.llm_telemetry import LLMTelemetry
 from ..services.notifier_service import NotifierService
 from ..services.push_log import PushLog
@@ -576,7 +576,7 @@ def get_push_log(
 # ---------------------------------------------------------------------------
 
 
-def _get_audit_log(request: Request) -> AuditLog:
+def _get_audit_log(request: Request) -> AuditLog | AuditLogQueue:
     log = getattr(request.app.state, "audit_log", None)
     if log is None:
         raise HTTPException(status_code=503, detail="Audit log not initialized")

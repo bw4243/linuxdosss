@@ -1,7 +1,7 @@
 """Audit middleware.
 
 Captures non-readonly requests against ``/admin/*`` and ``/watch/*``
-and persists them to :class:`web_admin.services.audit_log.AuditLog`.
+and enqueues them for :class:`web_admin.services.audit_log.AuditLogQueue`.
 
 The middleware intentionally does **not** attempt to compute
 ``before / after`` snapshots — that would require running every
@@ -24,14 +24,13 @@ import json
 import logging
 import re
 import uuid
-from dataclasses import asdict, is_dataclass
 from typing import Awaitable, Callable, Optional
 
 from fastapi import Request, Response
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.types import ASGIApp
 
-from ..services.audit_log import AuditLog
+from ..services.audit_log import AuditLog, AuditLogQueue
 
 logger = logging.getLogger(__name__)
 
@@ -60,7 +59,7 @@ _LIFECYCLE_TARGET = re.compile(r"^/watch/(start|stop|restart|scan-now)$")
 
 
 class AuditMiddleware(BaseHTTPMiddleware):
-    def __init__(self, app: ASGIApp, audit_log: AuditLog) -> None:
+    def __init__(self, app: ASGIApp, audit_log: AuditLog | AuditLogQueue) -> None:
         super().__init__(app)
         self._audit_log = audit_log
 
@@ -89,7 +88,6 @@ class AuditMiddleware(BaseHTTPMiddleware):
         request_id = str(uuid.uuid4())
         request.state.request_id = request_id
         target_kind, target_id, action = self._classify(path, method)
-        before = self._snapshot(request, path, body, after=False)
 
         async def _replay() -> dict:
             return {"type": "http.request", "body": body, "more_body": False}
@@ -101,8 +99,6 @@ class AuditMiddleware(BaseHTTPMiddleware):
 
         response = await call_next(request)
 
-        after = self._snapshot(request, path, body, after=True)
-
         try:
             self._audit_log.record(
                 user=user,
@@ -113,8 +109,8 @@ class AuditMiddleware(BaseHTTPMiddleware):
                 target_id=target_id,
                 action=action,
                 status_code=response.status_code,
-                before=before,
-                after=after if response.status_code < 500 else None,
+                before=None,
+                after=None,
                 payload=payload_excerpt,
                 request_id=request_id,
             )
@@ -193,72 +189,6 @@ class AuditMiddleware(BaseHTTPMiddleware):
         return masked
 
     @staticmethod
-    def _snapshot(request: Request, path: str, body: bytes, *, after: bool) -> Optional[str]:
-        try:
-            obj = AuditMiddleware._snapshot_object(request, path, body, after=after)
-            if obj is None:
-                return None
-            text = json.dumps(obj, ensure_ascii=False, default=str)
-            if len(text) > _PAYLOAD_MAX:
-                return text[:_PAYLOAD_MAX] + "[truncated]"
-            return text
-        except Exception:  # noqa: BLE001
-            logger.debug("Audit middleware: snapshot failed", exc_info=True)
-            return None
-
-    @staticmethod
-    def _snapshot_object(request: Request, path: str, body: bytes, *, after: bool):
-        app = request.app
-        if path.startswith("/watch/rules"):
-            m = _RULE_TARGET.match(path)
-            name = m.group(1) if m else None
-            if after and request.method.upper() == "DELETE":
-                return None
-            store = getattr(getattr(app.state, "watch_assembly", None), "store", lambda: None)()
-            if _is_mock(store):
-                return None
-            if path == "/watch/rules" and request.method.upper() == "POST":
-                payload = _json_body(body)
-                name = payload.get("name") if isinstance(payload, dict) else None
-            elif after and request.method.upper() == "PATCH":
-                payload = _json_body(body)
-                if isinstance(payload, dict) and payload.get("new_name"):
-                    name = str(payload["new_name"])
-            if not name or store is None:
-                return None
-            rule = store.get_rule_by_name(str(name))
-            return _jsonable(rule)
-        if path == "/watch/schedule":
-            assembly = getattr(app.state, "watch_assembly", None)
-            return _jsonable(assembly.schedule_load().schedule) if assembly else None
-        if path == "/watch/sources":
-            assembly = getattr(app.state, "watch_assembly", None)
-            return {"raw": getattr(assembly.config, "sources_raw_override", None)} if assembly else None
-        m = _HIT_TARGET.match(path)
-        if m:
-            assembly = getattr(app.state, "watch_assembly", None)
-            return assembly.store().get_hit_detail(int(m.group(1))) if assembly else None
-        m = _SETTINGS_TARGET.match(path)
-        if m:
-            service = getattr(app.state, "settings", None)
-            if service is None:
-                return None
-            resolved = service.get_resolved(m.group(1))
-            value = "****" if resolved.sensitive else resolved.value
-            return {"key": resolved.key, "value": value, "source": resolved.source}
-        m = _NOTIFIER_TARGET.match(path)
-        if m:
-            svc = getattr(app.state, "notifier_service", None)
-            if svc is None:
-                return None
-            channel = m.group(1)
-            return next(
-                (status.__dict__ for status in svc.status() if status.name == channel),
-                None,
-            )
-        return None
-
-    @staticmethod
     def _classify(path: str, method: str) -> tuple[Optional[str], Optional[str], Optional[str]]:
         """Best-effort tagging — ``(target_kind, target_id, action)``.
 
@@ -335,31 +265,4 @@ class AuditMiddleware(BaseHTTPMiddleware):
             return "rules", None, "import"
 
         return None, None, method.lower()
-
-
-def _json_body(body: bytes):
-    if not body:
-        return None
-    try:
-        return json.loads(body.decode("utf-8", errors="replace"))
-    except Exception:  # noqa: BLE001
-        return None
-
-
-def _jsonable(value):
-    if value is None:
-        return None
-    if is_dataclass(value):
-        return asdict(value)
-    if isinstance(value, dict):
-        return value
-    if hasattr(value, "__dict__"):
-        return dict(value.__dict__)
-    return value
-
-
-def _is_mock(value) -> bool:
-    return type(value).__module__.startswith("unittest.mock")
-
-
 __all__ = ["AuditMiddleware"]

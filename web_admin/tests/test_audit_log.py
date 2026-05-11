@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 
 from web_admin.app import create_app
 from web_admin.config import WebAdminConfig
+from web_admin.services.audit_log import AuditLogQueue
 
 
 @pytest.fixture
@@ -81,10 +82,9 @@ class TestAuditMiddleware:
         assert latest["role"] == "admin"
         assert latest["status_code"] == 200
         assert "48" in (latest["payload"] or "")
-        assert latest["before"] is not None
-        assert latest["after"] is not None
-        assert '"source": "default"' in latest["before"]
-        assert '"source": "db"' in latest["after"]
+        # Phase 2 keeps audit lightweight: no before/after snapshots.
+        assert latest["before"] is None
+        assert latest["after"] is None
 
     def test_password_masked_in_payload(self, client, admin_token):
         # Login attempt body contains "password" → middleware should mask
@@ -146,3 +146,81 @@ class TestAuditLogQuery:
             )
         rows = _audit_rows(client, admin_token, limit=2)
         assert len(rows) <= 2
+
+
+class TestAuditLogQueue:
+    def test_record_only_enqueues_until_drain(self):
+        class Sink:
+            def __init__(self):
+                self.records = []
+
+            def record(self, **kwargs):
+                self.records.append(kwargs)
+
+        sink = Sink()
+        queue = AuditLogQueue(sink)  # type: ignore[arg-type]
+        queue.record(
+            user="admin",
+            role="admin",
+            method="PUT",
+            path="/admin/settings/X",
+            target_kind="setting",
+            target_id="X",
+            action="put",
+            status_code=200,
+            payload='{"value":"****"}',
+            request_id="rid",
+        )
+
+        assert sink.records == []
+        assert queue.drain()
+        assert sink.records[0]["request_id"] == "rid"
+
+    def test_shutdown_flushes_worker_queue(self):
+        class Sink:
+            def __init__(self):
+                self.records = []
+
+            def record(self, **kwargs):
+                self.records.append(kwargs)
+
+        sink = Sink()
+        queue = AuditLogQueue(sink)  # type: ignore[arg-type]
+        queue.start()
+        queue.record(
+            user=None,
+            role=None,
+            method="POST",
+            path="/auth/login",
+            target_kind="auth",
+            target_id=None,
+            action="login",
+            status_code=401,
+        )
+
+        assert queue.shutdown()
+        assert len(sink.records) == 1
+
+    def test_shutdown_flushes_without_worker(self):
+        class Sink:
+            def __init__(self):
+                self.records = []
+
+            def record(self, **kwargs):
+                self.records.append(kwargs)
+
+        sink = Sink()
+        queue = AuditLogQueue(sink)  # type: ignore[arg-type]
+        queue.record(
+            user="admin",
+            role="admin",
+            method="PUT",
+            path="/admin/settings/X",
+            target_kind="setting",
+            target_id="X",
+            action="put",
+            status_code=200,
+        )
+
+        assert queue.shutdown()
+        assert len(sink.records) == 1
