@@ -90,13 +90,14 @@ class TestMetrics:
         assert resp.headers["content-type"].startswith("text/plain")
         text = resp.text
         lines = text.strip().split("\n")
-        assert len(lines) == 7
-        # Each line is "metric_name value"
+        assert len(lines) >= 7
+        # Each line is "metric_name value" or "metric_name{labels} value"
         for line in lines:
-            parts = line.split(" ")
-            assert len(parts) == 2
+            # Split on last space to handle labels with spaces
+            idx = line.rfind(" ")
+            assert idx > 0
             # value should be numeric
-            float(parts[1])
+            float(line[idx + 1:])
 
     def test_metrics_is_public(self, client):
         # No auth required

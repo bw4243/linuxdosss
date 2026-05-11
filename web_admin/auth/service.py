@@ -36,6 +36,18 @@ def get_user_by_username(db_path: str, username: str) -> User | None:
     return _row_to_user(row) if row else None
 
 
+def get_user_token_version(db_path: str, username: str) -> int:
+    """Get the token_version for a user."""
+    conn = sqlite3.connect(db_path)
+    cur = conn.execute(
+        "SELECT token_version FROM users WHERE username = ?",
+        (username,),
+    )
+    row = cur.fetchone()
+    conn.close()
+    return int(row[0]) if row and row[0] is not None else 0
+
+
 def authenticate(db_path: str, username: str, password: str) -> User | None:
     """Authenticate user. Returns User if valid, None otherwise."""
     user = get_user_by_username(db_path, username)
@@ -85,28 +97,59 @@ def update_role(db_path: str, username: str, role: Role) -> bool:
 
 
 def update_password(db_path: str, username: str, new_password: str) -> bool:
-    """Update a user's password. Returns True if user existed."""
+    """Update a user's password and increment token_version + revoke sessions."""
     pw_hash = hash_password(new_password)
     conn = sqlite3.connect(db_path)
     cur = conn.execute(
-        "UPDATE users SET password_hash = ? WHERE username = ?", (pw_hash, username)
+        "UPDATE users SET password_hash = ?, token_version = token_version + 1 WHERE username = ?",
+        (pw_hash, username),
     )
     conn.commit()
     changed = cur.rowcount > 0
+    if changed:
+        # Revoke all sessions for this user
+        cur2 = conn.execute("SELECT id FROM users WHERE username = ?", (username,))
+        row = cur2.fetchone()
+        if row:
+            from .sessions import SessionStore
+            store = SessionStore(db_path)
+            store.revoke_all_user(row[0])
     conn.close()
     return changed
 
 
 def deactivate_user(db_path: str, username: str) -> bool:
-    """Deactivate a user. Returns True if user existed."""
+    """Deactivate a user and increment token_version + revoke sessions."""
     conn = sqlite3.connect(db_path)
     cur = conn.execute(
-        "UPDATE users SET is_active = 0 WHERE username = ?", (username,)
+        "UPDATE users SET is_active = 0, token_version = token_version + 1 WHERE username = ?",
+        (username,),
     )
     conn.commit()
     changed = cur.rowcount > 0
+    if changed:
+        cur2 = conn.execute("SELECT id FROM users WHERE username = ?", (username,))
+        row = cur2.fetchone()
+        if row:
+            from .sessions import SessionStore
+            store = SessionStore(db_path)
+            store.revoke_all_user(row[0])
     conn.close()
     return changed
+
+
+def increment_token_version(db_path: str, username: str) -> int:
+    """Increment token_version and return the new value."""
+    conn = sqlite3.connect(db_path)
+    conn.execute(
+        "UPDATE users SET token_version = token_version + 1 WHERE username = ?",
+        (username,),
+    )
+    conn.commit()
+    cur = conn.execute("SELECT token_version FROM users WHERE username = ?", (username,))
+    row = cur.fetchone()
+    conn.close()
+    return int(row[0]) if row else 0
 
 
 def seed_admin(config) -> None:

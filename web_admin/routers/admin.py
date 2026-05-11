@@ -823,3 +823,52 @@ def get_dashboard(request: Request, user: User = Depends(_read_dep)):
 
 
 __all__ = ["router"]
+
+
+# ---------------------------------------------------------------------------
+# Admin session management (#sessions)
+# ---------------------------------------------------------------------------
+
+from ..auth.sessions import SessionStore
+from ..auth import session_metrics as _session_metrics
+from ..auth.service import increment_token_version as _increment_tv
+
+
+class AdminSessionResponse(BaseModel):
+    id: str
+    device_label: Optional[str] = None
+    created_at: str
+    last_used_at: str
+    expires_at: str
+
+
+@router.get("/users/{username}/sessions", response_model=list[AdminSessionResponse])
+def admin_list_user_sessions(username: str, request: Request, user: User = Depends(_admin_dep)):
+    config = request.app.state.config
+    from ..auth.service import get_user_by_username
+    target = get_user_by_username(config.db_path, username)
+    if target is None:
+        raise HTTPException(status_code=404, detail="User not found")
+    store = SessionStore(config.db_path)
+    sessions = store.list_by_user(target.id, active_only=True)
+    return [
+        AdminSessionResponse(
+            id=s.id, device_label=s.device_label,
+            created_at=s.created_at, last_used_at=s.last_used_at, expires_at=s.expires_at,
+        )
+        for s in sessions
+    ]
+
+
+@router.post("/users/{username}/revoke-sessions")
+def admin_revoke_user_sessions(username: str, request: Request, user: User = Depends(_admin_dep)):
+    config = request.app.state.config
+    from ..auth.service import get_user_by_username
+    target = get_user_by_username(config.db_path, username)
+    if target is None:
+        raise HTTPException(status_code=404, detail="User not found")
+    store = SessionStore(config.db_path)
+    store.revoke_all_user(target.id)
+    _increment_tv(config.db_path, username)
+    _session_metrics.inc_sessions_revoked("admin_force")
+    return {"detail": f"All sessions revoked for {username}"}

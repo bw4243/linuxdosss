@@ -125,6 +125,48 @@ venv312\Scripts\python.exe -m web_admin.main
 | POST | `/admin/notifier/{channel}/test` | 发送测试推送并写入 push log | admin |
 | GET | `/admin/audit-log` | 查询写操作审计日志（支持 `user/action/target_kind/since/until/limit`） | admin |
 
+## Auth · JWT refresh + sessions
+
+### Feature Flag
+
+JWT refresh token 流程默认关闭，通过 `WEB_ADMIN_REFRESH_ENABLED=True`（settings 热更新）启用。关闭时所有行为与旧版完全兼容（单 access token，24h 过期）。
+
+### 相关 Settings
+
+| Key | 类型 | 默认值 | 说明 |
+|-----|------|--------|------|
+| `WEB_ADMIN_REFRESH_ENABLED` | bool | `False` | 启用 refresh token 流程 |
+| `WEB_ADMIN_ACCESS_TOKEN_EXPIRE_MINUTES` | int | `15` | Access token 有效期（分钟） |
+| `WEB_ADMIN_REFRESH_TOKEN_EXPIRE_DAYS` | int | `14` | Refresh token 有效期（天） |
+| `WEB_ADMIN_REFRESH_ROTATE` | bool | `True` | 每次 refresh 时轮换 token |
+| `WEB_ADMIN_TOKEN_REVOCATION_EPOCH` | int | `0` | 全局吊销计数器；iat < epoch 的 token 立即失效 |
+
+### 新端点
+
+| 方法 | 路径 | 说明 | 权限 |
+|------|------|------|------|
+| POST | `/auth/login` | 登录（flag on 时额外返回 session 元数据 + Set-Cookie） | 公开 |
+| POST | `/auth/refresh` | 用 refresh cookie 换新 access token | Cookie |
+| GET | `/auth/sessions` | 列出当前用户活跃 sessions | 已登录 |
+| DELETE | `/auth/sessions/{id}` | 吊销单个 session | 已登录 |
+| POST | `/auth/sessions/revoke-all` | 吊销自己所有 sessions + 递增 token_version | 已登录 |
+| GET | `/admin/users/{username}/sessions` | 查看指定用户 sessions | admin |
+| POST | `/admin/users/{username}/revoke-sessions` | 强制吊销指定用户所有 sessions | admin |
+
+### 安全机制
+
+- Refresh token 原始值仅通过 HttpOnly cookie 传输，DB 只存 SHA-256 hash。
+- **Reuse detection**：若已 revoked 的 refresh token 被再次使用，系统自动吊销该用户所有 sessions。
+- `token_version`：密码修改 / 停用 / revoke-all 时自增，旧 access token 立即失效（无需查 sessions 表）。
+- Access token 验证路径（`get_current_user`）不查 sessions 表，保持无状态高性能。
+
+### 向后兼容
+
+`WEB_ADMIN_REFRESH_ENABLED=False` 时：
+- `/auth/login` 返回与旧版相同的 `{access_token, token_type}` 响应
+- 不设置 cookie
+- 所有旧测试不受影响
+
 ## 动态配置、LLM 与 Notifier 管理
 
 - `web_admin_setting` 保存运行时 override；读取顺序为 **DB > env > default**。

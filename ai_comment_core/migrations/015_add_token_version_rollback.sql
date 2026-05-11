@@ -1,0 +1,6 @@
+-- Rollback for 015_add_token_version.sql.
+--
+-- SQLite cannot DROP COLUMN in older versions. The column is NOT NULL
+-- DEFAULT 0 so it coexists harmlessly with code that does not read it.
+-- This rollback is intentionally a no-op, consistent with the pattern
+-- established in 010_add_hit_judge_status_and_feedback_rollback.sql.

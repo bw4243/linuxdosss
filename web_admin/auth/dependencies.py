@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
+import sqlite3
 from typing import Callable
 
 from fastapi import Depends, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from .models import Role, User
-from .service import get_user_by_username
 from .tokens import decode_token
 
 _bearer = HTTPBearer(auto_error=False)
@@ -25,10 +25,40 @@ def get_current_user(
     payload = decode_token(credentials.credentials, config.secret_key)
     if payload is None:
         raise HTTPException(status_code=401, detail="Invalid or expired token")
-    user = get_user_by_username(config.db_path, payload["sub"])
-    if user is None or not user.is_active:
+
+    # Check revocation epoch (server-wide kill switch)
+    settings = getattr(request.app.state, "settings", None)
+    if settings is not None:
+        revocation_epoch = settings.get("WEB_ADMIN_TOKEN_REVOCATION_EPOCH")
+        if payload.get("iat", 0) < revocation_epoch:
+            raise HTTPException(status_code=401, detail="Token revoked by server policy")
+
+    # Fetch user with token_version in a single query
+    username = payload["sub"]
+    conn = sqlite3.connect(config.db_path)
+    cur = conn.execute(
+        "SELECT id, username, password_hash, role, created_at, is_active, token_version FROM users WHERE username = ?",
+        (username,),
+    )
+    row = cur.fetchone()
+    conn.close()
+
+    if row is None or not bool(row[5]):
         raise HTTPException(status_code=401, detail="User not found or inactive")
-    return user
+
+    # Check token_version
+    user_token_version = row[6] if row[6] is not None else 0
+    if payload.get("tv", 0) < user_token_version:
+        raise HTTPException(status_code=401, detail="Token revoked")
+
+    return User(
+        id=row[0],
+        username=row[1],
+        password_hash=row[2],
+        role=Role(row[3]),
+        created_at=row[4],
+        is_active=bool(row[5]),
+    )
 
 
 def require_role(*roles: Role) -> Callable:

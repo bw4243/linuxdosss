@@ -67,4 +67,25 @@ def prometheus_metrics(request: Request):
         f"llm_calls_total {calls_total}",
         f"llm_tokens_total {tokens_total}",
     ]
+
+    # Session metrics
+    from ..auth.sessions import SessionStore
+    from ..auth import session_metrics as sm
+
+    sessions_active = 0
+    try:
+        store = SessionStore(db_path)
+        sessions_active = store.count_active()
+    except Exception:  # noqa: BLE001
+        pass
+
+    lines.append(f"web_admin_sessions_active {sessions_active}")
+    lines.append(f"web_admin_sessions_created_total {sm.get_sessions_created_total()}")
+
+    for reason, count in sm.get_sessions_revoked_total().items():
+        lines.append(f'web_admin_sessions_revoked_total{{reason="{reason}"}} {count}')
+
+    for result, count in sm.get_refresh_attempts_total().items():
+        lines.append(f'web_admin_refresh_attempts_total{{result="{result}"}} {count}')
+
     return "\n".join(lines) + "\n"
