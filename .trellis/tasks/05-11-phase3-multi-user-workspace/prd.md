@@ -25,8 +25,38 @@
 * 每个请求带 workspace context（header `X-Workspace-Id` 或 URL `/ws/{slug}/...`）。
 
 ### 2. 资源隔离
-* 以下表加 `workspace_id` 外键：`watch_rules`、`watch_items`、`watch_runs`、`watch_hits`、`watch_hit_feedback`、`watch_rule_versions`、`watch_hits_experiment`、`web_admin_experiments`、`web_admin_inapp_messages`、`web_admin_rule_recommendations`、`web_admin_llm_cache`、`web_admin_llm_telemetry`。
-* 所有查询加 `WHERE workspace_id = :ws`；service 层统一注入。
+
+#### 2.1 加 `workspace_id` 的表（业务数据）
+以下表必须加 `workspace_id INTEGER NOT NULL` 外键 + 索引：
+
+* `watch_rules`、`watch_items`、`watch_runs`、`watch_hits`、`watch_hit_feedback`、`watch_rule_versions`
+* `watch_hits_experiment`、`web_admin_experiments`
+* `web_admin_inapp_messages`、`web_admin_rule_recommendations`
+* `web_admin_llm_telemetry`（按 workspace 看额度 / 用量）
+* `web_admin_audit_log`（审计事件按 workspace 隔离 + 全局 admin 可看全部）
+* `watch_uncovered_items`（若 rule-recommendation 启用 uncovered trend）
+* `watch_item_embeddings`（若 semantic-dedup 启用）
+
+#### 2.2 不加 `workspace_id` 的表（全局共享 / 用户级）
+* `users` —— 用户是全局对象，通过 `workspace_members` 关联到 workspace。
+* `workspaces`、`workspace_members` —— 隔离结构本身。
+* `web_admin_sessions`（来自 jwt-refresh）—— session 绑定 user 而非 workspace；同一 session 可跨 workspace 切换。
+* **`web_admin_llm_cache`**（关键澄清，与 §"影响面"段一致）—— LLM cache key 是 `sha256(model | system_prompt | user_prompt)`，纯内容寻址；**workspace 级别完全无意义**，强行加 ws 反而损失跨 ws 的 cache 命中率，节约成本的初衷会被破坏。**保持全局**。
+* 全局 settings 表 / 配置文件（如 `WATCH_LLM_DAILY_TOKEN_BUDGET`）。
+
+#### 2.3 Unique index（避免漏加导致跨 workspace 冲突）
+现有的"全局唯一"约束都要改写为 "(workspace_id, ...) 联合唯一"：
+
+* `watch_rules`: `UNIQUE (workspace_id, rule_name)` —— 不同 workspace 可有同名规则。
+* `watch_rule_versions`: `UNIQUE (workspace_id, rule_name, version)`。
+* `web_admin_experiments`: `UNIQUE (workspace_id, name)`。
+* `watch_items`: `UNIQUE (workspace_id, site_key, topic_id)` （配合 multi-site 后），或 `UNIQUE (workspace_id, source_key, topic_id)`。
+* `web_admin_inapp_messages`: 主键不变（id 自增）；查询走 `(workspace_id, user_id)` 索引。
+
+Migration 必须显式 `DROP UNIQUE` 老约束、`ADD UNIQUE` 新约束；rollback 反向。
+
+#### 2.4 查询层
+* 所有查询加 `WHERE workspace_id = :ws`；service 层统一用 `WorkspaceScopedStore` 包装，禁止裸 SQL 绕过。
 * Sources / schedules 也 per-workspace：`watch_profile.json` 变成 `per-workspace` 目录。
 
 ### 3. Rule set 共享 / fork
@@ -51,7 +81,9 @@
 
 ## Acceptance Criteria
 
-- [ ] 启用 multi-user 后，两个 workspace 互相看不到对方的 rules / hits。
+- [ ] 启用 multi-user 后，两个 workspace 互相看不到对方的 rules / hits / experiments / messages / recommendations / audit log。
+- [ ] LLM cache 保持全局（验证：A workspace 触发的缓存对 B workspace 仍有效）；LLM telemetry / budget 按 workspace 分桶。
+- [ ] Unique index 验证：两个 workspace 创建同名 rule（"my-rule"）互不冲突；同一 workspace 内重名仍报错。
 - [ ] Workspace owner 可邀请成员、分配 role；删除成员立即撤销访问。
 - [ ] Fork 一个 workspace 的规则集到另一个成功。
 - [ ] `WEB_ADMIN_MULTIUSER_ENABLED=false` 时行为与现在完全一致。
@@ -71,8 +103,8 @@
 
 ### 影响面 (重点！)
 * 几乎每个 service / router 都要改；建议用一层 `WorkspaceContext` 依赖注入，减少分散修改。
-* Rule version history 的唯一性约束要加上 workspace_id（rule_name + ws_id 唯一）。
-* Cache key 要加 workspace（LLM cache 不需要，因为 prompt 已经完全决定）。
+* Rule version history 的唯一性约束按 §2.3 改为 `(workspace_id, rule_name, version)`；`watch_rules` 改为 `(workspace_id, rule_name)`。
+* **LLM cache 不加 workspace_id**（见 §2.2 解释）；workspace 间 cache hit 跨享。所有其他可缓存路径（如 telemetry 计数）必须按 workspace 分桶。
 
 ### Dependencies
 * Wave A 的 JWT refresh 让 workspace switch 不用每次重登。

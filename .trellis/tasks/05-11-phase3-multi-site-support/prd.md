@@ -30,9 +30,13 @@
 * 插件注册：用 Python entry points 或显式 `SITE_REGISTRY` dict。
 
 ### 2. WatchItem 模型调整
-* `topic_id` 保持 int，但允许 -1 表示"用 external_id 字段"；新字段 `external_id: str | None`、`site_key: str`。
+* `topic_id` 保持 int；引入 **`topic_id=0` 作为 sentinel**，表示"该站点用字符串 ID，请读 `external_id` 字段"。**禁止使用 -1**（负值在 Discourse 等系统里可能有合法含义，作为 sentinel 易冲突；0 在所有目标站点都不会是合法 topic id）。
+* 新字段：
+  - `external_id TEXT` —— 站点原生字符串 ID（如 HN 的 `item_id`、reddit 的 `t3_xxxx`）。当 `topic_id != 0` 时通常为 NULL；当 `topic_id == 0` 时必填、且 `(site_key, external_id)` 在 workspace 内唯一。
+  - `site_key TEXT NOT NULL DEFAULT 'linuxdo'` —— 站点 plugin key。
 * `source_key` 扩展：支持 `{site}:{source_expr}` 语法，如 `v2ex:category/shenzhen`。
-* 数据迁移：旧数据 `site_key` 默认 `"linuxdo"`。
+* 数据迁移：旧数据 `site_key` 默认 `"linuxdo"`，`topic_id` 保留原值，`external_id` 留 NULL；不需要回填。
+* 索引：`UNIQUE (workspace_id, site_key, topic_id) WHERE topic_id != 0` + `UNIQUE (workspace_id, site_key, external_id) WHERE topic_id = 0`（部分索引保证两类身份分别去重）。
 
 ### 3. Source expression parser
 * Top-level parser 先剥离 site prefix，然后分发给对应 site plugin 的 `parse_source_expr`。
@@ -80,7 +84,7 @@
 |------|------|
 | 项目 anti-goal 冲突（CLAUDE.md） | 在 ADR 里明确改动；需要产品决策背书 |
 | 第三方 API 限流 | 每站点独立 rate limit；默认保守 |
-| WatchItem schema 扩展破坏旧查询 | 新字段 nullable；migration 回填 site_key |
+| WatchItem schema 扩展破坏旧查询 | 新字段 nullable；migration 回填 site_key='linuxdo'；topic_id 旧值保留，外部 ID sentinel = 0（**不用 -1**） |
 | 每个新站点都是工程投入 | MVP 只交付 linuxdo + 1 个示例；后续按需扩展 |
 
 回滚：`SITE_REGISTRY` 只保留 linuxdo；v2ex/HN plugin 可独立下线。

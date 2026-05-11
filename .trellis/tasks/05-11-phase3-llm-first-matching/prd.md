@@ -34,10 +34,12 @@
   - 若 `llm_must_match_keywords=true`，先过 keyword 过滤再进 LLM（半 llm_first）。
 * `content_watch/semantic.py::ContentSemanticJudge` 允许 per-item prompt override；内部 cache key 包含 prompt hash。
 
-### 3. 成本与降级
-* Budget 命中 → llm_first 规则降级（按 setting 选择：skip / fallback_to_keyword / approve_all）。
-* 默认 `WATCH_LLM_FIRST_BUDGET_FALLBACK=skip`（预算耗尽时跳过 llm_first 规则，当天不再出命中）。
-* Dashboard 增加 "llm_first_rules_active"、"llm_first_hits_today"。
+### 3. 成本与降级（**fail-closed**）
+
+* Budget 命中 → llm_first 规则**统一 skip**：当天预算耗尽后，该规则的剩余候选不再调 LLM，也**不**走 keyword 兜底、**禁止 approve all**。
+* 设计原则：llm_first 是"主观判定"规则，没有 LLM 的判定无法做出可信结论，宁可漏推也不能因为预算耗尽而把所有候选推出去（fail-closed）。
+* 不再提供 `fallback_to_keyword` / `approve_all` 选项；setting `WATCH_LLM_FIRST_BUDGET_FALLBACK` **删除**。预算耗尽路径在代码中是固定的 `skip + 记 audit + dashboard 指标 +1`。
+* Dashboard 增加 "llm_first_rules_active"、"llm_first_hits_today"、"llm_first_skipped_due_to_budget_today"。
 
 ### 4. UI / API
 * Rule CRUD 接受 `matching_mode` 与 `llm_prompt` 字段；对 llm_first 必填 prompt。
@@ -47,7 +49,7 @@
 
 - [ ] 创建 llm_first 规则后，tick 不再用 keyword 打分而是直接调 LLM。
 - [ ] Per-rule prompt override 生效；cache 按 prompt hash 分桶。
-- [ ] Budget 命中后按 fallback 策略正确降级。
+- [ ] Budget 命中后 llm_first 规则一律 skip，绝不退化到 keyword、绝不 approve all；skip 计入 dashboard 指标与 audit log。
 - [ ] Rule preview 端点返回判定结果 + 依据。
 - [ ] 测试覆盖：keyword 模式不受影响 / llm_first 模式命中 / budget 降级 / prompt 缓存 hit 率。
 
@@ -84,7 +86,7 @@
 ## 测试矩阵
 
 * 单测：`batch_judge` per-item prompt override；budget fallback 策略。
-* 集成：创建 llm_first 规则 → 扫描 → LLM mock → 检查命中；budget 耗尽后走 fallback。
+* 集成：创建 llm_first 规则 → 扫描 → LLM mock → 检查命中；budget 耗尽后走 skip 路径，验证"绝不 approve all、绝不退化到 keyword"。
 * 性能：llm_first 规则数量大时 cache hit 率（通过 telemetry）。
 
 ## Out of Scope

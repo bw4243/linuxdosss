@@ -9,9 +9,9 @@
 * 用户目前主要靠手写 include_keywords 创建规则。
 * Phase 2 已有内置模板（`web_admin/templates.py`），但都是静态的。
 * 系统已有：
-  - 全部站内抓取到的 `watch_items`（即使没命中任何规则的也会存，因为 item 是 upserted on candidate discovery）。
-  - 每条命中 + 用户反馈。
+  - 每条命中 + 用户反馈（`watch_hits` + `watch_hit_feedback`）。
   - 规则 = keyword / regex / author / threshold。
+  - `watch_items` 当前 **只保存"已命中"**（store.upsert_item 在 hit 成立时才写入）；**未命中的候选 item 并未持久化**。这是 MVP 设计——uncovered trend 类候选需要先扩展候选观测路径才能基于持久化数据做。
 
 ## 问题 / 触发点
 
@@ -21,9 +21,13 @@
 
 ## Requirements
 
-### 1. 两类候选来源
-* **Positive-feedback seed**：用户 up 过的命中，其标题中的高频 2–4 gram、tag、category 可作为候选 keyword。
-* **Uncovered trend**：最近 N 天抓取到但未被任何规则命中的 items，按标题关键词聚类后的 top clusters。
+### 1. 两类候选来源（MVP 默认 seed-only）
+
+* **Positive-feedback seed**（默认开启）：用户标 `good` 的命中，其标题中的高频 2–4 gram、tag、category 作为候选 keyword 来源。该来源仅依赖现有 `watch_hits + watch_hit_feedback`，无需新表。
+* **Uncovered trend**（默认 **关闭**）：最近 N 天抓取到但未被任何规则命中的 items，按标题关键词聚类后的 top clusters。
+  - **前置依赖**：必须先实现"候选观测"路径——在 fetch → candidate filter 阶段把丢弃的 candidate 写入新表 `watch_uncovered_items(id, source_key, title, author, fetched_at, signature_hash)`，带 24h–7d 滚动 retention。
+  - 在前置依赖完成前，本来源不可用；setting `WATCH_RECOMMENDATION_UNCOVERED_ENABLED` 默认 `false`，强制开启会抛 `NotImplementedError`。
+  - 若用户接受"MVP 简化路线"，可永久降级为 seed-only，把 uncovered trend 移到 Phase 3 后续迭代。
 
 ### 2. 候选生成
 * 新服务 `web_admin/services/rule_recommender.py`。
@@ -65,8 +69,8 @@ MVP 采用朴素 NLP：
 ### Feature 提取复用 `feedback-auto-tune` 管道
 * `autotune.py` 已有规则级 precision / feedback 统计；
 * `rule_recommender` 再加：
-  - `uncovered_items_recent(days)` — 从 `watch_items` 里筛 `watch_hits` 不覆盖的。
-  - `positive_seed_ngrams(user_ups)` — 从 up 的标题里抽 n-gram。
+  - `positive_seed_ngrams(user_goods)` —— 从标 `good` 的命中标题里抽 n-gram（MVP 唯一可用来源）。
+  - `uncovered_items_recent(days)` —— **依赖前述 `watch_uncovered_items` 表**；表未启用前调用直接返回空列表 + 警告，不要"靠从 `watch_items` 反推"，因为后者只含已命中项。
 
 ### Dependencies
 * 依赖 `feedback-auto-tune` 的 feature utility（两者共享 `autotune/features.py` 或类似）。

@@ -35,7 +35,11 @@
 ### 3. 后端：实时推送
 * `GET /me/messages/stream` — SSE（Server-Sent Events），长连接推送新消息。
 * 用 `asyncio.Queue` per-session 简单广播；无 Redis。
-* 连接鉴权：header `Authorization: Bearer {access_token}`；access token 过期客户端自动 reconnect（refresh token 已就绪）。
+* **连接鉴权（关键修正）**：浏览器 `EventSource` API 不支持自定义 `Authorization` header（这是 W3C 规范限制，非 polyfill 能绕过的），因此 SSE 不能用 Bearer header 鉴权。改为以下两种之一：
+  - **方案 A（推荐）**：复用 jwt-refresh-sessions 的 **HttpOnly refresh cookie**，在 `/me/messages/stream` 上做 cookie 校验 + CSRF（SameSite=Lax + Origin check）；access token 仍走 Bearer 给其他 API 用。
+  - **方案 B（备选）**：新增**短寿命 stream token**：客户端先用 access token 调 `POST /me/messages/stream-token` 拿到 5 分钟有效的 opaque token，再以 `GET /me/messages/stream?token=...` 建立 SSE；token 一次性、绑定 user_id、过期由 server 内存或表记录。适用于 cookie 不可用场景。
+* 默认走方案 A；方案 B 通过 setting `WEB_ADMIN_SSE_AUTH_MODE=cookie|stream_token` 切换。
+* Access token 过期不会中断 SSE（鉴权不依赖 access token）；refresh 周期由 HTTP 层独立处理。
 
 ### 4. 前端：PWA 最小骨架
 * `web_admin/static/` 新目录：
@@ -53,7 +57,7 @@
 ## Acceptance Criteria
 
 - [ ] 命中后 InApp channel 写入 DB；`/me/messages` 可查询。
-- [ ] SSE 连接后有新命中能实时 push（测试用 HTTPX stream client）。
+- [ ] SSE 连接后有新命中能实时 push（测试用 HTTPX stream client）；鉴权走 cookie 或 stream_token，**不依赖** `Authorization` header（验证：浏览器原生 EventSource 即可建立连接，无需 polyfill）。
 - [ ] PWA manifest / service worker 正确注册；Lighthouse PWA 评分 > 90。
 - [ ] 移动浏览器可"添加到主屏幕"。
 - [ ] 测试覆盖：消息 CRUD / SSE 订阅 / PWA 资源可加载。
@@ -74,7 +78,7 @@
 * 但允许后续替换为 Vite + React（`web_admin/frontend/` 单独目录）；本任务交付裸骨架。
 
 ### Dependencies
-* 依赖 `jwt-refresh-sessions`（Wave A）—— SSE 长连接需要短 access + 静默 refresh。
+* 依赖 `jwt-refresh-sessions`（Wave A）—— SSE 鉴权复用其 HttpOnly refresh cookie / 或基于 user session 签发 stream token；不依赖 access token header（EventSource API 限制）。
 * 独立于其他 §3.3 项。
 
 ## 风险与回滚

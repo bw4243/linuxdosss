@@ -2,7 +2,7 @@
 
 ## Goal
 
-把当前单进程 SQLite + in-memory dedup 的部署模型演进为可水平扩展 / 高可用形态：持久层切到 PostgreSQL（可选）、dedup 状态分布式、日志集中、进程可多实例并行而不重复扫描 / 重复推送。
+把当前单进程 SQLite + in-memory dedup 的部署模型演进为可水平扩展 / 高可用形态：持久层切到 PostgreSQL（HA 模式必选）、scanner 由 advisory lock 选举 leader、HTTP 层无状态多实例、日志走 stdout 集中。**不**引入分布式 dedup backend / Redis / 消息队列；重复推送由"leader 唯一 + DB unique"两层防御解决。
 
 ## 现状
 
@@ -26,17 +26,20 @@
 * Migration 系统支持 postgres（现有 migrations 目录用 `.sql`；postgres 目录并行存在 `.pg.sql`）。
 * **不强制**切到 postgres；SQLite 仍是默认。
 
-### 2. Dedup 分布式
-* 新抽象 `DedupStateBackend`：
-  - `InMemoryBackend`（现状）。
-  - `PostgresAdvisoryLockBackend` 或基于 `watch_dedup_state` 表 + SELECT ... FOR UPDATE。
-  - 可选 `RedisBackend`（若用户愿意加依赖）。
-* Settings `WATCH_DEDUP_BACKEND` 选择。
+### 2. 重复推送防护：依赖 DB unique，不引入分布式 dedup backend
+
+* MVP **不抽象** `DedupStateBackend`，**不引入** Redis 等额外组件——多 scanner 的去重问题在 §3 leader lock 已经解决（同一时刻只有一个 scanner 在跑，自然不会重复推送）。
+* leader failover 期间的极短窗口（旧 leader 还没释放 lock + 新 leader 已经接管）由 **DB 层 unique constraint 兜底**：`watch_hits` 上的 `UNIQUE (workspace_id, source_key, topic_id, rule_hash)`（multi-site 后追加 `site_key`）——重复 insert 会抛 IntegrityError，应用层 catch 后 silently drop，不再推送。
+* In-memory dedup state（`Deduplicator._state`）**保持单进程语义**：每个 scanner 进程启动时按现有方式从 `watch_hits` rehydrate；不跨进程同步。这与"同一时刻只一个 scanner 运行"配套，足够。
+* `WATCH_DEDUP_BACKEND` 这一类 setting **不引入**——避免给用户埋"该选哪个"的认知负担。后续若真的需要多 active scanner（远超 MVP），再单独立项做分布式 dedup。
 
 ### 3. 单实例 scanner leader lock
-* 扫描是"每个 source 全局只应有一个实例在跑"。
-* 用 PG advisory lock（`pg_try_advisory_lock(hash(source_key))`）；SQLite 模式下用文件锁作 fallback。
-* Web Admin HTTP 层可多实例 —— 只有 scanner runner 需要 leader election。
+
+**硬约束**：HA 模式（多实例 scanner）= PostgreSQL 必选。advisory lock 是 PG 独有功能；SQLite 没有跨进程 / 跨机器的可靠等价物（文件锁仅在单机有效），多机 + SQLite 组合下无法保证"每个 source 全局只一个 scanner 在跑"的语义。因此：
+
+* `WEB_ADMIN_DB_DRIVER=postgres` 时：用 PG advisory lock（`pg_try_advisory_lock(hash(source_key))`），scanner 可多实例并行部署、leader 自动选举。
+* `WEB_ADMIN_DB_DRIVER=sqlite`（默认）时：**仅支持单实例 scanner**；HTTP 层仍可多实例（stateless），但 scanner runner 只能有一份，由部署侧（systemd / k8s `replicas: 1` + scanner 容器）保证。文件锁仅作进程间防误启动的保险，不作 HA 语义保证。
+* Web Admin HTTP 层在两种模式下都可多实例 —— 只有 scanner runner 受上述限制。
 
 ### 4. 集中日志
 * stdout 结构化 JSON（已有部分）；由 docker / systemd / vector / loki 采集。
@@ -53,11 +56,12 @@
 ## Acceptance Criteria
 
 - [ ] 以 postgres 驱动启动 Web Admin，DB 正确迁移。
-- [ ] 两个 scanner 进程同时运行，实际只一个在扫描（leader lock）。
-- [ ] Leader crash 后 10 秒内另一实例接管。
-- [ ] HTTP 多实例可共享同一 DB；rules CRUD 正确互通。
-- [ ] SQLite 模式下行为与现在完全一致。
-- [ ] 测试：leader election / failover / postgres migration 正确。
+- [ ] **PG 模式下**：两个 scanner 进程同时运行，实际只一个在扫描（leader lock）。
+- [ ] **PG 模式下**：Leader crash 后 10 秒内另一实例接管。
+- [ ] HTTP 多实例（PG 或 SQLite 均支持）可共享同一 DB；rules CRUD 正确互通。
+- [ ] **SQLite 模式下**：行为与现在完全一致（单 scanner + 单/多 HTTP 实例），不承诺多 scanner 语义。
+- [ ] 文档明示 "HA = PG 必选；SQLite = 单 scanner"。
+- [ ] 测试：PG 模式 leader election / failover / postgres migration 正确；SQLite 模式回归测试通过。
 
 ## Technical Approach
 
@@ -92,7 +96,7 @@ MVP 先做：
 | SQL 不兼容 postgres | 先用简单 SQL；复杂迁移用 psycopg3 自带工具；CI 里跑 postgres 测试 |
 | 迁移丢数据 | 提供 `export_to_pg.py` 脚本；dry-run 模式 |
 | Leader lock 死锁 | advisory lock 有 session 范围；连接断开自动释放 |
-| 多实例 bug（重复推送） | dedup backend 必须先就位 |
+| 多实例 bug（重复推送） | leader lock 保证同一时刻一个 scanner + `watch_hits` DB unique constraint 兜底 failover 窗口；不需要分布式 dedup backend |
 
 回滚：切回 `WEB_ADMIN_DB_DRIVER=sqlite`；导回 SQLite（脚本）。
 
@@ -113,7 +117,7 @@ MVP 先做：
 
 **Context**：单进程 SQLite 无法横向扩容；生产需要 HA。
 
-**Decision**：提供 postgres + advisory lock 的最小 HA 方案；SQLite 保留作为默认；不引入 Redis / 消息队列。
+**Decision**：提供 postgres + advisory lock 的最小 HA 方案；SQLite 保留作为默认但仅支持单 scanner 部署；**不**引入 Redis / 消息队列 / 分布式 dedup backend，重复推送由 leader 唯一性 + `watch_hits` DB unique constraint 两层兜底。HA 语义（多 scanner / 自动 failover）是 PG-only 特性，不强行在 SQLite 下模拟。
 
 **Consequences**：
 * 好处：可多实例部署；运维可做滚动升级。

@@ -18,8 +18,14 @@
 
 ## Requirements
 
-### 1. Embedding pipeline
-* 每个 `watch_item` 计算一次 embedding，存到新表 `watch_item_embeddings(item_id, model, vector_blob, created_at)`。
+### 1. Embedding pipeline（**只对候选命中算，不对所有 fetched item 全量算**）
+
+* Embedding 计算的触发点是**已通过 keyword/regex/threshold 的候选命中**，不是 fetch 阶段的所有 item；这条是硬约束，避免对未命中的全量 item 跑 embedding 造成成本失控。
+* 流程：
+  1. 候选命中通过 keyword dedup 后进入 `SemanticDeduplicator.maybe_skip(item, rule)`。
+  2. 命中 item 计算（或从 cache 取）embedding。
+  3. 与窗口内同规则历史命中的 embedding 做余弦比较，超过阈值则跳过本次推送。
+* Embedding 缓存表 `watch_item_embeddings(item_id, model, vector_blob, created_at)`：只为"曾经成为候选命中"的 item 保留。
 * Embedding 来源优先级：
   1. 本地模型（`sentence-transformers` 或 `fastembed`）—— 零额外 API 成本，但首次引入依赖。
   2. OpenAI embedding（复用现有 AI service 配置）。
@@ -51,6 +57,7 @@
 
 ## Acceptance Criteria
 
+- [ ] Embedding 仅对候选命中计算，全量 fetched item 不触发 embedding 调用（用 telemetry 验证 embedding_calls_today ≈ candidate_hits_today，而不是 fetched_items_today）。
 - [ ] 启用 semantic dedup 后，三条相似帖只推一次（通过真实 embedding 或 mock 验证）。
 - [ ] Fail-open：embedding 服务挂掉 → 老 keyword dedup 继续工作。
 - [ ] 统计端点返回合理指标。

@@ -2,7 +2,12 @@
 
 ## Goal
 
-基于用户反馈（up / down / skip）与历史命中统计，为每条规则自动建议"阈值调整"与"增加 exclude keywords"；产出改动候选 + 预估影响，交由人工审核（一键接受 / 拒绝）。不自动改线上规则。
+基于用户反馈（`good` / `bad` / `skip`）与历史命中统计，为每条规则自动建议"阈值调整"与"增加 exclude keywords"；产出改动候选 + 预估影响，交由人工审核（一键接受 / 拒绝）。不自动改线上规则。
+
+**反馈语义约定**（与 `web_admin_hit_feedback.label` 一致）：
+* `good` —— 强正样本（用户明确认可命中）。
+* `bad` —— 强负样本（用户明确否定命中）。
+* `skip` —— **弱负样本**：用户略过未评分，仅作为辅助信号（权重远低于 `bad`），不与 `bad` 混合计入 precision 的分母。
 
 ## 现状
 
@@ -23,13 +28,15 @@
 ### 1. 反馈聚合管道
 * 新服务 `web_admin/services/autotune.py`；读取 hit + feedback + rule version。
 * 以规则为单位计算：
-  - recent_hits_total、recent_positive (up)、recent_negative (down/skip)、precision = positive / (positive + negative)。
-  - score_distribution：命中分数与反馈的关系（低分 + up → 阈值偏高；高分 + down → 需要 exclude）。
+  - `recent_hits_total`、`recent_good`（label=good）、`recent_bad`（label=bad）、`recent_skip`（label=skip）。
+  - `precision = good / (good + bad)`；**skip 不进入主 precision 的分母**，仅作弱负信号参与"次级置信度"计算。
+  - `weak_negative_signal = bad + α * skip`（默认 α=0.25，由 setting `WATCH_AUTOTUNE_SKIP_WEIGHT` 控制）。
+  - `score_distribution`：命中分数与反馈的关系（低分 + good → 阈值偏高；高分 + bad → 需要 exclude）。
 
 ### 2. 建议生成
 * 两类建议：
   - **阈值调整**：若 precision < `WATCH_AUTOTUNE_PRECISION_LO`（默认 0.5），建议提升阈值到能让 precision ≥ 0.7 的水平；若 precision > `WATCH_AUTOTUNE_PRECISION_HI`（默认 0.9）且近 30 天命中数 < X，建议降低阈值。
-  - **Exclude keywords**：复用 `suggest_exclude_keywords_from_titles`，从被标 down 的命中标题中提取高频非核心词。
+  - **Exclude keywords**：复用 `suggest_exclude_keywords_from_titles`，从被标 `bad` 的命中标题中提取高频非核心词；`skip` 的标题作为弱信号参与排序但不直接驱动 exclude 提议。
 * 每条建议返回 `{rule_name, action, current_value, suggested_value, estimated_impact, evidence: [hit_ids]}`。
 * `estimated_impact`：基于历史数据 simulate（若阈值改为 X，预计丢掉 N 个已 up 的命中 / 过滤掉 M 个已 down 的命中）。
 

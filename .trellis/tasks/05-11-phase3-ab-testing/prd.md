@@ -29,10 +29,28 @@
 * 在 tick 中：若 rule 参与 experiment，对该规则的每个 candidate item 按 `topic_id % 100 < split * 100` 分流（保证同一 topic 稳定落到同一 variant）。
 * 落库时把命中归到对应 variant；两 variant 不去重彼此，但对自己的历史仍去重。
 
-### 3. 指标计算
-* `GET /admin/experiments/{id}/metrics` — 返回 `{variant_a: {hits, feedback_up, feedback_down, precision, unique_topics}, variant_b: {...}, overlap: N}`。
-* Overlap：两 variant 都命中的 topic 数（衡量重复覆盖）。
-* Significance：简单 z-test 或 Bayesian A/B 不强求，MVP 只给描述性统计 + "sample size sufficient?" 指示。
+### 3. 指标计算（MVP：描述性，不算 overlap）
+
+由于采用 split 分流（同一 topic 稳定落到唯一 variant），两 variant 的候选集合理论上不相交，"overlap" 在这种语义下恒为 0、毫无信息量。MVP 因此**不报告 overlap**，改用纯描述性指标，让用户自己看到差异：
+
+* `GET /admin/experiments/{id}/metrics` 返回：
+  ```
+  {
+    "variant_a": {
+      "exposure": <分流到 A 的候选总数>,
+      "hits": <A 实际命中数>,
+      "hit_rate": hits / exposure,
+      "feedback_good": <good 数>,
+      "feedback_bad": <bad 数>,
+      "feedback_skip": <skip 数>,
+      "precision": good / (good + bad)
+    },
+    "variant_b": { ...same shape... },
+    "sample_size_sufficient": bool   // 简单阈值：每边 hits >= WATCH_EXPERIMENTS_MIN_HITS（默认 30）
+  }
+  ```
+* 不做 z-test / Bayesian / overlap 指标；显著性判断由人工根据描述性差异判断。
+* 如果后续真的需要"两 variant 都看同一 item"的对比，需要重新设计为 **shadow 模式**（B 全量执行但不推送），不在 MVP 内。
 
 ### 4. 生命周期 API
 * `POST /admin/experiments` — 创建（status=draft）。
@@ -48,7 +66,7 @@
 ## Acceptance Criteria
 
 - [ ] 创建 experiment 后，hits 按 variant 落库；分流对同一 topic 稳定。
-- [ ] metrics 端点返回两 variant 的独立指标 + overlap。
+- [ ] metrics 端点返回两 variant 的独立描述性指标（exposure / hits / hit_rate / feedback good/bad/skip / precision）+ `sample_size_sufficient`；**不包含 overlap 字段**。
 - [ ] Adopt variant 后生成新 rule version，实验自动 stop。
 - [ ] 测试覆盖：create/start/stop/adopt/discard + 分流 hash 稳定性 + 指标正确性。
 
@@ -72,7 +90,7 @@
 
 | 风险 | 缓解 |
 |------|------|
-| 两 variant 都触发推送会打扰用户 | Experiment 模式下，同一 topic 只推一次（按 default variant 或按先命中） |
+| 两 variant 都触发推送会打扰用户 | Split 分流保证同一 topic 只落到一个 variant，自然不会重复推送；不依赖额外去重 |
 | 样本量不足就 adopt | metrics 接口返回"sufficient: bool"；UI 提示置信度不够 |
 | Experiment 运行时规则被手动改动 | Start 时冻结 variant payload；手动改动只改 live rule，不影响实验 |
 
@@ -95,7 +113,7 @@
 
 **Context**：需要 side-by-side 对比但不能用 rollback 达到；auto-tune 和 llm-first 都需要"先小流量验证"机制。
 
-**Decision**：按 topic_id hash 做 50/50 分流；hits 打 variant 标签；metrics 接口做描述性对比；adopt 走 rule version 系统。
+**Decision**：按 topic_id hash 做 50/50 split 分流（一 topic 一 variant，不重复推送）；hits 打 variant 标签；metrics 接口仅给出 exposure / hit / feedback 三类描述性统计，不再报告 overlap（split 下恒为 0）；adopt 走 rule version 系统。Shadow 模式（两 variant 都看同一 item）留作后续扩展。
 
 **Consequences**：
 * 好处：给 auto-tune / llm-first 一个客观的落地校验框架。
