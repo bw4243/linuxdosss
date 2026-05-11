@@ -88,4 +88,42 @@ def prometheus_metrics(request: Request):
     for result, count in sm.get_refresh_attempts_total().items():
         lines.append(f'web_admin_refresh_attempts_total{{result="{result}"}} {count}')
 
+    # Autotune metrics
+    try:
+        conn = sqlite3.connect(db_path)
+        try:
+            # Pending gauge
+            row = conn.execute(
+                "SELECT COUNT(*) FROM web_admin_autotune_suggestions WHERE status = 'pending'"
+            ).fetchone()
+            lines.append(f"web_admin_autotune_pending {int(row[0]) if row else 0}")
+
+            # Total by action
+            for action_row in conn.execute(
+                "SELECT action, COUNT(*) FROM web_admin_autotune_suggestions GROUP BY action"
+            ).fetchall():
+                lines.append(
+                    f'web_admin_autotune_suggestions_total{{action="{action_row[0]}"}} {action_row[1]}'
+                )
+
+            # Applied by action
+            for action_row in conn.execute(
+                "SELECT action, COUNT(*) FROM web_admin_autotune_suggestions WHERE status='applied' GROUP BY action"
+            ).fetchall():
+                lines.append(
+                    f'web_admin_autotune_applied_total{{action="{action_row[0]}"}} {action_row[1]}'
+                )
+
+            # Rejected by action
+            for action_row in conn.execute(
+                "SELECT action, COUNT(*) FROM web_admin_autotune_suggestions WHERE status='rejected' GROUP BY action"
+            ).fetchall():
+                lines.append(
+                    f'web_admin_autotune_rejected_total{{action="{action_row[0]}"}} {action_row[1]}'
+                )
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        lines.append("web_admin_autotune_pending 0")
+
     return "\n".join(lines) + "\n"

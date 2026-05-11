@@ -250,3 +250,40 @@ venv312\Scripts\python.exe -m pytest watch_runtime/tests/ web_admin/tests/ conte
 - pydantic ≥ 2.0.0
 - PyJWT ≥ 2.8.0
 - python-dotenv ≥ 1.0.1
+
+## Autotune · feedback-driven rule suggestions
+
+基于人工反馈（good/bad）和 skip 信号，自动生成规则阈值调整和排除关键词建议。
+
+### Feature Flag
+
+设置 `WATCH_AUTOTUNE_ENABLED=true` 启用。关闭时 API 返回空列表。
+
+### 端点
+
+| Method | Path | RBAC | 说明 |
+|--------|------|------|------|
+| GET | `/admin/autotune/suggestions?rule=...&status=...` | viewer+ | 列出建议 |
+| POST | `/admin/autotune/generate?rule=...` | operator+ | 生成新建议 |
+| POST | `/admin/autotune/suggestions/{id}/apply` | operator+ | 应用建议 |
+| POST | `/admin/autotune/suggestions/{id}/reject` | operator+ | 拒绝建议 |
+
+### 统计解释
+
+- **precision**: good / (good + bad + skip×skip_weight)，衡量规则命中质量
+- **support**: 有反馈/skip 的命中总数，低于 `WATCH_AUTOTUNE_MIN_SUPPORT` 时不出建议
+- **actions**: `raise_threshold`（精度低时提高阈值）、`lower_threshold`（精度高时降低阈值）、`add_exclude_keyword`（从负面标题中提取排除词）
+
+### Settings
+
+| Key | Type | Default | 说明 |
+|-----|------|---------|------|
+| WATCH_AUTOTUNE_ENABLED | bool | false | 总开关 |
+| WATCH_AUTOTUNE_MIN_SUPPORT | int | 20 | 最小样本数 |
+| WATCH_AUTOTUNE_PRECISION_LO | float | 0.5 | 低精度触发线 |
+| WATCH_AUTOTUNE_PRECISION_HI | float | 0.9 | 高精度触发线 |
+| WATCH_AUTOTUNE_PRECISION_TARGET | float | 0.7 | bisect 目标精度 |
+| WATCH_AUTOTUNE_SKIP_WEIGHT | float | 0.25 | skip 信号权重 |
+| WATCH_AUTOTUNE_LOOKBACK_DAYS | int | 30 | 统计窗口天数 |
+| WATCH_AUTOTUNE_REJECT_COOLDOWN_HOURS | float | 168 | 拒绝后冷却小时 |
+| WATCH_AUTOTUNE_AUTO_RUN | bool | false | 定时自动生成 |

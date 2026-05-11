@@ -15,6 +15,7 @@ from .database import init_db
 from .middleware.audit import AuditMiddleware
 from .routers.admin import router as admin_router
 from .routers.auth import router as auth_router
+from .routers.autotune import router as autotune_router
 from .routers.health import router as health_router
 from .routers.metrics import router as metrics_router
 from .routers.watch import router as watch_router
@@ -94,6 +95,7 @@ def create_app(config: WebAdminConfig | None = None) -> FastAPI:
     app.include_router(auth_router)
     app.include_router(watch_router)
     app.include_router(admin_router)
+    app.include_router(autotune_router)
     return app
 
 

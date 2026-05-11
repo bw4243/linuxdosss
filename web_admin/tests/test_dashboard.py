@@ -51,7 +51,7 @@ class TestDashboard:
         assert resp.status_code == 200
         data = resp.json()
         # Top-level keys
-        assert set(data.keys()) == {"watch", "rules", "sources", "hits", "pushes", "llm"}
+        assert set(data.keys()) == {"watch", "rules", "sources", "hits", "pushes", "llm", "autotune_pending_suggestions"}
         # watch shape
         w = data["watch"]
         assert "running" in w

@@ -10,6 +10,20 @@ from typing import Any, Optional
 logger = logging.getLogger(__name__)
 
 
+def _count_pending_autotune(db_path: str) -> int:
+    try:
+        conn = sqlite3.connect(db_path)
+        try:
+            row = conn.execute(
+                "SELECT COUNT(*) FROM web_admin_autotune_suggestions WHERE status = 'pending'"
+            ).fetchone()
+            return int(row[0]) if row else 0
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return 0
+
+
 def get_dashboard(
     *,
     db_path: str,
@@ -122,4 +136,5 @@ def get_dashboard(
         "hits": hits,
         "pushes": pushes,
         "llm": llm,
+        "autotune_pending_suggestions": _count_pending_autotune(db_path),
     }
