@@ -488,6 +488,10 @@ class Notifier:
     def channels(self) -> List[NotifyChannel]:
         return list(self._channels)
 
+    def update_channels(self, channels: Sequence[NotifyChannel]) -> None:
+        """Replace channel instances used by subsequent notifications."""
+        self._channels = list(channels)
+
     def notify(self, payload: NotifyPayload) -> NotifyResult:
         result = NotifyResult()
         for channel in self._channels:

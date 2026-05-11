@@ -10,7 +10,7 @@ from unittest.mock import patch
 import pytest
 from fastapi.testclient import TestClient
 
-from web_admin.app import create_app
+from web_admin.app import _handle_runtime_setting_change, create_app
 from web_admin.config import WebAdminConfig
 from web_admin.services.settings import (
     REGISTRY,
@@ -167,6 +167,32 @@ class TestSettingsService:
         resolved = svc.get_resolved("WECHAT_WEBHOOK")
         assert resolved.sensitive is True
         assert resolved.value == "https://example.com/foo/bar"  # mask happens at API layer
+
+
+class TestRuntimeSettingSubscriber:
+    def test_runtime_key_updates_cached_runtime_without_reload(self, tmp_path):
+        svc = _make_service(tmp_path)
+        svc.set("WATCH_DEDUP_COOLDOWN_HOURS", 24.0)
+        with patch("web_admin.app.build_runtime_settings") as build_runtime_settings:
+            settings_snapshot = object()
+            build_runtime_settings.return_value = settings_snapshot
+            fake_assembly = type(
+                "FakeAssembly",
+                (),
+                {
+                    "update_runtime_settings": lambda self, settings: setattr(self, "updated", settings),
+                    "reload_runtime": lambda self: setattr(self, "reloaded", True),
+                },
+            )()
+
+            _handle_runtime_setting_change(
+                "WATCH_DEDUP_COOLDOWN_HOURS",
+                settings_service=svc,
+                assembly=fake_assembly,  # type: ignore[arg-type]
+            )
+
+            assert getattr(fake_assembly, "updated") is settings_snapshot
+            assert not hasattr(fake_assembly, "reloaded")
 
 
 # ---------------------------------------------------------------------------

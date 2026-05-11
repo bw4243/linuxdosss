@@ -93,6 +93,10 @@ class EnrichmentPipeline:
         self._dispatcher = dispatcher
         self._weights = weights
 
+    def update_settings(self, weights: WatchSettings) -> None:
+        """Apply new scoring/reply-cap settings to subsequent enrich runs."""
+        self._weights = weights
+
     async def enrich(
         self,
         candidates: Sequence[ScanCandidate],

@@ -40,6 +40,7 @@ class WatchRuntimeComponents(TypedDict, total=False):
     scanner: Any
     pipeline: Any
     dedup: Any
+    notifier: Any
     push_strategy: Any
     watch_run_cls: Any
     semantic_judge: Any
@@ -141,6 +142,7 @@ def build_watch_runtime(
                 semantic_judge = ContentSemanticJudge(
                     build_ai_service_from_settings(settings),
                     relevance_threshold=relevance_threshold,
+                    max_replies=watch_settings.max_replies_per_topic,
                     telemetry_hook=telemetry_hook,
                 )
                 logger.info(
@@ -178,6 +180,7 @@ def build_watch_runtime(
         "scanner": Scanner(dispatcher, watch_settings),
         "pipeline": EnrichmentPipeline(dispatcher, watch_settings),
         "dedup": dedup,
+        "notifier": notifier,
         "push_strategy": PushStrategy(
             store=store,
             notifier=notifier,

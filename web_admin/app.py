@@ -17,7 +17,7 @@ from .routers.admin import router as admin_router
 from .routers.auth import router as auth_router
 from .routers.health import router as health_router
 from .routers.watch import router as watch_router
-from .services.audit_log import AuditLog
+from .services.audit_log import AuditLog, AuditLogQueue
 from .services.llm_telemetry import LLMTelemetry, TelemetryRecord
 from .services.notifier_service import NotifierService
 from .services.push_log import PushLog
@@ -30,13 +30,15 @@ def create_app(config: WebAdminConfig | None = None) -> FastAPI:
     if config is None:
         config = load_config()
 
-    audit_log = AuditLog(db_path=config.db_path)
+    audit_store = AuditLog(db_path=config.db_path)
+    audit_log = AuditLogQueue(audit_store)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         from ._log_buffer import install_log_handler
         install_log_handler()
         init_db(config)
+        audit_log.start()
         # Hot-update settings layer (DB > env > default). Mounted before
         # the watch assembly so subscribers can be wired up below.
         settings_service = SettingsService(db_path=config.db_path)
@@ -49,7 +51,7 @@ def create_app(config: WebAdminConfig | None = None) -> FastAPI:
         push_log = PushLog(db_path=config.db_path)
         app.state.push_log = push_log
         app.state.notifier_service = NotifierService(settings_service, push_log)
-        # Audit log surface — middleware writes here for every
+        # Audit log surface — middleware enqueues here for every
         # non-readonly request to /admin/* or /watch/*.
         app.state.audit_log = audit_log
         # Initialize watch runtime assembly with Web Admin's own profile path.
@@ -77,8 +79,11 @@ def create_app(config: WebAdminConfig | None = None) -> FastAPI:
                 assembly=assembly,
             )
         )
-        yield
-        assembly.close()
+        try:
+            yield
+        finally:
+            audit_log.shutdown()
+            assembly.close()
 
     app = FastAPI(title="LinuxDo Web Admin", version="0.1.0", lifespan=lifespan)
     app.add_middleware(AuditMiddleware, audit_log=audit_log)
@@ -160,4 +165,7 @@ def _handle_runtime_setting_change(
         )
         assembly.schedule_save(replace(profile, schedule=schedule))
     if key in _SCHEDULE_KEYS or key in _RUNTIME_RELOAD_KEYS:
-        assembly.reload_runtime()
+        if key in _SCHEDULE_KEYS:
+            assembly.reload_runtime()
+        else:
+            assembly.update_runtime_settings(build_runtime_settings(settings_service))

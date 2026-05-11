@@ -328,6 +328,29 @@ class WatchRuntimeAssembly:
         if was_running:
             self.service().start()
 
+    def update_runtime_settings(self, settings: Any) -> bool:
+        """Apply a settings snapshot to the cached runtime in place.
+
+        Returns ``False`` when the runtime has not been constructed yet;
+        the next :meth:`runtime` call will naturally use the new loader
+        snapshot.  The running :class:`WatchService` is not stopped, so
+        existing tick callbacks keep their runtime dict and see updated
+        components on subsequent scans / pushes.
+        """
+        if settings is None:
+            raise WatchRuntimeError("settings snapshot is required")
+        with self._lock:
+            runtime = self._runtime
+        if runtime is None:
+            return False
+        try:
+            self._apply_runtime_settings(runtime, settings)
+            self._last_error = None
+        except Exception as exc:  # noqa: BLE001
+            self._last_error = f"内容监控运行时热更新失败：{exc}"
+            raise WatchRuntimeError(self._last_error) from exc
+        return True
+
     def close(self) -> None:
         """Stop the service (if running) and close the store."""
         with self._lock:
@@ -366,6 +389,83 @@ class WatchRuntimeAssembly:
         except Exception as exc:  # noqa: BLE001
             self._last_error = f"内容监控配置加载失败：{exc}"
             raise WatchRuntimeError(self._last_error) from exc
+
+    def _apply_runtime_settings(self, runtime: dict, settings: Any) -> None:
+        watch_settings = settings.watch
+
+        for key in ("scanner", "pipeline", "dedup"):
+            component = runtime.get(key)
+            updater = getattr(component, "update_settings", None)
+            if callable(updater):
+                updater(watch_settings)
+
+        push_strategy = runtime.get("push_strategy")
+        updater = getattr(push_strategy, "update_settings", None)
+        if callable(updater):
+            updater(watch_settings)
+
+        channels = self._build_notifier_channels(settings)
+        notifier = runtime.get("notifier")
+        channel_updater = getattr(notifier, "update_channels", None)
+        if callable(channel_updater):
+            channel_updater(channels)
+        else:
+            from content_watch.notifier import Notifier
+
+            notifier = Notifier(channels)
+        runtime["notifier"] = notifier
+        notifier_updater = getattr(push_strategy, "update_notifier", None)
+        if callable(notifier_updater):
+            notifier_updater(notifier)
+
+        self._update_semantic_judge(runtime, settings)
+        runtime["settings"] = settings
+        runtime["watch_settings"] = watch_settings
+
+    @staticmethod
+    def _build_notifier_channels(settings: Any) -> Any:
+        from content_watch.notifier import build_channels_from_settings
+
+        return build_channels_from_settings(settings.publisher)
+
+    def _update_semantic_judge(self, runtime: dict, settings: Any) -> None:
+        if not self._config.enable_semantic_judge:
+            runtime["semantic_judge"] = None
+            return
+
+        threshold = float(
+            getattr(settings.ai_reply, "relevance_threshold", 0.0) or 0.0
+        )
+        if threshold <= 0:
+            runtime["semantic_judge"] = None
+            return
+
+        try:
+            from ai_comment_core.ai.factory import build_ai_service_from_settings
+            from content_watch.semantic import ContentSemanticJudge
+
+            ai_service = build_ai_service_from_settings(settings)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("watch runtime: semantic judge hot-update unavailable: %s", exc)
+            runtime["semantic_judge"] = None
+            return
+
+        existing = runtime.get("semantic_judge")
+        reconfigure = getattr(existing, "reconfigure", None)
+        if callable(reconfigure):
+            reconfigure(
+                ai_service=ai_service,
+                relevance_threshold=threshold,
+                max_replies=getattr(settings.watch, "max_replies_per_topic", None),
+            )
+            runtime["semantic_judge"] = existing
+            return
+        runtime["semantic_judge"] = ContentSemanticJudge(
+            ai_service,
+            relevance_threshold=threshold,
+            max_replies=getattr(settings.watch, "max_replies_per_topic", 3),
+            telemetry_hook=self._config.telemetry_hook,
+        )
 
 
 __all__ = [

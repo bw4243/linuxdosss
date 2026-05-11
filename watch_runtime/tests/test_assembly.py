@@ -6,12 +6,14 @@ import os
 import sys
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
 
+from ai_comment_core.settings import PublisherSettings, WatchSettings  # noqa: E402
 from watch_runtime.assembly import (  # noqa: E402
     WatchRuntimeAssembly,
     WatchRuntimeConfig,
@@ -146,6 +148,136 @@ class TestUpdateSources(unittest.TestCase):
         self.assertEqual(assembly._config.sources_raw_override, "tag:lottery,category:deals")
         self.assertIsNone(assembly._runtime)
         self.assertIsNone(assembly._service)
+
+
+def _watch_settings(**overrides) -> WatchSettings:
+    values = dict(
+        scan_interval_minutes=5,
+        batch_push_interval_minutes=30,
+        max_replies_per_topic=3,
+        dedup_cooldown_hours=12.0,
+        score_title_weight=2.0,
+        score_body_weight=1.0,
+        score_reply_weight=0.5,
+        score_author_weight=0.5,
+        downgrade_failure_threshold=3,
+        downgrade_retry_minutes=10,
+        instant_push_score_threshold=8.0,
+        generic_keywords=(),
+        generic_keyword_floor=2.0,
+        llm_batch_size=5,
+    )
+    values.update(overrides)
+    return WatchSettings(**values)
+
+
+def _publisher(**overrides) -> PublisherSettings:
+    values = dict(
+        wechat_webhook="https://example.com/hook",
+        notify_channel="webhook",
+        wecom_corp_id=None,
+        wecom_corp_secret=None,
+        wecom_agent_id=None,
+        wecom_to_user=None,
+        wecom_to_party=None,
+        wecom_to_tag=None,
+        wecom_message_type="markdown",
+        email_enabled=False,
+        smtp_host=None,
+        smtp_port=587,
+        smtp_username=None,
+        smtp_password=None,
+        smtp_use_tls=True,
+        smtp_use_ssl=False,
+        email_from_address=None,
+        email_from_name="LinuxDo Monitor",
+        enable_summary_notification=True,
+        notification_thumbnail_url=None,
+        web_ui_domain="http://localhost:8080",
+        web_ui_port=8080,
+    )
+    values.update(overrides)
+    return PublisherSettings(**values)
+
+
+class _SettingsAware:
+    def __init__(self) -> None:
+        self.settings = None
+
+    def update_settings(self, settings) -> None:
+        self.settings = settings
+
+
+class _NotifierAware(_SettingsAware):
+    def __init__(self) -> None:
+        super().__init__()
+        self.notifier = None
+
+    def update_notifier(self, notifier) -> None:
+        self.notifier = notifier
+
+
+class _Notifier:
+    def __init__(self) -> None:
+        self.channels = []
+
+    def update_channels(self, channels) -> None:
+        self.channels = list(channels)
+
+
+class TestRuntimeSettingsHotUpdate(unittest.TestCase):
+    def test_update_runtime_settings_mutates_cached_components_without_restart(self):
+        assembly = WatchRuntimeAssembly(
+            WatchRuntimeConfig(
+                db_path="/tmp/test.db",
+                watch_profile_path=Path("/tmp/profile.json"),
+                enable_semantic_judge=True,
+            )
+        )
+        scanner = _SettingsAware()
+        pipeline = _SettingsAware()
+        dedup = _SettingsAware()
+        push_strategy = _NotifierAware()
+        notifier = _Notifier()
+        service = MagicMock()
+        assembly._service = service
+        assembly._runtime = {
+            "scanner": scanner,
+            "pipeline": pipeline,
+            "dedup": dedup,
+            "push_strategy": push_strategy,
+            "notifier": notifier,
+            "semantic_judge": object(),
+        }
+        settings = SimpleNamespace(
+            watch=_watch_settings(instant_push_score_threshold=4.0),
+            publisher=_publisher(wechat_webhook="https://example.com/updated"),
+            ai_reply=SimpleNamespace(relevance_threshold=0.0),
+        )
+
+        self.assertTrue(assembly.update_runtime_settings(settings))
+
+        for component in (scanner, pipeline, dedup, push_strategy):
+            self.assertIs(component.settings, settings.watch)
+        self.assertIs(push_strategy.notifier, notifier)
+        self.assertEqual([channel.name for channel in notifier.channels], ["webhook", "email"])
+        self.assertIsNone(assembly._runtime["semantic_judge"])
+        service.stop.assert_not_called()
+
+    def test_update_runtime_settings_noops_before_runtime_construction(self):
+        assembly = WatchRuntimeAssembly(
+            WatchRuntimeConfig(
+                db_path="/tmp/test.db",
+                watch_profile_path=Path("/tmp/profile.json"),
+            )
+        )
+        settings = SimpleNamespace(
+            watch=_watch_settings(),
+            publisher=_publisher(),
+            ai_reply=SimpleNamespace(relevance_threshold=0.0),
+        )
+
+        self.assertFalse(assembly.update_runtime_settings(settings))
 
 
 if __name__ == "__main__":

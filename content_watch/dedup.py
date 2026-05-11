@@ -175,6 +175,16 @@ class Deduplicator:
     def __len__(self) -> int:
         return len(self._state)
 
+    def update_settings(self, weights: WatchSettings) -> None:
+        """Apply a new watch settings snapshot to future evaluations.
+
+        The in-memory dedup state is deliberately preserved: changing
+        the cooldown should affect subsequent verdicts without causing
+        already-seen topics to notify again as if the process restarted.
+        """
+        self._weights = weights
+        self._cooldown = timedelta(hours=weights.dedup_cooldown_hours)
+
     # ----- core API ----------------------------------------------------
 
     def rehydrate(

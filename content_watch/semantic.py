@@ -77,6 +77,24 @@ class ContentSemanticJudge:
         self._max_replies = max(0, int(max_replies))
         self._telemetry_hook = telemetry_hook
 
+    def reconfigure(
+        self,
+        *,
+        ai_service: Optional[AIService] = None,
+        relevance_threshold: Optional[float] = None,
+        max_body_chars: Optional[int] = None,
+        max_replies: Optional[int] = None,
+    ) -> None:
+        """Apply a new runtime settings snapshot to future judge calls."""
+        if ai_service is not None:
+            self._ai_service = ai_service
+        if relevance_threshold is not None:
+            self._relevance_threshold = float(relevance_threshold)
+        if max_body_chars is not None:
+            self._max_body_chars = max(0, int(max_body_chars))
+        if max_replies is not None:
+            self._max_replies = max(0, int(max_replies))
+
     async def judge(
         self,
         *,

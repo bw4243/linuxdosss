@@ -128,6 +128,10 @@ class Scanner:
         self._weights = weights
         self._max_age_days = max_age_days
 
+    def update_settings(self, weights: WatchSettings) -> None:
+        """Apply new scoring weights to subsequent scans."""
+        self._weights = weights
+
     async def scan(
         self,
         source: MonitorSource,

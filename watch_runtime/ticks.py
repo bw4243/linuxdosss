@@ -142,12 +142,19 @@ async def run_scan_tick(
                 batch_size = max(
                     1, int(runtime["watch_settings"].llm_batch_size)
                 )
-                for chunk_start in range(0, len(dedup_hit_pairs), batch_size):
-                    chunk = dedup_hit_pairs[chunk_start : chunk_start + batch_size]
-                    batch_input = [
-                        (h.item, h.content, h.second_pass) for h, _ in chunk
-                    ]
-                    sem_verdicts.update(await sem_judge.batch_judge(batch_input))
+                try:
+                    for chunk_start in range(0, len(dedup_hit_pairs), batch_size):
+                        chunk = dedup_hit_pairs[chunk_start : chunk_start + batch_size]
+                        batch_input = [
+                            (h.item, h.content, h.second_pass) for h, _ in chunk
+                        ]
+                        sem_verdicts.update(await sem_judge.batch_judge(batch_input))
+                except Exception as exc:  # noqa: BLE001 - LLM fail-open
+                    logger.warning(
+                        "watch scan: semantic batch judge failed; fail-open (%s)",
+                        exc,
+                    )
+                    sem_verdicts = {}
                 for hit, verdicts in dedup_hit_pairs:
                     sv = sem_verdicts.get(hit.item.topic_id)
                     if sv is not None and not sv.approved:
@@ -177,12 +184,7 @@ async def run_scan_tick(
                         status=hit_status,
                     )
                     if semantic_verdict is not None:
-                        store.set_hit_judge_status(
-                            hit_id,
-                            status=_semantic_status(semantic_verdict),
-                            confidence=semantic_verdict.confidence,
-                            reason=semantic_verdict.reason,
-                        )
+                        _persist_judge_status(store, hit_id, semantic_verdict)
                     if semantic_approved and should_dispatch(verdict):
                         outcome = runtime["push_strategy"].dispatch_one(
                             hit_id=hit_id,
@@ -273,15 +275,38 @@ def _semantic_status(verdict: Any) -> str:
     reason = (getattr(verdict, "reason", "") or "").lower()
     if "no content" in reason or "no full content" in reason:
         return "skipped_no_content"
-    if "unavailable" in reason or "fail-open" in reason:
+    if (
+        "unavailable" in reason
+        or "fail-open" in reason
+        or "non-array" in reason
+        or "malformed" in reason
+        or "not in batch response" in reason
+    ):
         if "timeout" in reason:
             return "fail_open_timeout"
-        if "parse" in reason or "json" in reason:
+        if "parse" in reason or "json" in reason or "non-array" in reason:
             return "fail_open_parse"
         if "api" in reason or "http" in reason:
             return "fail_open_api_error"
         return "fail_open_unknown"
     return "approved" if bool(getattr(verdict, "approved", False)) else "rejected"
+
+
+def _persist_judge_status(store: WatchStore, hit_id: int, verdict: Any) -> None:
+    """Persist semantic judge metadata without breaking the watch tick."""
+    try:
+        store.set_hit_judge_status(
+            hit_id,
+            status=_semantic_status(verdict),
+            confidence=verdict.confidence,
+            reason=verdict.reason,
+        )
+    except Exception as exc:  # noqa: BLE001 - observability is fail-open
+        logger.warning(
+            "watch scan: failed to persist semantic judge status for hit_id=%s; continuing (%s)",
+            hit_id,
+            exc,
+        )
 
 
 def run_push_tick(

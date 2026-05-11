@@ -101,6 +101,14 @@ class PushStrategy:
 
     # ----- public API --------------------------------------------------
 
+    def update_settings(self, settings: WatchSettings) -> None:
+        """Apply new threshold/cadence settings to future dispatches."""
+        self._settings = settings
+
+    def update_notifier(self, notifier: Notifier) -> None:
+        """Swap notifier channels without rebuilding the whole strategy."""
+        self._notifier = notifier
+
     def dispatch_pending(self, *, max_hits: int = 200) -> DispatchOutcome:
         """Pull pending hits from the store and dispatch them.
 
