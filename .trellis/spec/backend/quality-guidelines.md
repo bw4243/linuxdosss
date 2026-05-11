@@ -104,3 +104,61 @@ settings_service.subscribe(
 ```
 
 Use explicit rebuild only for settings whose contract requires it (for example schedule/source lifecycle changes).
+
+## Scenario: Schema-v2 watch source profiles
+
+### 1. Scope / Trigger
+- Trigger: Web Admin watch sources moved from a raw string to a persisted schema-v2 object array with per-source enable/interval flags.
+- Use code-spec depth whenever a change touches `watch_runtime.sources_store`, `/watch/sources`, `/watch/sources/{source_key}`, or source health rendering.
+
+### 2. Signatures
+- Persisted file shape: `{"schema_version": 2, "sources": [{"raw": str, "enabled": bool, "interval_minutes": int | null}]}`.
+- Compatibility load helpers:
+  - `load_sources_profile(path) -> WatchSourcesProfile | None`
+  - `load_sources_config(path) -> str | None`
+  - `save_sources_profile(path, profile) -> None`
+  - `save_sources_config(path, raw) -> None`
+- Web API:
+  - `GET /watch/sources`
+  - `PUT /watch/sources`
+  - `PATCH /watch/sources/{source_key}`
+  - `GET /watch/sources/health`
+- Runtime hook: `WatchRuntimeAssembly.update_sources_profile(profile) -> None`.
+
+### 3. Contracts
+- `raw` input remains backward compatible; if a file contains only `{raw: "latest,tag:x"}`, the loader converts it into a v2 view.
+- `enabled_raw()` returns only enabled entries joined by comma; disabled entries stay persisted but are excluded from runtime scanning.
+- `interval_minutes` is optional and only enforced when present. Legacy raw-only sources keep existing scan cadence.
+- Health rows must report `health_status` from runtime store history: `disabled`, `never_run`, `error`, or `ok`.
+
+### 4. Validation & Error Matrix
+- Missing/invalid JSON -> loader returns `None`, caller falls back to raw/env defaults.
+- `sources` field not a list -> HTTP 422 on PUT/PATCH.
+- Source entry raw resolves to zero or multiple parsed sources -> HTTP 422.
+- PATCH without `enabled` or `interval_minutes` -> HTTP 422.
+- Source key not found -> HTTP 404.
+
+### 5. Good/Base/Bad Cases
+- Good: `[{raw: "latest", enabled: true, interval_minutes: 5}, {raw: "tag:deals", enabled: false}]` persists and reloads with the disabled entry intact.
+- Base: old `{raw: "latest,tag:deals"}` file loads as a v2 view and `GET /watch/sources` still shows enabled sources.
+- Bad: writing only the enabled raw string back to disk and discarding disabled/interval metadata; this breaks round-trip edits and health rendering.
+
+### 6. Tests Required
+- Round-trip tests for `load_sources_profile` / `save_sources_profile` and legacy raw compatibility.
+- API tests for `GET`, `PUT`, and `PATCH` source management.
+- Runtime tests proving explicit per-source intervals skip not-yet-due sources.
+- Health tests proving `ok` / `error` / `disabled` / `never_run` mapping.
+
+### 7. Wrong vs Correct
+#### Wrong
+```python
+# Loses disabled/interval metadata and keeps only the joined raw string.
+save_sources_config(path, enabled_raw)
+```
+
+#### Correct
+```python
+save_sources_profile(path, profile)
+```
+
+Use `save_sources_config()` only as the compatibility shim for legacy raw-only callers.

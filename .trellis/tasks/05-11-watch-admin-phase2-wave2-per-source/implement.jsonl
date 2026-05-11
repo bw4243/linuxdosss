@@ -1,0 +1,5 @@
+﻿{"file": ".trellis/spec/backend/index.md", "reason": "Backend conventions index."}
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "Runtime hot-reload and source management quality contracts."}
+{"file": ".trellis/spec/backend/error-handling.md", "reason": "Fail-open source profile parsing and API errors."}
+{"file": ".trellis/spec/guides/cross-layer-thinking-guide.md", "reason": "Source schema flows across persisted JSON/API/runtime/tick."}
+{"file": ".trellis/spec/guides/code-reuse-thinking-guide.md", "reason": "Keep source parsing/persistence centralized."}
