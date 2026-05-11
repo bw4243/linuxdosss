@@ -1,7 +1,0 @@
-﻿{"file": ".trellis/spec/backend/index.md", "reason": "Backend conventions index for Phase 2 runtime/admin changes."}
-{"file": ".trellis/spec/backend/database-guidelines.md", "reason": "SQLite persistence and migration/update patterns."}
-{"file": ".trellis/spec/backend/error-handling.md", "reason": "Fail-open and API error handling expectations."}
-{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "Quality and testing expectations for backend changes."}
-{"file": ".trellis/spec/backend/logging-guidelines.md", "reason": "Audit/logging sensitivity and masking context."}
-{"file": ".trellis/spec/guides/cross-layer-thinking-guide.md", "reason": "Settings and judge_status flow across API/service/database/runtime."}
-{"file": ".trellis/spec/guides/code-reuse-thinking-guide.md", "reason": "Avoid duplicating config/update helpers while wiring subscribers."}
