@@ -430,13 +430,16 @@ class TestSources:
         data = resp.json()
         assert data["raw"] == "latest"
         assert isinstance(data["normalized"], list)
+        assert data["schema_version"] == 2
+        assert data["sources"][0]["key"] == "latest"
 
     def test_update_sources(self, client, operator_token, mock_assembly):
         mock_assembly.config.sources_raw_override = "latest"
-        mock_assembly.update_sources = MagicMock()
+        mock_assembly.update_sources_profile = MagicMock()
         resp = client.put("/watch/sources", json={"raw": "tag:lottery"}, headers=_auth(operator_token))
         assert resp.status_code == 200
-        mock_assembly.update_sources.assert_called_once_with("tag:lottery")
+        profile = mock_assembly.update_sources_profile.call_args.args[0]
+        assert profile.enabled_raw() == "tag:lottery"
 
     def test_update_sources_viewer_forbidden(self, client, viewer_token):
         resp = client.put("/watch/sources", json={"raw": "latest"}, headers=_auth(viewer_token))
@@ -444,10 +447,70 @@ class TestSources:
 
     def test_update_sources_blank_falls_back_to_latest(self, client, operator_token, mock_assembly):
         mock_assembly.config.sources_raw_override = "latest"
-        mock_assembly.update_sources = MagicMock()
+        mock_assembly.update_sources_profile = MagicMock()
         resp = client.put("/watch/sources", json={"raw": "   "}, headers=_auth(operator_token))
         assert resp.status_code == 200
-        mock_assembly.update_sources.assert_called_once_with("latest")
+        profile = mock_assembly.update_sources_profile.call_args.args[0]
+        assert profile.enabled_raw() == "latest"
+
+    def test_update_sources_v2_profile(self, client, operator_token, mock_assembly):
+        mock_assembly.update_sources_profile = MagicMock()
+        resp = client.put(
+            "/watch/sources",
+            json={
+                "sources": [
+                    {"raw": "latest", "enabled": True, "interval_minutes": 5},
+                    {"raw": "tag:deals", "enabled": False, "interval_minutes": 30},
+                ]
+            },
+            headers=_auth(operator_token),
+        )
+        assert resp.status_code == 200
+        profile = mock_assembly.update_sources_profile.call_args.args[0]
+        assert profile.enabled_raw() == "latest"
+        assert profile.sources[0].interval_minutes == 5
+        data = resp.json()
+        assert data["sources"][1]["enabled"] is False
+        assert data["sources"][1]["health_status"] == "disabled"
+
+    def test_patch_source_interval(self, client, operator_token, mock_assembly):
+        from watch_runtime.sources_store import profile_from_sources
+
+        mock_assembly.sources_profile.return_value = profile_from_sources(
+            [
+                {"raw": "latest", "enabled": True},
+                {"raw": "tag:deals", "enabled": True},
+            ]
+        )
+        mock_assembly.update_sources_profile = MagicMock()
+        resp = client.patch(
+            "/watch/sources/tag:deals",
+            json={"enabled": False, "interval_minutes": 30},
+            headers=_auth(operator_token),
+        )
+        assert resp.status_code == 200
+        profile = mock_assembly.update_sources_profile.call_args.args[0]
+        assert profile.sources[1].enabled is False
+        assert profile.sources[1].interval_minutes == 30
+
+    def test_sources_health_reports_last_error(self, client, viewer_token, mock_assembly):
+        from watch_runtime.sources_store import profile_from_sources
+
+        mock_run = MagicMock()
+        mock_run.run_at = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        mock_run.error = "boom"
+        mock_assembly.sources_profile.return_value = profile_from_sources(
+            [{"raw": "latest", "enabled": True, "interval_minutes": 5}]
+        )
+        mock_assembly.store().list_recent_runs.return_value = [mock_run]
+
+        resp = client.get("/watch/sources/health", headers=_auth(viewer_token))
+
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data[0]["key"] == "latest"
+        assert data[0]["health_status"] == "error"
+        assert data[0]["last_error"] == "boom"
 
 
 class TestLogs:

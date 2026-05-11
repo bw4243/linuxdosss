@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import os
 import sys
+import json
+import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -20,6 +22,7 @@ from watch_runtime.assembly import (  # noqa: E402
     WatchRuntimeError,
 )
 from watch_runtime.builder import normalize_watch_sources_raw  # noqa: E402
+from watch_runtime.sources_store import profile_from_sources  # noqa: E402
 
 
 class TestWatchRuntimeConfigValidation(unittest.TestCase):
@@ -148,6 +151,34 @@ class TestUpdateSources(unittest.TestCase):
         self.assertEqual(assembly._config.sources_raw_override, "tag:lottery,category:deals")
         self.assertIsNone(assembly._runtime)
         self.assertIsNone(assembly._service)
+
+    def test_update_sources_profile_persists_v2_and_clears_runtime(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            sources_path = Path(tmp) / "sources.json"
+            config = WatchRuntimeConfig(
+                db_path="/tmp/test.db",
+                watch_profile_path=Path(tmp) / "profile.json",
+                watch_sources_path=sources_path,
+                sources_raw_override="latest",
+            )
+            assembly = WatchRuntimeAssembly(config)
+            assembly._runtime = {"fake": True}
+            assembly._service = MagicMock()
+            profile = profile_from_sources(
+                [
+                    {"raw": "latest", "enabled": True, "interval_minutes": 5},
+                    {"raw": "tag:deals", "enabled": False, "interval_minutes": 30},
+                ]
+            )
+
+            assembly.update_sources_profile(profile)
+
+            self.assertEqual(assembly.config.sources_raw_override, "latest")
+            self.assertIsNone(assembly._runtime)
+            self.assertIsNone(assembly._service)
+            payload = json.loads(sources_path.read_text(encoding="utf-8"))
+            self.assertEqual(payload["schema_version"], 2)
+            self.assertFalse(payload["sources"][1]["enabled"])
 
 
 def _watch_settings(**overrides) -> WatchSettings:

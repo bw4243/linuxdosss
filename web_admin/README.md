@@ -75,7 +75,9 @@ venv312\Scripts\python.exe -m web_admin.main
 | PATCH | `/watch/rules/{name}` | 编辑规则；`body.new_name` 触发重命名 | operator+ |
 | DELETE | `/watch/rules/{name}` | 删除规则 | **admin** |
 | GET | `/watch/sources` | 查看监控源配置 | viewer+ |
-| PUT | `/watch/sources` | 修改监控源（写入 `web_admin_watch_sources.json`，重启仍生效） | operator+ |
+| PUT | `/watch/sources` | 整体替换监控源；兼容 `{raw}`，也支持 schema v2 `sources[]` | operator+ |
+| PATCH | `/watch/sources/{source_key}` | 修改单个 source 的 `enabled` / `interval_minutes` | operator+ |
+| GET | `/watch/sources/health` | per-source 健康面板数据（最近 run、错误、状态） | viewer+ |
 | GET | `/watch/schedule` | 查看调度配置 | viewer+ |
 | PUT | `/watch/schedule` | 修改调度（response 含 `restart_status`：`not_running` / `restarted` / `failed`） | operator+ |
 | POST | `/watch/start` | 启动监控 | operator+ |
@@ -172,7 +174,7 @@ content_watch/      ← 监控核心（扫描、去重、推送、存储）
 
 - Web Admin 使用独立 SQLite 文件（默认 `user_data/web_admin.db`），与桌面 GUI 完全隔离。
 - 调度配置存储在 `user_data/web_admin_watch_profile.json`（不共享 GUI 的 `watch_profile.json`）。
-- 监控源持久化在 `user_data/web_admin_watch_sources.json`：PUT 后立即写入，进程重启后自动从文件读回；`WEB_ADMIN_WATCH_SOURCES` 环境变量仅作为初始默认值与文件损坏时的回落。
+- 监控源持久化在 `user_data/web_admin_watch_sources.json`：PUT/PATCH 后立即写入，进程重启后自动从文件读回；`WEB_ADMIN_WATCH_SOURCES` 环境变量仅作为初始默认值与文件损坏时的回落。新格式为 `{"schema_version":2,"sources":[{"raw":"latest","enabled":true,"interval_minutes":5}]}`；旧 `{raw:"latest,tag:x"}` 会自动兼容并按 v2 返回。
 - 启动时自动运行迁移；迁移失败时服务拒绝启动（fail-fast）。
 
 ## 安全说明

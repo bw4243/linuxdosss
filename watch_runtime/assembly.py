@@ -111,13 +111,16 @@ class WatchRuntimeAssembly:
         # process restart; the GUI passes ``watch_sources_path=None``
         # and is unaffected.
         if config.watch_sources_path is not None:
-            from .sources_store import load_sources_config
+            from .sources_store import load_sources_profile
 
-            persisted = load_sources_config(config.watch_sources_path)
-            if persisted is not None:
+            persisted_profile = load_sources_profile(config.watch_sources_path)
+            if persisted_profile is not None:
                 from dataclasses import replace as _replace
 
-                config = _replace(config, sources_raw_override=persisted)
+                config = _replace(
+                    config,
+                    sources_raw_override=persisted_profile.enabled_raw(),
+                )
         self._config = config
         self._lock = threading.Lock()
         self._store: Any = None
@@ -170,6 +173,7 @@ class WatchRuntimeAssembly:
                 return self._runtime
         store = self.store()
         settings = self._load_settings()
+        sources_profile = self.sources_profile()
         # Build outside the lock: builder uses blocking IO (network
         # imports, dedup rehydrate) that we do not want serialized
         # against snapshot() calls.
@@ -180,6 +184,7 @@ class WatchRuntimeAssembly:
                 store,
                 settings=settings,
                 raw_sources=self._config.sources_raw_override,
+                source_profile=sources_profile,
                 enable_semantic_judge=self._config.enable_semantic_judge,
                 telemetry_hook=self._config.telemetry_hook,
                 push_log_hook=self._config.push_log_hook,
@@ -279,6 +284,19 @@ class WatchRuntimeAssembly:
 
         return save_watch_profile(profile, self._config.watch_profile_path)
 
+    def sources_profile(self) -> Any:
+        """Return normalized source profile for Web Admin-managed sources."""
+        if self._config.watch_sources_path is not None:
+            from .sources_store import load_sources_profile, profile_from_raw
+
+            persisted = load_sources_profile(self._config.watch_sources_path)
+            if persisted is not None:
+                return persisted
+            return profile_from_raw(self._config.sources_raw_override)
+        from .sources_store import profile_from_raw
+
+        return profile_from_raw(self._config.sources_raw_override)
+
     # ------------------------------------------------------------------
     # Lifecycle
     # ------------------------------------------------------------------
@@ -297,6 +315,17 @@ class WatchRuntimeAssembly:
             from .sources_store import save_sources_config
 
             save_sources_config(self._config.watch_sources_path, raw_sources)
+        self._config = _replace(self._config, sources_raw_override=raw_sources)
+        self._rebuild_runtime()
+
+    def update_sources_profile(self, profile: Any) -> None:
+        """Persist a schema-v2 source profile and rebuild the runtime."""
+        from dataclasses import replace as _replace
+        from .sources_store import save_sources_profile
+
+        raw_sources = profile.enabled_raw()
+        if self._config.watch_sources_path is not None:
+            save_sources_profile(self._config.watch_sources_path, profile)
         self._config = _replace(self._config, sources_raw_override=raw_sources)
         self._rebuild_runtime()
 

@@ -8,6 +8,7 @@ import sys
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import MagicMock
 
 _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 if _REPO_ROOT not in sys.path:
@@ -18,8 +19,14 @@ from watch_runtime.assembly import (  # noqa: E402
     WatchRuntimeConfig,
 )
 from watch_runtime.sources_store import (  # noqa: E402
+    WatchSourceConfig,
+    build_interval_map,
     load_sources_config,
+    load_sources_profile,
+    parse_sources_payload,
+    profile_from_raw,
     save_sources_config,
+    save_sources_profile,
 )
 
 
@@ -62,6 +69,55 @@ class TestSourcesStore(unittest.TestCase):
             save_sources_config(p, "second")
             self.assertEqual(load_sources_config(p), "second")
             self.assertFalse((p.with_suffix(p.suffix + ".tmp")).exists())
+
+    def test_profile_from_raw_splits_legacy_expression(self) -> None:
+        profile = profile_from_raw("latest, tag:deals")
+        self.assertEqual(profile.schema_version, 2)
+        self.assertEqual([entry.raw for entry in profile.sources], ["latest", "tag:deals"])
+        self.assertEqual(profile.enabled_raw(), "latest,tag:deals")
+
+    def test_parse_v2_sources_and_interval_map(self) -> None:
+        profile = parse_sources_payload(
+            {
+                "schema_version": 2,
+                "sources": [
+                    {"raw": "latest", "enabled": True, "interval_minutes": 5},
+                    {"raw": "tag:deals", "enabled": False, "interval_minutes": 30},
+                ],
+            }
+        )
+
+        self.assertEqual(profile.enabled_raw(), "latest")
+        self.assertEqual(build_interval_map(profile.sources), {"latest": 5})
+
+    def test_save_and_load_profile_preserves_disabled_interval(self) -> None:
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "sources.json"
+            profile = parse_sources_payload(
+                {
+                    "sources": [
+                        WatchSourceConfig("latest", interval_minutes=5).to_payload(),
+                        WatchSourceConfig("tag:deals", enabled=False, interval_minutes=30).to_payload(),
+                    ]
+                }
+            )
+
+            save_sources_profile(path, profile)
+            loaded = load_sources_profile(path)
+
+            self.assertIsNotNone(loaded)
+            assert loaded is not None
+            self.assertEqual(loaded.sources[0].interval_minutes, 5)
+            self.assertFalse(loaded.sources[1].enabled)
+            self.assertEqual(loaded.sources[1].interval_minutes, 30)
+
+    def test_invalid_payload_returns_none(self) -> None:
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "sources.json"
+            path.write_text("{bad json", encoding="utf-8")
+
+            self.assertIsNone(load_sources_profile(path))
+            self.assertIsNone(load_sources_config(path))
 
 
 class TestAssemblyPersistsSources(unittest.TestCase):
@@ -132,6 +188,36 @@ class TestAssemblyPersistsSources(unittest.TestCase):
             self.assertEqual(
                 assembly2.config.sources_raw_override, "after-put"
             )
+
+    def test_update_sources_profile_persists_v2_and_clears_runtime(self) -> None:
+        with TemporaryDirectory() as tmp:
+            sources_path = Path(tmp) / "sources.json"
+            config = WatchRuntimeConfig(
+                db_path="/tmp/test.db",
+                watch_profile_path=Path(tmp) / "profile.json",
+                watch_sources_path=sources_path,
+                sources_raw_override="initial",
+            )
+            assembly = WatchRuntimeAssembly(config)
+            assembly._runtime = {"fake": True}
+            assembly._service = MagicMock()
+            profile = parse_sources_payload(
+                {
+                    "sources": [
+                        {"raw": "latest", "enabled": True, "interval_minutes": 5},
+                        {"raw": "tag:deals", "enabled": False, "interval_minutes": 30},
+                    ]
+                }
+            )
+
+            assembly.update_sources_profile(profile)
+
+            self.assertEqual(assembly.config.sources_raw_override, "latest")
+            self.assertIsNone(assembly._runtime)
+            self.assertIsNone(assembly._service)
+            payload = json.loads(sources_path.read_text(encoding="utf-8"))
+            self.assertEqual(payload["schema_version"], 2)
+            self.assertFalse(payload["sources"][1]["enabled"])
 
     def test_update_sources_without_path_does_not_write_file(self) -> None:
         with TemporaryDirectory() as tmp:

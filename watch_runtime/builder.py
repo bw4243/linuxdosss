@@ -63,6 +63,7 @@ def build_watch_runtime(
     *,
     settings: Any,
     raw_sources: Optional[str] = None,
+    source_profile: Any = None,
     enable_semantic_judge: bool = True,
     telemetry_hook: Optional[Callable[..., None]] = None,
     push_log_hook: Optional[Callable[..., None]] = None,
@@ -79,6 +80,9 @@ def build_watch_runtime(
             attributes as in :class:`LinuxDoSettings`.
         raw_sources: Optional override for the monitor source string;
             defaults to ``settings.monitoring.monitor_sources_raw``.
+        source_profile: Optional Web Admin schema-v2 source profile.
+            When provided, enabled sources and explicit per-source
+            intervals come from the profile.
         enable_semantic_judge: Opt-out for callers that want to skip
             LLM wiring (e.g. pure unit tests). When ``True`` the judge
             is still only instantiated if
@@ -117,11 +121,16 @@ def build_watch_runtime(
     dispatcher = CollectorDispatcher(api_collector)
     watch_settings = settings.watch
 
-    normalized_sources = normalize_watch_sources_raw(
-        raw_sources
-        if raw_sources is not None
-        else getattr(settings.monitoring, "monitor_sources_raw", None)
-    )
+    source_intervals: dict[str, int] = {}
+    if source_profile is not None:
+        normalized_sources = source_profile.enabled_raw()
+        source_intervals = source_profile.interval_map()
+    else:
+        normalized_sources = normalize_watch_sources_raw(
+            raw_sources
+            if raw_sources is not None
+            else getattr(settings.monitoring, "monitor_sources_raw", None)
+        )
     if not normalized_sources or normalized_sources == "latest":
         logger.info(
             "watch runtime: monitor sources fall back to 'latest'"
@@ -176,6 +185,7 @@ def build_watch_runtime(
         "watch_settings": watch_settings,
         "sources_raw": normalized_sources,
         "parse_sources": parse_sources,
+        "source_intervals": source_intervals,
         "dispatcher": dispatcher,
         "scanner": Scanner(dispatcher, watch_settings),
         "pipeline": EnrichmentPipeline(dispatcher, watch_settings),

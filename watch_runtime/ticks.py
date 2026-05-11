@@ -9,7 +9,7 @@ store (rules/items/hits/runs) and update the caller-supplied
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Mapping, Optional
 
 from content_watch.store import WatchStore
@@ -74,7 +74,14 @@ async def run_scan_tick(
         len(rules),
     )
 
+    source_intervals = runtime.get("source_intervals") or {}
     for source in sources:
+        if not _source_due(store, source, source_intervals):
+            logger.info(
+                "watch scan: source %s skipped; interval not due",
+                getattr(source, "key", "<unknown>"),
+            )
+            continue
         scan_result = await runtime["scanner"].scan(source, rules)
         run_at = datetime.now(tz=timezone.utc)
         hit_count = 0
@@ -307,6 +314,50 @@ def _persist_judge_status(store: WatchStore, hit_id: int, verdict: Any) -> None:
             hit_id,
             exc,
         )
+
+
+def _source_due(store: WatchStore, source: Any, interval_map: Mapping[str, int]) -> bool:
+    """Return whether ``source`` should run in this tick.
+
+    Only explicit per-source intervals from schema-v2 config are
+    enforced. Legacy/raw sources have no entry in ``interval_map`` and
+    keep the existing global tick behavior.
+    """
+    key = getattr(source, "key", None)
+    if not key or key not in interval_map:
+        return True
+    try:
+        interval = int(interval_map[key])
+    except (TypeError, ValueError):
+        return True
+    if interval < 1:
+        return True
+    try:
+        recent = store.list_recent_runs(source_key=str(key), limit=1)
+    except Exception as exc:  # noqa: BLE001 - health query must not block scans
+        logger.debug("watch scan: source interval check failed for %s: %s", key, exc)
+        return True
+    if not recent:
+        return True
+    last_run_at = _coerce_datetime(getattr(recent[0], "run_at", None))
+    if last_run_at is None:
+        return True
+    return datetime.now(tz=timezone.utc) - last_run_at >= timedelta(minutes=interval)
+
+
+def _coerce_datetime(value: Any) -> Optional[datetime]:
+    if isinstance(value, datetime):
+        dt = value
+    elif isinstance(value, str):
+        try:
+            dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+    else:
+        return None
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
 
 
 def run_push_tick(

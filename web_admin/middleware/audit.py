@@ -255,6 +255,8 @@ class AuditMiddleware(BaseHTTPMiddleware):
 
         if path == "/watch/sources":
             return "sources", None, method.lower()
+        if path.startswith("/watch/sources/"):
+            return "source", path.rsplit("/", 1)[-1] or None, method.lower()
         if path == "/watch/schedule":
             return "schedule", None, method.lower()
         if path == "/admin/llm-config":

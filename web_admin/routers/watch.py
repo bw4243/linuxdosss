@@ -85,12 +85,38 @@ class WatchStatusResponse(BaseModel):
 
 
 class SourcesResponse(BaseModel):
+    schema_version: int = 2
     raw: str
     normalized: list[str]
+    sources: list["SourceResponse"] = Field(default_factory=list)
 
 
 class SourcesUpdate(BaseModel):
+    raw: Optional[str] = None
+    sources: Optional[list["SourceConfigUpdate"]] = None
+
+
+class SourceConfigUpdate(BaseModel):
     raw: str
+    enabled: bool = True
+    interval_minutes: Optional[int] = Field(default=None, ge=1, le=1440)
+
+
+class SourcePatch(BaseModel):
+    enabled: Optional[bool] = None
+    interval_minutes: Optional[int] = Field(default=None, ge=1, le=1440)
+
+
+class SourceResponse(BaseModel):
+    raw: str
+    key: str
+    type: str
+    value: Optional[str] = None
+    enabled: bool
+    interval_minutes: Optional[int] = None
+    last_run_at: Optional[str] = None
+    last_error: Optional[str] = None
+    health_status: str
 
 
 class HitResponse(BaseModel):
@@ -499,33 +525,192 @@ def rollback_rule_version(
 
 @router.get("/sources", response_model=SourcesResponse)
 def get_sources(request: Request, user: User = Depends(_read_dep)):
-    """Return the current watch source expression and its parsed form."""
+    """Return current source profile plus per-source health."""
     assembly = _get_assembly(request)
-    raw = assembly.config.sources_raw_override or "latest"
-    try:
-        from ai_comment_core.monitor_source_parser import parse_sources
-        parsed = parse_sources(raw)
-        normalized = [s.key for s in parsed]
-    except Exception:
-        normalized = [raw]
-    return SourcesResponse(raw=raw, normalized=normalized)
+    return _sources_response(assembly)
 
 
 @router.put("/sources", response_model=SourcesResponse)
 def update_sources(body: SourcesUpdate, request: Request, user: User = Depends(_write_dep)):
-    """Update the watch source expression. Persists via the assembly so
-    the value survives process restarts (see WatchRuntimeAssembly.update_sources).
-    """
+    """Replace source config from legacy raw input or schema-v2 sources."""
     assembly = _get_assembly(request)
-    raw = body.raw.strip() or "latest"
-    assembly.update_sources(raw)
+    profile = _profile_from_sources_update(body)
+    updater = getattr(assembly, "update_sources_profile", None)
+    if callable(updater):
+        updater(profile)
+    else:
+        assembly.update_sources(profile.enabled_raw())
+    return _sources_response(assembly, profile=profile)
+
+
+@router.patch("/sources/{source_key:path}", response_model=SourcesResponse)
+def patch_source(
+    source_key: str,
+    body: SourcePatch,
+    request: Request,
+    user: User = Depends(_write_dep),
+):
+    """Update one source's enabled flag or explicit interval."""
+    if body.enabled is None and body.interval_minutes is None:
+        raise HTTPException(status_code=422, detail="No source changes provided")
+    assembly = _get_assembly(request)
+    profile = _load_sources_profile(assembly)
+    matched = False
+    updated_sources = []
+    for entry in profile.sources:
+        entry_key = _source_key_for_raw(entry.raw)
+        if entry_key == source_key:
+            matched = True
+            from watch_runtime.sources_store import WatchSourceConfig
+
+            updated_sources.append(
+                WatchSourceConfig(
+                    raw=entry.raw,
+                    enabled=entry.enabled if body.enabled is None else body.enabled,
+                    interval_minutes=(
+                        entry.interval_minutes
+                        if body.interval_minutes is None
+                        else body.interval_minutes
+                    ),
+                )
+            )
+        else:
+            updated_sources.append(entry)
+    if not matched:
+        raise HTTPException(status_code=404, detail="Source not found")
+    from watch_runtime.sources_store import profile_from_sources
+
+    updated = profile_from_sources(updated_sources)
+    updater = getattr(assembly, "update_sources_profile", None)
+    if callable(updater):
+        updater(updated)
+    else:
+        assembly.update_sources(updated.enabled_raw())
+    return _sources_response(assembly, profile=updated)
+
+
+@router.get("/sources/health", response_model=list[SourceResponse])
+def get_sources_health(request: Request, user: User = Depends(_read_dep)):
+    """Return per-source health rows for a future health panel."""
+    assembly = _get_assembly(request)
+    return _source_rows(assembly, _load_sources_profile(assembly))
+
+
+def _profile_from_sources_update(body: SourcesUpdate):
+    from watch_runtime.sources_store import profile_from_raw, profile_from_sources
+
+    if body.sources is not None:
+        profile = profile_from_sources([_model_payload(item) for item in body.sources])
+    elif body.raw is not None:
+        profile = profile_from_raw(body.raw)
+    else:
+        raise HTTPException(status_code=422, detail="Either raw or sources is required")
+    _validate_source_profile(profile)
+    return profile
+
+
+def _model_payload(model: BaseModel) -> dict:
+    dump = getattr(model, "model_dump", None)
+    return dump() if callable(dump) else model.dict()
+
+
+def _load_sources_profile(assembly):
+    from watch_runtime.sources_store import WatchSourcesProfile, profile_from_raw
+
+    getter = getattr(assembly, "sources_profile", None)
+    if callable(getter):
+        try:
+            profile = getter()
+            if isinstance(profile, WatchSourcesProfile):
+                return profile
+        except Exception:  # noqa: BLE001 - fall back to legacy raw
+            logger.debug("watch sources: assembly.sources_profile failed", exc_info=True)
+    raw = getattr(getattr(assembly, "config", None), "sources_raw_override", None)
+    return profile_from_raw(raw)
+
+
+def _sources_response(assembly, *, profile=None) -> SourcesResponse:
+    profile = profile or _load_sources_profile(assembly)
+    rows = _source_rows(assembly, profile)
+    raw = profile.enabled_raw()
+    return SourcesResponse(
+        schema_version=profile.schema_version,
+        raw=raw,
+        normalized=[row.key for row in rows if row.enabled],
+        sources=rows,
+    )
+
+
+def _source_rows(assembly, profile) -> list[SourceResponse]:
+    rows: list[SourceResponse] = []
+    for entry in profile.sources:
+        parsed = _parse_one_source(entry.raw)
+        key = getattr(parsed, "key", entry.raw)
+        latest = _latest_run(assembly, key)
+        last_run_at = _dt_to_iso(getattr(latest, "run_at", None)) if latest else None
+        last_error = None if latest is None else getattr(latest, "error", None)
+        if not entry.enabled:
+            health = "disabled"
+        elif latest is None:
+            health = "never_run"
+        elif last_error:
+            health = "error"
+        else:
+            health = "ok"
+        rows.append(
+            SourceResponse(
+                raw=entry.raw,
+                key=key,
+                type=getattr(parsed, "type", "unknown"),
+                value=getattr(parsed, "value", None),
+                enabled=entry.enabled,
+                interval_minutes=entry.interval_minutes,
+                last_run_at=last_run_at,
+                last_error=None if last_error is None else str(last_error),
+                health_status=health,
+            )
+        )
+    return rows
+
+
+def _validate_source_profile(profile) -> None:
+    for entry in profile.sources:
+        parsed = _parse_sources(entry.raw)
+        if len(parsed) != 1:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Source entry raw must resolve to exactly one source: {entry.raw}",
+            )
+
+
+def _source_key_for_raw(raw: str) -> str:
+    parsed = _parse_one_source(raw)
+    return getattr(parsed, "key", raw)
+
+
+def _parse_one_source(raw: str):
+    parsed = _parse_sources(raw)
+    return parsed[0] if parsed else type("UnknownSource", (), {"key": raw, "type": "unknown", "value": None})()
+
+
+def _parse_sources(raw: str):
+    from ai_comment_core.monitor_source_parser import parse_sources
+
+    return parse_sources(raw)
+
+
+def _latest_run(assembly, source_key: str):
     try:
-        from ai_comment_core.monitor_source_parser import parse_sources
-        parsed = parse_sources(raw)
-        normalized = [s.key for s in parsed]
-    except Exception:
-        normalized = [raw]
-    return SourcesResponse(raw=raw, normalized=normalized)
+        runs = assembly.store().list_recent_runs(source_key=source_key, limit=1)
+    except Exception:  # noqa: BLE001 - health should not break source view
+        return None
+    if not isinstance(runs, (list, tuple)) or not runs:
+        return None
+    return runs[0]
+
+
+def _dt_to_iso(value) -> Optional[str]:
+    return value.isoformat() if hasattr(value, "isoformat") else None
 
 
 # --- Schedule ---

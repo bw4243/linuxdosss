@@ -79,6 +79,7 @@ class _Store:
         self.hit_statuses: list[str] = []
         self.judge_statuses: list[tuple[int, str, float, str]] = []
         self.runs: list[WatchRun] = []
+        self.recent_runs = []
         self._next_hit_id = 1
         self.fail_judge_status_write = False
 
@@ -120,12 +121,17 @@ class _Store:
     def summarize_status(self):
         return SimpleNamespace(hits_total=len(self.hit_statuses), pending_count=0)
 
+    def list_recent_runs(self, *, source_key: str | None = None, limit: int = 100):
+        return self.recent_runs[:limit]
+
 
 class _Scanner:
     def __init__(self, item: WatchItem) -> None:
         self.item = item
+        self.calls = 0
 
     async def scan(self, source, rules):
+        self.calls += 1
         return SimpleNamespace(
             error=None,
             fetched=(self.item,),
@@ -184,10 +190,11 @@ class _SemanticJudge:
 
 
 def _runtime(item: WatchItem, settings: WatchSettings, semantic_judge, push_strategy):
+    scanner = _Scanner(item)
     return {
         "parse_sources": lambda raw: [SimpleNamespace(key="latest")],
         "sources_raw": "latest",
-        "scanner": _Scanner(item),
+        "scanner": scanner,
         "dispatcher": _Dispatcher(),
         "pipeline": _Pipeline(item),
         "dedup": Deduplicator(settings),
@@ -292,6 +299,38 @@ def test_run_scan_tick_semantic_exception_is_fail_open():
     assert store.hit_statuses == ["pending"]
     assert store.judge_statuses == []
     assert push_strategy.dispatched == [1]
+
+
+def test_run_scan_tick_skips_source_when_explicit_interval_not_due():
+    settings = _settings()
+    rule = _rule()
+    item = _item()
+    store = _Store(rule)
+    store.recent_runs = [
+        WatchRun(
+            run_at=datetime.now(tz=timezone.utc),
+            source_key="latest",
+            collector="api",
+            fetched_count=1,
+            hit_count=1,
+            notify_count=0,
+        )
+    ]
+    push_strategy = _PushStrategy()
+    runtime = _runtime(item, settings, None, push_strategy)
+    runtime["source_intervals"] = {"latest": 60}
+    scanner = runtime["scanner"]
+
+    asyncio.run(
+        run_scan_tick(
+            runtime=runtime,
+            store=store,  # type: ignore[arg-type]
+            service_provider=lambda: None,
+        )
+    )
+
+    assert scanner.calls == 0
+    assert store.hit_statuses == []
 
 
 def test_run_scan_tick_judge_status_write_failure_is_fail_open():
