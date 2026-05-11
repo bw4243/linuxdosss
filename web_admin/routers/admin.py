@@ -284,6 +284,7 @@ class LLMMetricsBucket(BaseModel):
 class LLMMetricsResponse(BaseModel):
     granularity: str
     buckets: list[LLMMetricsBucket]
+    budget_remaining: Optional[int] = None
 
 
 class LLMRecentEntry(BaseModel):
@@ -318,9 +319,18 @@ def get_llm_metrics(
         buckets = telemetry.aggregate(granularity=granularity, since=since, until=until)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    # Budget remaining
+    budget_remaining: Optional[int] = None
+    try:
+        service = _get_service(request)
+        daily_budget = int(service.get("WATCH_LLM_DAILY_TOKEN_BUDGET"))
+        budget_remaining = telemetry.budget_remaining(daily_budget)
+    except Exception:  # noqa: BLE001
+        pass
     return LLMMetricsResponse(
         granularity=granularity,
         buckets=[LLMMetricsBucket(**b.__dict__) for b in buckets],
+        budget_remaining=budget_remaining,
     )
 
 

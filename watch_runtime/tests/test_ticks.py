@@ -355,3 +355,89 @@ def test_run_scan_tick_judge_status_write_failure_is_fail_open():
     assert store.hit_statuses == ["pending"]
     assert store.judge_statuses == []
     assert push_strategy.dispatched == [1]
+
+
+def test_marginal_only_auto_approves_high_score():
+    """Items above threshold + band are auto-approved without LLM."""
+    settings = _settings()
+    rule = _rule()
+    item = _item()
+    store = _Store(rule)
+    push_strategy = _PushStrategy()
+    semantic = _SemanticJudge(
+        SemanticVerdict(approved=False, confidence=0.9, reason="should not be called")
+    )
+
+    runtime = _runtime(item, settings, semantic, push_strategy)
+    runtime["marginal_only"] = True
+    runtime["marginal_band"] = 1.0
+    runtime["relevance_threshold"] = 1.0  # score=3.0 > 1.0+1.0 → auto-approve
+
+    asyncio.run(
+        run_scan_tick(
+            runtime=runtime,
+            store=store,  # type: ignore[arg-type]
+            service_provider=lambda: None,
+        )
+    )
+
+    # Auto-approved by marginal filter (approved=True), so hit is "pending" and dispatched
+    assert store.hit_statuses == ["pending"]
+    assert push_strategy.dispatched == [1]
+
+
+def test_marginal_only_auto_rejects_low_score():
+    """Items below threshold - band are auto-rejected without LLM."""
+    settings = _settings()
+    rule = _rule()
+    item = _item()
+    store = _Store(rule)
+    push_strategy = _PushStrategy()
+    semantic = _SemanticJudge(
+        SemanticVerdict(approved=True, confidence=0.9, reason="should not be called")
+    )
+
+    runtime = _runtime(item, settings, semantic, push_strategy)
+    runtime["marginal_only"] = True
+    runtime["marginal_band"] = 0.5
+    runtime["relevance_threshold"] = 10.0  # score=3.0 < 10.0-0.5 → auto-reject
+
+    asyncio.run(
+        run_scan_tick(
+            runtime=runtime,
+            store=store,  # type: ignore[arg-type]
+            service_provider=lambda: None,
+        )
+    )
+
+    # Auto-rejected by marginal filter
+    assert store.hit_statuses == ["skipped"]
+    assert push_strategy.dispatched == []
+
+
+def test_marginal_only_sends_marginal_to_llm():
+    """Items within the band are sent to LLM."""
+    settings = _settings()
+    rule = _rule()
+    item = _item()
+    store = _Store(rule)
+    push_strategy = _PushStrategy()
+    semantic = _SemanticJudge(
+        SemanticVerdict(approved=True, confidence=0.9, reason="relevant")
+    )
+
+    runtime = _runtime(item, settings, semantic, push_strategy)
+    runtime["marginal_only"] = True
+    runtime["marginal_band"] = 2.0
+    runtime["relevance_threshold"] = 3.0  # score=3.0 is within [1.0, 5.0]
+
+    asyncio.run(
+        run_scan_tick(
+            runtime=runtime,
+            store=store,  # type: ignore[arg-type]
+            service_provider=lambda: None,
+        )
+    )
+
+    assert store.hit_statuses == ["pending"]
+    assert push_strategy.dispatched == [1]

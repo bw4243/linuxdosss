@@ -13,6 +13,7 @@ from ai_comment_core.api_scraper import Reply, TopicContent
 from ai_comment_core.validators import sanitize_reason, validate_score
 
 from content_watch.explain import reason_lines
+from content_watch.llm_cache import LLMCache
 from content_watch.models import WatchItem
 from content_watch.rules import ItemScore
 
@@ -23,6 +24,9 @@ logger = logging.getLogger(__name__)
 # for the kwarg contract. Kept here as a Callable so content_watch does not
 # import web_admin (one-way dependency: web_admin → content_watch).
 TelemetryHook = Callable[..., None]
+
+# Budget checker: returns True if budget is exhausted.
+BudgetChecker = Callable[[], bool]
 
 
 def _clip(text: str, limit: int) -> str:
@@ -52,6 +56,18 @@ def _coerce_bool(value: object) -> bool:
     return False
 
 
+class _CachedAIResult:
+    """Lightweight stand-in for AIResult when serving from cache."""
+
+    def __init__(self, provider: str, model: str, prompt_tokens, completion_tokens):
+        self.provider = provider
+        self.model = model
+        self.prompt_tokens = prompt_tokens
+        self.completion_tokens = completion_tokens
+        total = (prompt_tokens or 0) + (completion_tokens or 0)
+        self.total_tokens = total or None
+
+
 @dataclass(frozen=True)
 class SemanticVerdict:
     approved: bool
@@ -70,12 +86,16 @@ class ContentSemanticJudge:
         max_body_chars: int = 1200,
         max_replies: int = 3,
         telemetry_hook: Optional[TelemetryHook] = None,
+        cache: Optional[LLMCache] = None,
+        budget_checker: Optional[BudgetChecker] = None,
     ) -> None:
         self._ai_service = ai_service
         self._relevance_threshold = float(relevance_threshold)
         self._max_body_chars = max(0, int(max_body_chars))
         self._max_replies = max(0, int(max_replies))
         self._telemetry_hook = telemetry_hook
+        self._cache = cache
+        self._budget_checker = budget_checker
 
     def reconfigure(
         self,
@@ -84,6 +104,8 @@ class ContentSemanticJudge:
         relevance_threshold: Optional[float] = None,
         max_body_chars: Optional[int] = None,
         max_replies: Optional[int] = None,
+        cache: Optional[LLMCache] = None,
+        budget_checker: Optional[BudgetChecker] = None,
     ) -> None:
         """Apply a new runtime settings snapshot to future judge calls."""
         if ai_service is not None:
@@ -94,6 +116,10 @@ class ContentSemanticJudge:
             self._max_body_chars = max(0, int(max_body_chars))
         if max_replies is not None:
             self._max_replies = max(0, int(max_replies))
+        if cache is not None:
+            self._cache = cache
+        if budget_checker is not None:
+            self._budget_checker = budget_checker
 
     async def judge(
         self,
@@ -140,6 +166,18 @@ class ContentSemanticJudge:
         """
         if not items:
             return {}
+
+        # Budget check: if exhausted, fail-open (approve all)
+        if self._budget_checker is not None:
+            try:
+                if self._budget_checker():
+                    logger.warning("LLM daily token budget exhausted; approving all")
+                    return {
+                        item.topic_id: SemanticVerdict(True, 1.0, "budget exhausted; fail-open")
+                        for item, _, _ in items
+                    }
+            except Exception:  # noqa: BLE001
+                pass  # fail-open on budget check error
 
         results: dict[int, SemanticVerdict] = {}
         to_judge: list[tuple[WatchItem, TopicContent, ItemScore]] = []
@@ -234,6 +272,24 @@ class ContentSemanticJudge:
     ):
         system_prompt = "你是论坛帖子相关性审查器，只返回 JSON 数组。"
         user_prompt = self._build_batch_prompt(items)
+        model = getattr(self._ai_service.backend, "default_model_name", "unknown")
+
+        # Cache lookup
+        if self._cache is not None:
+            try:
+                cached = self._cache.get(model, system_prompt, user_prompt)
+                if cached is not None:
+                    # Build a fake AIResult for telemetry
+                    ai_result = _CachedAIResult(
+                        provider=getattr(self._ai_service.backend, "name", "unknown"),
+                        model=model,
+                        prompt_tokens=cached["prompt_tokens"],
+                        completion_tokens=cached["completion_tokens"],
+                    )
+                    return cached["response"], ai_result
+            except Exception:  # noqa: BLE001
+                pass  # cache error → call LLM normally
+
         data, ai_result = self._ai_service.request_json(
             system_prompt=system_prompt,
             user_prompt=user_prompt,
@@ -241,6 +297,18 @@ class ContentSemanticJudge:
             max_tokens=max(256, 128 * len(items)),
             timeout_seconds=max(20, 10 * len(items)),
         )
+
+        # Cache store
+        if self._cache is not None:
+            try:
+                self._cache.put(
+                    model, system_prompt, user_prompt, data,
+                    getattr(ai_result, "prompt_tokens", None),
+                    getattr(ai_result, "completion_tokens", None),
+                )
+            except Exception:  # noqa: BLE001
+                pass
+
         return data, ai_result
 
     def _build_batch_prompt(

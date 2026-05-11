@@ -142,6 +142,30 @@ class LLMTelemetry:
             for r in rows
         ]
 
+    def daily_token_usage(self) -> int:
+        """Return total tokens used today (UTC)."""
+        today = datetime.now(tz=timezone.utc).strftime("%Y-%m-%d")
+        try:
+            conn = sqlite3.connect(self._db_path)
+            try:
+                row = conn.execute(
+                    "SELECT COALESCE(SUM(total_tokens), 0) FROM web_admin_llm_telemetry WHERE timestamp >= ?",
+                    (today,),
+                ).fetchone()
+            finally:
+                conn.close()
+            return int(row[0]) if row else 0
+        except sqlite3.Error as exc:
+            logger.warning("LLMTelemetry: daily_token_usage failed (%s)", exc)
+            return 0
+
+    def budget_remaining(self, daily_budget: int) -> Optional[int]:
+        """Return remaining tokens for today, or None if unlimited (budget=0)."""
+        if daily_budget <= 0:
+            return None
+        used = self.daily_token_usage()
+        return max(0, daily_budget - used)
+
     def aggregate(
         self,
         *,

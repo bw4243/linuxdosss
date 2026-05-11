@@ -12,6 +12,7 @@ import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Mapping, Optional
 
+from content_watch.semantic import SemanticVerdict
 from content_watch.store import WatchStore
 
 logger = logging.getLogger(__name__)
@@ -149,9 +150,26 @@ async def run_scan_tick(
                 batch_size = max(
                     1, int(runtime["watch_settings"].llm_batch_size)
                 )
+                # Marginal-only filter: auto-approve/reject items outside band
+                marginal_only = bool(runtime.get("marginal_only", False))
+                marginal_band = float(runtime.get("marginal_band", 2.0))
+                relevance_threshold = float(runtime.get("relevance_threshold", 0.0))
+                if marginal_only:
+                    filtered_pairs = []
+                    for hit, verdicts in dedup_hit_pairs:
+                        score_val = hit.second_pass.total_score
+                        if score_val > relevance_threshold + marginal_band:
+                            sem_verdicts[hit.item.topic_id] = _auto_verdict(True, "above marginal band")
+                        elif score_val < relevance_threshold - marginal_band:
+                            sem_verdicts[hit.item.topic_id] = _auto_verdict(False, "below marginal band")
+                        else:
+                            filtered_pairs.append((hit, verdicts))
+                    dedup_hit_pairs_for_llm = filtered_pairs
+                else:
+                    dedup_hit_pairs_for_llm = dedup_hit_pairs
                 try:
-                    for chunk_start in range(0, len(dedup_hit_pairs), batch_size):
-                        chunk = dedup_hit_pairs[chunk_start : chunk_start + batch_size]
+                    for chunk_start in range(0, len(dedup_hit_pairs_for_llm), batch_size):
+                        chunk = dedup_hit_pairs_for_llm[chunk_start : chunk_start + batch_size]
                         batch_input = [
                             (h.item, h.content, h.second_pass) for h, _ in chunk
                         ]
@@ -276,6 +294,11 @@ async def run_scan_tick(
 
     if errors:
         raise RuntimeError("; ".join(errors))
+
+
+def _auto_verdict(approved: bool, reason: str) -> SemanticVerdict:
+    """Create a SemanticVerdict for marginal-band auto-decisions."""
+    return SemanticVerdict(approved=approved, confidence=1.0, reason=reason)
 
 
 def _semantic_status(verdict: Any) -> str:
