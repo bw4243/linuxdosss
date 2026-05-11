@@ -800,4 +800,26 @@ def admin_deactivate_user(username: str, request: Request, user: User = Depends(
     return {"detail": "User deactivated"}
 
 
+# ---------------------------------------------------------------------------
+# Dashboard (#dashboard)
+# ---------------------------------------------------------------------------
+
+
+@router.get("/dashboard")
+def get_dashboard(request: Request, user: User = Depends(_read_dep)):
+    from ..services.dashboard import get_dashboard as _get_dashboard
+
+    assembly = getattr(request.app.state, "watch_assembly", None)
+    if assembly is None:
+        raise HTTPException(status_code=503, detail="Watch runtime not initialized")
+    telemetry = getattr(request.app.state, "llm_telemetry", None)
+    settings_service = getattr(request.app.state, "settings", None)
+    return _get_dashboard(
+        db_path=request.app.state.config.db_path,
+        assembly=assembly,
+        telemetry=telemetry,
+        settings_service=settings_service,
+    )
+
+
 __all__ = ["router"]

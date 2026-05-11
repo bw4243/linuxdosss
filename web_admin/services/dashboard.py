@@ -1,0 +1,125 @@
+"""Dashboard aggregation service."""
+
+from __future__ import annotations
+
+import logging
+import sqlite3
+from datetime import datetime, timezone, timedelta
+from typing import Any, Optional
+
+logger = logging.getLogger(__name__)
+
+
+def get_dashboard(
+    *,
+    db_path: str,
+    assembly: Any,
+    telemetry: Any,
+    settings_service: Any,
+) -> dict:
+    """Aggregate all KPIs into a single dashboard payload."""
+    from watch_runtime.assembly import WatchRuntimeError
+
+    # --- watch state ---
+    watch: dict[str, Any] = {"running": False, "uptime_seconds": None, "last_scan_at": None, "last_error": None}
+    try:
+        service = assembly.service()
+        snap = service.snapshot()
+        watch["running"] = snap.state == "running"
+        if snap.started_at:
+            watch["uptime_seconds"] = int((datetime.now(tz=timezone.utc) - snap.started_at).total_seconds())
+        watch["last_scan_at"] = snap.last_run_at.isoformat() if snap.last_run_at else None
+        watch["last_error"] = snap.last_error
+    except WatchRuntimeError as exc:
+        watch["last_error"] = assembly.last_error or str(exc)
+
+    # --- rules ---
+    rules: dict[str, int] = {"total": 0, "enabled": 0, "disabled": 0}
+    try:
+        store = assembly.store()
+        all_rules = store.list_rules()
+        rules["total"] = len(all_rules)
+        rules["enabled"] = sum(1 for r in all_rules if r.enabled)
+        rules["disabled"] = rules["total"] - rules["enabled"]
+    except Exception:  # noqa: BLE001
+        pass
+
+    # --- sources ---
+    sources: dict[str, int] = {"total": 0, "enabled": 0, "with_errors": 0}
+    try:
+        profile = assembly.sources_profile()
+        sources["total"] = len(profile.sources)
+        sources["enabled"] = sum(1 for s in profile.sources if s.enabled)
+    except Exception:  # noqa: BLE001
+        pass
+
+    # --- hits & pushes (direct SQL for efficiency) ---
+    now = datetime.now(tz=timezone.utc)
+    today = now.strftime("%Y-%m-%d")
+    week_ago = (now - timedelta(days=7)).isoformat()
+
+    hits = {"today": 0, "this_week": 0, "total": 0}
+    pushes = {"today": 0, "this_week": 0, "total": 0, "failed": 0}
+    try:
+        conn = sqlite3.connect(db_path)
+        try:
+            row = conn.execute(
+                """SELECT
+                    (SELECT COUNT(*) FROM watch_hits) AS total,
+                    (SELECT COUNT(*) FROM watch_hits WHERE first_seen_at >= ?) AS today,
+                    (SELECT COUNT(*) FROM watch_hits WHERE first_seen_at >= ?) AS week
+                """,
+                (today, week_ago),
+            ).fetchone()
+            if row:
+                hits["total"] = int(row[0] or 0)
+                hits["today"] = int(row[1] or 0)
+                hits["this_week"] = int(row[2] or 0)
+
+            row = conn.execute(
+                """SELECT
+                    (SELECT COUNT(*) FROM web_admin_push_log) AS total,
+                    (SELECT COUNT(*) FROM web_admin_push_log WHERE timestamp >= ?) AS today,
+                    (SELECT COUNT(*) FROM web_admin_push_log WHERE timestamp >= ?) AS week,
+                    (SELECT COUNT(*) FROM web_admin_push_log WHERE status = 'failed') AS failed
+                """,
+                (today, week_ago),
+            ).fetchone()
+            if row:
+                pushes["total"] = int(row[0] or 0)
+                pushes["today"] = int(row[1] or 0)
+                pushes["this_week"] = int(row[2] or 0)
+                pushes["failed"] = int(row[3] or 0)
+        finally:
+            conn.close()
+    except sqlite3.Error as exc:
+        logger.warning("Dashboard: SQL query failed (%s)", exc)
+
+    # --- LLM ---
+    llm: dict[str, Any] = {"calls_today": 0, "tokens_today": 0, "cache_hit_rate": 0.0, "budget_remaining": None}
+    try:
+        llm["tokens_today"] = telemetry.daily_token_usage()
+        # Count calls today
+        conn = sqlite3.connect(db_path)
+        try:
+            row = conn.execute(
+                "SELECT COUNT(*) FROM web_admin_llm_telemetry WHERE timestamp >= ?",
+                (today,),
+            ).fetchone()
+            llm["calls_today"] = int(row[0]) if row else 0
+        finally:
+            conn.close()
+        # Budget
+        daily_budget = int(settings_service.get("WATCH_LLM_DAILY_TOKEN_BUDGET"))
+        llm["budget_remaining"] = telemetry.budget_remaining(daily_budget)
+    except Exception:  # noqa: BLE001
+        pass
+
+    return {
+        "watch": watch,
+        "rules": rules,
+        "sources": sources,
+        "hits": hits,
+        "pushes": pushes,
+        "llm": llm,
+    }
