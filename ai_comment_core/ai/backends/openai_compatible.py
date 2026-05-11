@@ -56,6 +56,9 @@ class OpenAICompatibleBackend(AIBackend):
                 provider=self.name,
                 model=model_name,
                 raw=response,
+                prompt_tokens=_usage_int(response, "prompt_tokens"),
+                completion_tokens=_usage_int(response, "completion_tokens"),
+                total_tokens=_usage_int(response, "total_tokens"),
             )
         except Exception as exc:
             raise self._map_error(exc)
@@ -104,3 +107,16 @@ class OpenAICompatibleBackend(AIBackend):
             return AIResponseError(str(exc), original_error=exc)
 
         return AIProviderError(str(exc), original_error=exc)
+
+
+def _usage_int(response: Any, field: str) -> int | None:
+    usage = getattr(response, "usage", None)
+    if usage is None:
+        return None
+    value = getattr(usage, field, None)
+    if value is None and isinstance(usage, dict):
+        value = usage.get(field)
+    try:
+        return None if value is None else int(value)
+    except (TypeError, ValueError):
+        return None

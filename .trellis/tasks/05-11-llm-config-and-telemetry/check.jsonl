@@ -1,0 +1,2 @@
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "AC1–AC6 验收 + LLM 路径的 fail-open 不可回归。"}
+{"file": ".trellis/tasks/05-11-llm-config-and-telemetry/prd.md", "reason": "本任务 AC 是 check 阶段的标尺。"}

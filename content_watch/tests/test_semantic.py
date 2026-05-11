@@ -59,17 +59,42 @@ def _score() -> ItemScore:
     )
 
 
+class _FakeAIResult:
+    """Lightweight stand-in for ai.types.AIResult used by request_json."""
+
+    def __init__(self) -> None:
+        self.provider = "fake"
+        self.model = "fake-model"
+        self.prompt_tokens = 42
+        self.completion_tokens = 13
+        self.total_tokens = 55
+        self.latency_ms = 0
+
+
+class _FakeBackend:
+    name = "fake"
+    default_model_name = "fake-model"
+
+
 class _FakeAIService:
     def __init__(self, *, response=None, error: Exception | None = None) -> None:
         self.response = response
         self.error = error
         self.calls: list[dict] = []
+        self.backend = _FakeBackend()
 
     def generate_json(self, **kwargs):
         self.calls.append(kwargs)
         if self.error is not None:
             raise self.error
         return self.response
+
+    def request_json(self, **kwargs):
+        # New (#2) telemetry path: judge wants ``(data, AIResult)``.
+        # Reuse the same response + error semantics as ``generate_json``
+        # so existing tests keep working unchanged.
+        data = self.generate_json(**kwargs)
+        return data, _FakeAIResult()
 
 
 class TestContentSemanticJudge:

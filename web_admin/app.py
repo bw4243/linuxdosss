@@ -16,6 +16,7 @@ from .routers.admin import router as admin_router
 from .routers.auth import router as auth_router
 from .routers.health import router as health_router
 from .routers.watch import router as watch_router
+from .services.llm_telemetry import LLMTelemetry, TelemetryRecord
 from .services.runtime_settings import build_runtime_settings
 from .services.settings import SettingsService
 
@@ -35,6 +36,8 @@ def create_app(config: WebAdminConfig | None = None) -> FastAPI:
         # the watch assembly so subscribers can be wired up below.
         settings_service = SettingsService(db_path=config.db_path)
         app.state.settings = settings_service
+        # LLM telemetry recorder (per-call usage / latency / failure mode).
+        app.state.llm_telemetry = LLMTelemetry(db_path=config.db_path)
         # Initialize watch runtime assembly with Web Admin's own profile path.
         # The watch_sources_path enables PUT /watch/sources to persist
         # across restarts; if the file exists, the assembly uses its
@@ -45,7 +48,10 @@ def create_app(config: WebAdminConfig | None = None) -> FastAPI:
             watch_sources_path=Path(config.watch_sources_path),
             sources_raw_override=config.watch_sources,
             settings_loader=lambda: build_runtime_settings(settings_service),
-            enable_semantic_judge=False,
+            enable_semantic_judge=True,
+            telemetry_hook=lambda **kw: app.state.llm_telemetry.record(
+                TelemetryRecord(**kw)
+            ),
         )
         assembly = WatchRuntimeAssembly(watch_config)
         app.state.watch_assembly = assembly

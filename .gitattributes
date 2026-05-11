@@ -1,0 +1,2 @@
+ai_comment_core/ai/*.py whitespace=cr-at-eol
+ai_comment_core/ai/backends/*.py whitespace=cr-at-eol

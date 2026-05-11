@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import time
 from dataclasses import replace
 from typing import Any, Sequence
 
@@ -49,7 +50,11 @@ class AIService:
             timeout_seconds=timeout_seconds,
             response_format=response_format,  # type: ignore[arg-type]
         )
-        return self._request_with_fallback(messages, options)
+        started = time.monotonic()
+        result = self._request_with_fallback(messages, options)
+        if result.latency_ms is None:
+            return replace(result, latency_ms=int((time.monotonic() - started) * 1000))
+        return result
 
     def request_text(self, **kwargs: Any) -> AIResult:
         return self.request(response_format="text", **kwargs)

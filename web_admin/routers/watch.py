@@ -513,6 +513,44 @@ def list_hits(
     return [HitResponse(**h) for h in hits]
 
 
+# --- LLM telemetry read aliases (PRD path: /watch/llm/*) ---
+
+
+@router.get("/llm/metrics")
+def get_watch_llm_metrics(
+    request: Request,
+    granularity: str = "hour",
+    since: Optional[str] = None,
+    until: Optional[str] = None,
+    user: User = Depends(_read_dep),
+):
+    telemetry = getattr(request.app.state, "llm_telemetry", None)
+    if telemetry is None:
+        raise HTTPException(status_code=503, detail="LLM telemetry not initialized")
+    try:
+        buckets = telemetry.aggregate(granularity=granularity, since=since, until=until)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {
+        "granularity": granularity,
+        "buckets": [b.__dict__ for b in buckets],
+    }
+
+
+@router.get("/llm/recent")
+def get_watch_llm_recent(
+    request: Request,
+    limit: int = 50,
+    user: User = Depends(_read_dep),
+):
+    telemetry = getattr(request.app.state, "llm_telemetry", None)
+    if telemetry is None:
+        raise HTTPException(status_code=503, detail="LLM telemetry not initialized")
+    return {"entries": [entry.__dict__ for entry in telemetry.list_recent(limit=limit)]}
+
+
+
+
 @router.get("/logs", response_model=list[LogEntry])
 def list_logs(
     request: Request,

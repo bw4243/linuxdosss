@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime, timedelta, timezone
-from typing import Any, Optional, TypedDict
+from typing import Any, Callable, Optional, TypedDict
 
 from content_watch.store import WatchStore
 
@@ -63,6 +63,7 @@ def build_watch_runtime(
     settings: Any,
     raw_sources: Optional[str] = None,
     enable_semantic_judge: bool = True,
+    telemetry_hook: Optional[Callable[..., None]] = None,
 ) -> dict:
     """Build the full watch runtime component dict.
 
@@ -134,13 +135,12 @@ def build_watch_runtime(
         )
         if relevance_threshold > 0:
             try:
-                from ai_comment_core.ai.factory import (
-                    build_ai_service_from_config,
-                )
+                from ai_comment_core.ai.factory import build_ai_service_from_settings
 
                 semantic_judge = ContentSemanticJudge(
-                    build_ai_service_from_config(),
+                    build_ai_service_from_settings(settings),
                     relevance_threshold=relevance_threshold,
+                    telemetry_hook=telemetry_hook,
                 )
                 logger.info(
                     "watch runtime: semantic judge enabled (threshold=%.2f)",

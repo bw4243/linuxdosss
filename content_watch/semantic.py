@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from dataclasses import dataclass
-from typing import Sequence
+from typing import Callable, Optional, Sequence
 
 from ai_comment_core.ai.service import AIService
 from ai_comment_core.api_scraper import Reply, TopicContent
@@ -16,6 +17,12 @@ from content_watch.models import WatchItem
 from content_watch.rules import ItemScore
 
 logger = logging.getLogger(__name__)
+
+
+# Telemetry hook signature: see web_admin.services.llm_telemetry.TelemetryRecord
+# for the kwarg contract. Kept here as a Callable so content_watch does not
+# import web_admin (one-way dependency: web_admin → content_watch).
+TelemetryHook = Callable[..., None]
 
 
 def _clip(text: str, limit: int) -> str:
@@ -62,11 +69,13 @@ class ContentSemanticJudge:
         relevance_threshold: float = 0.7,
         max_body_chars: int = 1200,
         max_replies: int = 3,
+        telemetry_hook: Optional[TelemetryHook] = None,
     ) -> None:
         self._ai_service = ai_service
         self._relevance_threshold = float(relevance_threshold)
         self._max_body_chars = max(0, int(max_body_chars))
         self._max_replies = max(0, int(max_replies))
+        self._telemetry_hook = telemetry_hook
 
     async def judge(
         self,
@@ -127,33 +136,94 @@ class ContentSemanticJudge:
         if not to_judge:
             return results
 
+        started = time.monotonic()
+        ai_result = None
+        error_kind: Optional[str] = None
         try:
-            data = await asyncio.to_thread(self._batch_request_json, to_judge)
+            data, ai_result = await asyncio.to_thread(self._batch_request_json, to_judge)
+        except asyncio.TimeoutError as exc:
+            error_kind = "timeout"
+            logger.warning("Semantic batch judge timed out: %s", exc)
         except Exception as exc:  # noqa: BLE001 — fail open
+            error_kind = self._classify_error(exc)
             logger.warning("Semantic batch judge failed: %s", exc)
+
+        latency_ms = int((time.monotonic() - started) * 1000)
+
+        if error_kind is not None:
             for item, _, _ in to_judge:
                 results[item.topic_id] = SemanticVerdict(
-                    True, 1.0, f"batch judge unavailable: {exc}"
+                    True, 1.0, f"batch judge unavailable ({error_kind})"
                 )
+            self._emit_telemetry(
+                ai_result, latency_ms, success=False,
+                error_kind=error_kind, judge_count=0, batch_size=len(to_judge),
+            )
             return results
 
         parsed = self._parse_batch_response(data, to_judge)
         results.update(parsed)
+        self._emit_telemetry(
+            ai_result, latency_ms, success=True, error_kind=None,
+            judge_count=len(parsed), batch_size=len(to_judge),
+        )
         return results
+
+    @staticmethod
+    def _classify_error(exc: Exception) -> str:
+        text = str(exc).lower()
+        if "timeout" in text or "timed out" in text:
+            return "timeout"
+        if "json" in text or "parse" in text or "decode" in text:
+            return "parse"
+        if "api" in text or "http" in text or "status" in text:
+            return "api_error"
+        return "unknown"
+
+    def _emit_telemetry(
+        self,
+        ai_result,
+        latency_ms: int,
+        *,
+        success: bool,
+        error_kind: Optional[str],
+        judge_count: int,
+        batch_size: int,
+    ) -> None:
+        if self._telemetry_hook is None:
+            return
+        backend = getattr(self._ai_service.backend, "name", "unknown") if ai_result is None else ai_result.provider
+        model = getattr(self._ai_service.backend, "default_model_name", "unknown") if ai_result is None else ai_result.model
+        try:
+            self._telemetry_hook(
+                backend=str(backend),
+                model=str(model),
+                prompt_tokens=getattr(ai_result, "prompt_tokens", None) if ai_result else None,
+                completion_tokens=getattr(ai_result, "completion_tokens", None) if ai_result else None,
+                total_tokens=getattr(ai_result, "total_tokens", None) if ai_result else None,
+                latency_ms=latency_ms,
+                success=success,
+                error_kind=error_kind,
+                judge_count=judge_count,
+                batch_size=batch_size,
+            )
+        except Exception:  # noqa: BLE001 - telemetry must not break business
+            logger.exception("Semantic judge telemetry hook failed")
 
     def _batch_request_json(
         self,
         items: list[tuple[WatchItem, TopicContent, ItemScore]],
-    ) -> object:
+    ):
         system_prompt = "你是论坛帖子相关性审查器，只返回 JSON 数组。"
         user_prompt = self._build_batch_prompt(items)
-        return self._ai_service.generate_json(
+        data, ai_result = self._ai_service.request_json(
             system_prompt=system_prompt,
             user_prompt=user_prompt,
             temperature=0.0,
             max_tokens=max(256, 128 * len(items)),
             timeout_seconds=max(20, 10 * len(items)),
         )
+        return data, ai_result
 
     def _build_batch_prompt(
         self,

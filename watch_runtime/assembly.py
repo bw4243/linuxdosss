@@ -77,6 +77,7 @@ class WatchRuntimeConfig:
         default=lambda: False
     )
     enable_semantic_judge: bool = True
+    telemetry_hook: Optional[Callable[..., None]] = None
 
 
 class WatchRuntimeAssembly:
@@ -179,6 +180,7 @@ class WatchRuntimeAssembly:
                 settings=settings,
                 raw_sources=self._config.sources_raw_override,
                 enable_semantic_judge=self._config.enable_semantic_judge,
+                telemetry_hook=self._config.telemetry_hook,
             )
         except Exception as exc:  # noqa: BLE001
             self._last_error = f"内容监控运行时初始化失败：{exc}"

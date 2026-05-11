@@ -1,0 +1,5 @@
+{"file": ".trellis/spec/backend/database-guidelines.md", "reason": "web_admin_llm_telemetry 表 schema 设计。"}
+{"file": ".trellis/spec/backend/logging-guidelines.md", "reason": "telemetry 与日志的边界（什么进 logger、什么进 DB）。"}
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "fail-open 契约不能破，测试需覆盖。"}
+{"file": ".trellis/tasks/05-11-watch-admin-extensions-phase1/prd.md", "reason": "父 prd 中的 LLM 暴露需求与 Phase 边界。"}
+{"file": ".trellis/tasks/05-11-settings-full-exposure/prd.md", "reason": "本任务依赖 settings service 做 hot reload。"}
