@@ -61,6 +61,16 @@ class SettingUpdateRequest(BaseModel):
     value: Any
 
 
+class PromptPreviewRequest(BaseModel):
+    system_prompt: Optional[str] = None
+    user_prompt_template: Optional[str] = None
+
+
+class PromptPreviewResponse(BaseModel):
+    system_prompt: str
+    user_prompt: str
+
+
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
@@ -142,6 +152,32 @@ def reset_setting(
     except SettingsKeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     return _to_item(resolved)
+
+
+@router.post("/prompt-preview", response_model=PromptPreviewResponse)
+def preview_prompt(
+    body: PromptPreviewRequest,
+    request: Request,
+    user: User = Depends(_admin_dep),
+) -> PromptPreviewResponse:
+    from content_watch.semantic import DEFAULT_SYSTEM_PROMPT, DEFAULT_USER_PROMPT_TEMPLATE
+
+    system_prompt = body.system_prompt or DEFAULT_SYSTEM_PROMPT
+    user_prompt_template = body.user_prompt_template or DEFAULT_USER_PROMPT_TEMPLATE
+    sample_items_text = (
+        "[帖子] topic_id: 123\n"
+        "标题: 示例帖子标题\n"
+        "命中关键词: GPU, coupon\n"
+        "规则分数: 4.50\n"
+        "命中规则: gpu_keyword\n"
+        "正文: 这是一个示例帖子正文内容...\n"
+        "回复样本:\n  - user1: 示例回复内容"
+    )
+    try:
+        user_prompt = user_prompt_template.format(count=1, items_text=sample_items_text)
+    except (KeyError, IndexError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail=f"Template render error: {exc}") from exc
+    return PromptPreviewResponse(system_prompt=system_prompt, user_prompt=user_prompt)
 
 
 # ---------------------------------------------------------------------------

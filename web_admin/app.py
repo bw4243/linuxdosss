@@ -113,6 +113,8 @@ _RUNTIME_RELOAD_KEYS = {
     "WATCH_GENERIC_KEYWORDS",
     "WATCH_GENERIC_KEYWORD_FLOOR",
     "WATCH_LLM_BATCH_SIZE",
+    "WATCH_JUDGE_SYSTEM_PROMPT",
+    "WATCH_JUDGE_USER_PROMPT_TEMPLATE",
     "AI_BACKEND",
     "AI_MODEL_NAME",
     "AI_TEMPERATURE",
@@ -165,6 +167,15 @@ def _handle_runtime_setting_change(
         )
         assembly.schedule_save(replace(profile, schedule=schedule))
     if key in _SCHEDULE_KEYS or key in _RUNTIME_RELOAD_KEYS:
+        # Update prompt overrides on the config before rebuilding
+        if key in {"WATCH_JUDGE_SYSTEM_PROMPT", "WATCH_JUDGE_USER_PROMPT_TEMPLATE"}:
+            sys_prompt = str(settings_service.get("WATCH_JUDGE_SYSTEM_PROMPT") or "")
+            tpl = str(settings_service.get("WATCH_JUDGE_USER_PROMPT_TEMPLATE") or "")
+            assembly._config = replace(
+                assembly._config,
+                judge_system_prompt=sys_prompt or None,
+                judge_user_prompt_template=tpl or None,
+            )
         if key in _SCHEDULE_KEYS:
             assembly.reload_runtime()
         else:

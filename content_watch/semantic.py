@@ -19,6 +19,15 @@ from content_watch.rules import ItemScore
 
 logger = logging.getLogger(__name__)
 
+DEFAULT_SYSTEM_PROMPT = "你是论坛帖子相关性审查器，只返回 JSON 数组。"
+DEFAULT_USER_PROMPT_TEMPLATE = (
+    "请判断以下 {count} 个帖子是否真的围绕命中关键词展开，而不是顺带提到。\n"
+    "对每个帖子返回: "
+    '{{"topic_id": ..., "is_relevant": true/false, "confidence": 0.0-1.0, "reason": "一句话原因"}}\n\n'
+    "{items_text}\n\n"
+    "请只返回 JSON 数组：[{{...}}, ...]"
+)
+
 
 # Telemetry hook signature: see web_admin.services.llm_telemetry.TelemetryRecord
 # for the kwarg contract. Kept here as a Callable so content_watch does not
@@ -88,6 +97,8 @@ class ContentSemanticJudge:
         telemetry_hook: Optional[TelemetryHook] = None,
         cache: Optional[LLMCache] = None,
         budget_checker: Optional[BudgetChecker] = None,
+        system_prompt: str = DEFAULT_SYSTEM_PROMPT,
+        user_prompt_template: str = DEFAULT_USER_PROMPT_TEMPLATE,
     ) -> None:
         self._ai_service = ai_service
         self._relevance_threshold = float(relevance_threshold)
@@ -96,6 +107,8 @@ class ContentSemanticJudge:
         self._telemetry_hook = telemetry_hook
         self._cache = cache
         self._budget_checker = budget_checker
+        self._system_prompt = system_prompt
+        self._user_prompt_template = user_prompt_template
 
     def reconfigure(
         self,
@@ -106,6 +119,8 @@ class ContentSemanticJudge:
         max_replies: Optional[int] = None,
         cache: Optional[LLMCache] = None,
         budget_checker: Optional[BudgetChecker] = None,
+        system_prompt: Optional[str] = None,
+        user_prompt_template: Optional[str] = None,
     ) -> None:
         """Apply a new runtime settings snapshot to future judge calls."""
         if ai_service is not None:
@@ -120,6 +135,10 @@ class ContentSemanticJudge:
             self._cache = cache
         if budget_checker is not None:
             self._budget_checker = budget_checker
+        if system_prompt is not None:
+            self._system_prompt = system_prompt
+        if user_prompt_template is not None:
+            self._user_prompt_template = user_prompt_template
 
     async def judge(
         self,
@@ -270,7 +289,7 @@ class ContentSemanticJudge:
         self,
         items: list[tuple[WatchItem, TopicContent, ItemScore]],
     ):
-        system_prompt = "你是论坛帖子相关性审查器，只返回 JSON 数组。"
+        system_prompt = self._system_prompt
         user_prompt = self._build_batch_prompt(items)
         model = getattr(self._ai_service.backend, "default_model_name", "unknown")
 
@@ -331,14 +350,8 @@ class ContentSemanticJudge:
                 f"正文: {body or '（空）'}\n"
                 f"回复样本:\n{reply_text}"
             )
-        header = (
-            f"请判断以下 {len(items)} 个帖子是否真的围绕命中关键词展开，而不是顺带提到。\n"
-            "对每个帖子返回: "
-            '{"topic_id": ..., "is_relevant": true/false, "confidence": 0.0-1.0, "reason": "一句话原因"}\n\n'
-        )
-        return header + "\n\n".join(sections) + (
-            "\n\n请只返回 JSON 数组：[{...}, ...]"
-        )
+        items_text = "\n\n".join(sections)
+        return self._user_prompt_template.format(count=len(items), items_text=items_text)
 
     def _parse_batch_response(
         self,
@@ -435,4 +448,4 @@ class ContentSemanticJudge:
         return terms
 
 
-__all__ = ["ContentSemanticJudge", "SemanticVerdict"]
+__all__ = ["ContentSemanticJudge", "DEFAULT_SYSTEM_PROMPT", "DEFAULT_USER_PROMPT_TEMPLATE", "SemanticVerdict"]

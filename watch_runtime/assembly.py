@@ -79,6 +79,8 @@ class WatchRuntimeConfig:
     enable_semantic_judge: bool = True
     telemetry_hook: Optional[Callable[..., None]] = None
     push_log_hook: Optional[Callable[..., None]] = None
+    judge_system_prompt: Optional[str] = None
+    judge_user_prompt_template: Optional[str] = None
 
 
 class WatchRuntimeAssembly:
@@ -471,13 +473,16 @@ class WatchRuntimeAssembly:
 
         try:
             from ai_comment_core.ai.factory import build_ai_service_from_settings
-            from content_watch.semantic import ContentSemanticJudge
+            from content_watch.semantic import ContentSemanticJudge, DEFAULT_SYSTEM_PROMPT, DEFAULT_USER_PROMPT_TEMPLATE
 
             ai_service = build_ai_service_from_settings(settings)
         except Exception as exc:  # noqa: BLE001
             logger.warning("watch runtime: semantic judge hot-update unavailable: %s", exc)
             runtime["semantic_judge"] = None
             return
+
+        system_prompt = getattr(self._config, "judge_system_prompt", None) or DEFAULT_SYSTEM_PROMPT
+        user_prompt_template = getattr(self._config, "judge_user_prompt_template", None) or DEFAULT_USER_PROMPT_TEMPLATE
 
         existing = runtime.get("semantic_judge")
         reconfigure = getattr(existing, "reconfigure", None)
@@ -486,6 +491,8 @@ class WatchRuntimeAssembly:
                 ai_service=ai_service,
                 relevance_threshold=threshold,
                 max_replies=getattr(settings.watch, "max_replies_per_topic", None),
+                system_prompt=system_prompt,
+                user_prompt_template=user_prompt_template,
             )
             runtime["semantic_judge"] = existing
             return
@@ -494,6 +501,8 @@ class WatchRuntimeAssembly:
             relevance_threshold=threshold,
             max_replies=getattr(settings.watch, "max_replies_per_topic", 3),
             telemetry_hook=self._config.telemetry_hook,
+            system_prompt=system_prompt,
+            user_prompt_template=user_prompt_template,
         )
 
 
