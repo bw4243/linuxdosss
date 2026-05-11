@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from pathlib import Path
 
 from fastapi import FastAPI
@@ -11,9 +12,12 @@ from watch_runtime import WatchRuntimeAssembly, WatchRuntimeConfig
 
 from .config import WebAdminConfig, load_config
 from .database import init_db
-from .routers.health import router as health_router
+from .routers.admin import router as admin_router
 from .routers.auth import router as auth_router
+from .routers.health import router as health_router
 from .routers.watch import router as watch_router
+from .services.runtime_settings import build_runtime_settings
+from .services.settings import SettingsService
 
 
 def create_app(config: WebAdminConfig | None = None) -> FastAPI:
@@ -21,11 +25,16 @@ def create_app(config: WebAdminConfig | None = None) -> FastAPI:
     if config is None:
         config = load_config()
 
+
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         from ._log_buffer import install_log_handler
         install_log_handler()
         init_db(config)
+        # Hot-update settings layer (DB > env > default). Mounted before
+        # the watch assembly so subscribers can be wired up below.
+        settings_service = SettingsService(db_path=config.db_path)
+        app.state.settings = settings_service
         # Initialize watch runtime assembly with Web Admin's own profile path.
         # The watch_sources_path enables PUT /watch/sources to persist
         # across restarts; if the file exists, the assembly uses its
@@ -35,10 +44,18 @@ def create_app(config: WebAdminConfig | None = None) -> FastAPI:
             watch_profile_path=Path(config.watch_profile_path),
             watch_sources_path=Path(config.watch_sources_path),
             sources_raw_override=config.watch_sources,
+            settings_loader=lambda: build_runtime_settings(settings_service),
             enable_semantic_judge=False,
         )
         assembly = WatchRuntimeAssembly(watch_config)
         app.state.watch_assembly = assembly
+        settings_service.subscribe(
+            lambda key, _value: _handle_runtime_setting_change(
+                key,
+                settings_service=settings_service,
+                assembly=assembly,
+            )
+        )
         yield
         assembly.close()
 
@@ -47,4 +64,78 @@ def create_app(config: WebAdminConfig | None = None) -> FastAPI:
     app.include_router(health_router)
     app.include_router(auth_router)
     app.include_router(watch_router)
+    app.include_router(admin_router)
     return app
+
+
+_SCHEDULE_KEYS = {
+    "WATCH_SCAN_INTERVAL_MINUTES",
+    "WATCH_BATCH_PUSH_INTERVAL_MINUTES",
+}
+
+_RUNTIME_RELOAD_KEYS = {
+    "WATCH_MAX_REPLIES_PER_TOPIC",
+    "WATCH_DEDUP_COOLDOWN_HOURS",
+    "WATCH_SCORE_TITLE_WEIGHT",
+    "WATCH_SCORE_BODY_WEIGHT",
+    "WATCH_SCORE_REPLY_WEIGHT",
+    "WATCH_SCORE_AUTHOR_WEIGHT",
+    "WATCH_DOWNGRADE_FAILURE_THRESHOLD",
+    "WATCH_DOWNGRADE_RETRY_MINUTES",
+    "WATCH_INSTANT_PUSH_SCORE_THRESHOLD",
+    "WATCH_GENERIC_KEYWORDS",
+    "WATCH_GENERIC_KEYWORD_FLOOR",
+    "WATCH_LLM_BATCH_SIZE",
+    "AI_BACKEND",
+    "AI_MODEL_NAME",
+    "AI_TEMPERATURE",
+    "AI_TIMEOUT_SECONDS",
+    "AI_API_KEY",
+    "AI_BASE_URL",
+    "GOOGLE_API_KEY",
+    "GOOGLE_AI_ENDPOINT",
+    "RELEVANCE_THRESHOLD",
+    "INTEREST_PROMPT",
+    "WECHAT_WEBHOOK",
+    "NOTIFY_CHANNEL",
+    "WECOM_CORP_ID",
+    "WECOM_CORP_SECRET",
+    "WECOM_AGENT_ID",
+    "WECOM_TO_USER",
+    "WECOM_TO_PARTY",
+    "WECOM_TO_TAG",
+    "WECOM_MESSAGE_TYPE",
+    "EMAIL_ENABLED",
+    "SMTP_HOST",
+    "SMTP_PORT",
+    "SMTP_USERNAME",
+    "SMTP_PASSWORD",
+    "SMTP_USE_TLS",
+    "SMTP_USE_SSL",
+    "EMAIL_FROM_ADDRESS",
+    "EMAIL_FROM_NAME",
+    "ENABLE_SUMMARY_NOTIFICATION",
+    "NOTIFICATION_THUMBNAIL_URL",
+    "WEB_UI_DOMAIN",
+    "WEB_UI_PORT",
+}
+
+
+def _handle_runtime_setting_change(
+    key: str,
+    *,
+    settings_service: SettingsService,
+    assembly: WatchRuntimeAssembly,
+) -> None:
+    if key in _SCHEDULE_KEYS:
+        profile = assembly.schedule_load()
+        schedule = replace(
+            profile.schedule,
+            scan_interval_minutes=int(settings_service.get("WATCH_SCAN_INTERVAL_MINUTES")),
+            batch_push_interval_minutes=int(
+                settings_service.get("WATCH_BATCH_PUSH_INTERVAL_MINUTES")
+            ),
+        )
+        assembly.schedule_save(replace(profile, schedule=schedule))
+    if key in _SCHEDULE_KEYS or key in _RUNTIME_RELOAD_KEYS:
+        assembly.reload_runtime()

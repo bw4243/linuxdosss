@@ -1,0 +1,4 @@
+{"file": ".trellis/spec/backend/database-guidelines.md", "reason": "新 web_admin_setting 表 schema 设计需对齐 migration 风格。"}
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "settings service + API + 测试矩阵走质量基线。"}
+{"file": ".trellis/spec/guides/code-reuse-thinking-guide.md", "reason": "settings service 是后续 #2 / #6 的依赖底座。"}
+{"file": ".trellis/tasks/05-11-watch-admin-extensions-phase1/prd.md", "reason": "父 prd 定义了 16 个待暴露字段清单与执行顺序。"}

@@ -308,6 +308,22 @@ class WatchRuntimeAssembly:
             except Exception:  # noqa: BLE001
                 logger.debug("rebuild_runtime: service stop failed (ok)")
 
+    def reload_runtime(self) -> None:
+        """Rebuild runtime components and preserve the running state.
+
+        Settings hot-reload calls this after writing a DB override.  If
+        watch was running, it is restarted so the new settings are
+        reflected in scanner / dedup / push / semantic judge instances.
+        """
+        try:
+            service = self._service
+            was_running = bool(service and service.is_running())
+        except Exception:  # noqa: BLE001
+            was_running = False
+        self._rebuild_runtime()
+        if was_running:
+            self.service().start()
+
     def close(self) -> None:
         """Stop the service (if running) and close the store."""
         with self._lock:
