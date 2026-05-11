@@ -76,3 +76,7 @@ watch 子系统的特性约束（不要在后续工作中破坏）：
   + `05-10-watch-review-remediation-followup`）合计 5 + 5 + 2 = 12 个 task；
   `pytest watch_runtime/tests web_admin/tests content_watch/tests -q` = 499 passed。
   详见 `.trellis/tasks/05-10-watch-review-remediation-followup/`。
+- **M10 (Watch Admin Extensions Phase 1) ✅** — 2026-05-11；
+  Web Admin 补齐动态 settings、LLM 配置与 telemetry、规则版本史、hit 详情与反馈、
+  notifier 配置/测试/push log、audit log。主合同见
+  `.trellis/tasks/05-11-watch-admin-extensions-phase1/`。

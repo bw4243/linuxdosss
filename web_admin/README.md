@@ -89,10 +89,47 @@ venv312\Scripts\python.exe -m web_admin.main
 |------|------|------|------|
 | GET | `/watch/runs` | 运行历史 | viewer+ |
 | GET | `/watch/hits` | 命中记录（含规则名） | viewer+ |
+| GET | `/watch/hits/{id}` | 命中详情（item / reasons / judge_status / feedback / push_history） | viewer+ |
+| POST | `/watch/hits/{id}/feedback` | 标记人工反馈 `good` / `bad` | operator+ |
+| GET | `/watch/hits/{id}/feedback` | 查看命中反馈 | viewer+ |
+| POST | `/watch/hits/{id}/skip` | 跳过命中，避免后续推送 | operator+ |
+| POST | `/watch/hits/{id}/repush` | 重新置为 pending，等待下次推送 | operator+ |
+| GET | `/watch/rules/{name}/versions` | 规则版本历史 | viewer+ |
+| GET | `/watch/rules/{name}/versions/{id}` | 规则版本详情 | viewer+ |
+| GET | `/watch/rules/{name}/versions/{id}/diff` | 当前规则与指定版本的结构化 diff | viewer+ |
+| POST | `/watch/rules/{name}/versions/{id}/rollback` | 回滚到指定规则版本 | operator+ |
+| GET | `/watch/llm/metrics` | LLM judge 指标聚合（`granularity=hour|day`） | viewer+ |
+| GET | `/watch/llm/recent` | 最近 LLM judge telemetry | viewer+ |
+| GET | `/watch/push/log` | 推送历史（支持 `channel` / `since` / `limit`） | viewer+ |
 | GET | `/watch/logs` | 最近日志（捕获 `watch_runtime` / `content_watch` logger 的 INFO+ 记录） | viewer+ |
 | GET | `/watch/summary` | 规则摘要统计 | viewer+ |
 | GET | `/watch/export` | 导出规则 JSON | viewer+ |
 | POST | `/watch/import` | 导入规则 | operator+ |
+
+### Admin 扩展
+
+| 方法 | 路径 | 说明 | 权限 |
+|------|------|------|------|
+| GET | `/admin/settings` | 列出 Web 热更新配置（DB > env > default，敏感值 mask） | admin |
+| GET | `/admin/settings/{key}` | 查看单个配置 | admin |
+| PUT | `/admin/settings/{key}` | 写入 DB override，并触发 runtime hot-reload | admin |
+| DELETE | `/admin/settings/{key}` | 删除 DB override，回落 env/default | admin |
+| GET | `/admin/llm-config` | 查看 LLM backend/model/阈值/timeout 等配置 | admin |
+| PUT | `/admin/llm-config` | 修改 LLM backend/model/阈值/timeout/api_key/base_url | admin |
+| GET | `/admin/notifier` | 查看 webhook / wecom_app / email channel 状态 | admin |
+| PUT | `/admin/notifier/{channel}` | 修改 channel 配置 | admin |
+| POST | `/admin/notifier/{channel}/enable` | 启用 channel | admin |
+| POST | `/admin/notifier/{channel}/disable` | 停用 channel | admin |
+| POST | `/admin/notifier/{channel}/test` | 发送测试推送并写入 push log | admin |
+| GET | `/admin/audit-log` | 查询写操作审计日志（支持 `user/action/target_kind/since/until/limit`） | admin |
+
+## 动态配置、LLM 与 Notifier 管理
+
+- `web_admin_setting` 保存运行时 override；读取顺序为 **DB > env > default**。
+- watch runtime 通过 `SettingsService` 构造 `AppSettings` 快照；修改 watch / LLM / publisher 配置会重建 runtime，运行中服务会自动重启以应用新配置。
+- LLM judge telemetry 写入 `web_admin_llm_telemetry`，包括 backend、model、token usage、latency、success、error_kind、batch_size。
+- Notifier 测试推送与真实 watch 推送都会写入 `web_admin_push_log`；查询首选 `/watch/push/log`，`/admin/push-log` 保留为兼容别名。
+- `web_admin_audit_log` 记录所有非只读 `/watch/*`、`/admin/*`、`/auth/login` 请求，包含 user、action、target、payload、before、after、status_code、request_id；敏感字段在入库前 mask。
 
 ### 系统
 

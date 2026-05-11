@@ -1,0 +1,33 @@
+{
+  "id": "watch-admin-extensions-phase1",
+  "name": "watch-admin-extensions-phase1",
+  "title": "watch admin extensions phase 1",
+  "description": "",
+  "status": "completed",
+  "dev_type": null,
+  "scope": null,
+  "package": null,
+  "priority": "P2",
+  "creator": "bayer",
+  "assignee": "bayer",
+  "createdAt": "2026-05-11",
+  "completedAt": "2026-05-11",
+  "branch": null,
+  "base_branch": "main",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [
+    "05-11-settings-full-exposure",
+    "05-11-llm-config-and-telemetry",
+    "05-11-rule-version-history-api",
+    "05-11-hit-details-and-feedback",
+    "05-11-audit-log",
+    "05-11-notifier-test-and-config-api"
+  ],
+  "parent": null,
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {}
+}

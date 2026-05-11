@@ -1,0 +1,6 @@
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "Phase 1 Sprint 须遵守的代码质量与提交边界。"}
+{"file": ".trellis/spec/backend/error-handling.md", "reason": "新 endpoint 错误处理风格统一。"}
+{"file": ".trellis/spec/backend/logging-guidelines.md", "reason": "audit log / telemetry / push log 都涉及结构化日志。"}
+{"file": ".trellis/spec/backend/database-guidelines.md", "reason": "本 Phase 多表 migration（settings / telemetry / feedback / audit / push_log），需对齐 schema 风格。"}
+{"file": ".trellis/spec/guides/cross-layer-thinking-guide.md", "reason": "Web Admin / watch_runtime / content_watch 边界要稳。"}
+{"file": ".trellis/spec/guides/code-reuse-thinking-guide.md", "reason": "settings service、audit middleware 等基础设施被多个子任务复用。"}
