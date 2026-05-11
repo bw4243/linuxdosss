@@ -32,7 +32,7 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Iterable, List, Sequence, Tuple
+from typing import Callable, Iterable, List, Optional, Sequence, Tuple
 
 from ai_comment_core.settings import WatchSettings
 
@@ -48,6 +48,7 @@ from content_watch.store import WatchStore
 logger = logging.getLogger(__name__)
 
 _BATCH_BODY_CHAR_LIMIT = 1800
+PushLogHook = Callable[..., None]
 
 
 @dataclass
@@ -89,11 +90,13 @@ class PushStrategy:
         store: WatchStore,
         notifier: Notifier,
         settings: WatchSettings,
+        push_log_hook: Optional[PushLogHook] = None,
         clock=lambda: datetime.now(tz=timezone.utc),
     ) -> None:
         self._store = store
         self._notifier = notifier
         self._settings = settings
+        self._push_log_hook = push_log_hook
         self._clock = clock
 
     # ----- public API --------------------------------------------------
@@ -116,6 +119,7 @@ class PushStrategy:
         for ph in instant:
             payload = render_instant_payload(self._to_summary(ph))
             result = self._notifier.notify(payload)
+            self._record_push_result(hit_ids=(ph.hit_id,), payload_title=payload.title, result=result)
             if result.delivered_count > 0:
                 outcome.instant_pushed += 1
                 self._mark_notified(ph.hit_id, outcome)
@@ -132,6 +136,11 @@ class PushStrategy:
             for chunk in self._chunk_pending_hits(batch):
                 payload = render_batch_payload([self._to_summary(ph) for ph in chunk])
                 result = self._notifier.notify(payload)
+                self._record_push_result(
+                    hit_ids=tuple(ph.hit_id for ph in chunk),
+                    payload_title=payload.title,
+                    result=result,
+                )
                 if result.delivered_count > 0:
                     outcome.batch_pushed += len(chunk)
                     for ph in chunk:
@@ -168,6 +177,7 @@ class PushStrategy:
         if score >= self._settings.instant_push_score_threshold:
             payload = render_instant_payload(self._to_summary(ph))
             result = self._notifier.notify(payload)
+            self._record_push_result(hit_ids=(hit_id,), payload_title=payload.title, result=result)
             if result.delivered_count > 0:
                 outcome.instant_pushed = 1
                 self._mark_notified(hit_id, outcome)
@@ -249,6 +259,30 @@ class PushStrategy:
         when = self._clock()
         if self._store.mark_hit_notified(hit_id, notified_at=when):
             outcome.notified_hit_ids.append(hit_id)
+
+    def _record_push_result(
+        self,
+        *,
+        hit_ids: Sequence[int],
+        payload_title: str,
+        result,
+    ) -> None:
+        if self._push_log_hook is None:
+            return
+        ids = tuple(hit_ids) or (None,)
+        for channel_outcome in result.outcomes:
+            for hit_id in ids:
+                try:
+                    self._push_log_hook(
+                        hit_id=hit_id,
+                        channel=channel_outcome.name,
+                        status="delivered" if channel_outcome.delivered else "failed",
+                        attempts=channel_outcome.attempts,
+                        error=channel_outcome.error,
+                        payload_title=payload_title,
+                    )
+                except Exception:  # noqa: BLE001 - observability must not break push
+                    logger.exception("PushStrategy: push_log_hook failed")
 
 
 __all__ = [

@@ -1,4 +1,4 @@
-"""Admin-only endpoints for process-wide settings and LLM controls."""
+"""Admin-only endpoints for settings, LLM, and notifier controls."""
 
 from __future__ import annotations
 
@@ -10,6 +10,8 @@ from pydantic import BaseModel
 from ..auth.dependencies import require_role
 from ..auth.models import Role, User
 from ..services.llm_telemetry import LLMTelemetry
+from ..services.notifier_service import NotifierService
+from ..services.push_log import PushLog
 from ..services.runtime_settings import build_runtime_settings
 from ..services.settings import (
     REGISTRY,
@@ -21,6 +23,7 @@ from ..services.settings import (
 )
 
 router = APIRouter(prefix="/admin", tags=["admin"])
+logger = __import__("logging").getLogger(__name__)
 
 _admin_dep = require_role(Role.admin)
 _read_dep = require_role(Role.viewer, Role.operator, Role.admin)
@@ -321,6 +324,240 @@ def get_llm_recent(
     entries = telemetry.list_recent(limit=limit)
     return LLMRecentResponse(
         entries=[LLMRecentEntry(**e.__dict__) for e in entries],
+    )
+
+
+# ---------------------------------------------------------------------------
+# Notifier config + test (#6)
+# ---------------------------------------------------------------------------
+
+
+def _get_notifier_service(request: Request) -> NotifierService:
+    svc = getattr(request.app.state, "notifier_service", None)
+    if svc is None:
+        raise HTTPException(status_code=503, detail="Notifier service not initialized")
+    return svc
+
+
+def _get_push_log(request: Request) -> PushLog:
+    log = getattr(request.app.state, "push_log", None)
+    if log is None:
+        raise HTTPException(status_code=503, detail="Push log not initialized")
+    return log
+
+
+class ChannelStatusItem(BaseModel):
+    name: str
+    enabled: bool
+    available: bool
+    config_summary: dict
+
+
+class NotifierStatusResponse(BaseModel):
+    channels: list[ChannelStatusItem]
+
+
+class NotifierConfigUpdate(BaseModel):
+    url: Optional[str] = None
+    webhook_url: Optional[str] = None
+    corp_id: Optional[str] = None
+    corp_secret: Optional[str] = None
+    agent_id: Optional[int] = None
+    to_user: Optional[str] = None
+    to_party: Optional[str] = None
+    to_tag: Optional[str] = None
+    message_type: Optional[str] = None
+    enabled: Optional[bool] = None
+    host: Optional[str] = None
+    port: Optional[int] = None
+    username: Optional[str] = None
+    password: Optional[str] = None
+    use_tls: Optional[bool] = None
+    use_ssl: Optional[bool] = None
+    from_address: Optional[str] = None
+    from_name: Optional[str] = None
+
+
+class TestPushResponse(BaseModel):
+    delivered: bool
+    attempts: int
+    error: Optional[str] = None
+
+
+class PushLogEntry(BaseModel):
+    id: int
+    timestamp: str
+    hit_id: Optional[int] = None
+    channel: str
+    status: str
+    attempts: int
+    error: Optional[str] = None
+    payload_title: Optional[str] = None
+    request_id: Optional[str] = None
+
+
+class PushLogResponse(BaseModel):
+    entries: list[PushLogEntry]
+
+
+@router.get("/notifier", response_model=NotifierStatusResponse)
+def get_notifier_status(
+    request: Request,
+    user: User = Depends(_admin_dep),
+) -> NotifierStatusResponse:
+    svc = _get_notifier_service(request)
+    return NotifierStatusResponse(
+        channels=[ChannelStatusItem(**c.__dict__) for c in svc.status()],
+    )
+
+
+@router.put("/notifier/{channel}", response_model=NotifierStatusResponse)
+def update_notifier_config(
+    channel: str,
+    body: NotifierConfigUpdate,
+    request: Request,
+    user: User = Depends(_admin_dep),
+) -> NotifierStatusResponse:
+    service = _get_service(request)
+    try:
+        _write_notifier_channel(service, channel, body, user.username)
+    except SettingsError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return get_notifier_status(request, user)
+
+
+@router.post("/notifier/{channel}/enable", response_model=NotifierStatusResponse)
+def enable_notifier_channel(
+    channel: str,
+    request: Request,
+    user: User = Depends(_admin_dep),
+) -> NotifierStatusResponse:
+    service = _get_service(request)
+    if channel == "email":
+        service.set("EMAIL_ENABLED", True, user=user.username)
+    elif channel in {"webhook", "wecom_app"}:
+        service.set("NOTIFY_CHANNEL", channel, user=user.username)
+    else:
+        raise HTTPException(status_code=404, detail=f"unknown channel: {channel}")
+    return get_notifier_status(request, user)
+
+
+@router.post("/notifier/{channel}/disable", response_model=NotifierStatusResponse)
+def disable_notifier_channel(
+    channel: str,
+    request: Request,
+    user: User = Depends(_admin_dep),
+) -> NotifierStatusResponse:
+    service = _get_service(request)
+    if channel == "email":
+        service.set("EMAIL_ENABLED", False, user=user.username)
+    elif channel == "webhook":
+        service.set("WECHAT_WEBHOOK", "", user=user.username)
+    elif channel == "wecom_app":
+        if service.get("NOTIFY_CHANNEL") == "wecom_app":
+            service.set("NOTIFY_CHANNEL", "webhook", user=user.username)
+    else:
+        raise HTTPException(status_code=404, detail=f"unknown channel: {channel}")
+    return get_notifier_status(request, user)
+
+
+def _write_notifier_channel(
+    service: SettingsService,
+    channel: str,
+    body: NotifierConfigUpdate,
+    username: str,
+) -> None:
+    if channel == "webhook":
+        url = body.webhook_url if body.webhook_url is not None else body.url
+        if url is not None:
+            service.set("WECHAT_WEBHOOK", url, user=username)
+        if body.message_type is not None:
+            _set_message_type(service, body.message_type, username)
+        if body.enabled is True:
+            service.set("NOTIFY_CHANNEL", "webhook", user=username)
+        if body.enabled is False:
+            service.set("WECHAT_WEBHOOK", "", user=username)
+        return
+    if channel == "wecom_app":
+        mapping = {
+            "corp_id": "WECOM_CORP_ID",
+            "corp_secret": "WECOM_CORP_SECRET",
+            "agent_id": "WECOM_AGENT_ID",
+            "to_user": "WECOM_TO_USER",
+            "to_party": "WECOM_TO_PARTY",
+            "to_tag": "WECOM_TO_TAG",
+        }
+        for attr, key in mapping.items():
+            value = getattr(body, attr)
+            if value is not None:
+                service.set(key, value, user=username)
+        if body.message_type is not None:
+            _set_message_type(service, body.message_type, username)
+        if body.enabled is True:
+            service.set("NOTIFY_CHANNEL", "wecom_app", user=username)
+        if body.enabled is False and service.get("NOTIFY_CHANNEL") == "wecom_app":
+            service.set("NOTIFY_CHANNEL", "webhook", user=username)
+        return
+    if channel == "email":
+        mapping = {
+            "enabled": "EMAIL_ENABLED",
+            "host": "SMTP_HOST",
+            "port": "SMTP_PORT",
+            "username": "SMTP_USERNAME",
+            "password": "SMTP_PASSWORD",
+            "use_tls": "SMTP_USE_TLS",
+            "use_ssl": "SMTP_USE_SSL",
+            "from_address": "EMAIL_FROM_ADDRESS",
+            "from_name": "EMAIL_FROM_NAME",
+        }
+        for attr, key in mapping.items():
+            value = getattr(body, attr)
+            if value is not None:
+                service.set(key, value, user=username)
+        return
+    raise HTTPException(status_code=404, detail=f"unknown channel: {channel}")
+
+
+def _set_message_type(service: SettingsService, value: str, username: str) -> None:
+    normalized = value.strip().lower()
+    if normalized not in {"markdown", "text"}:
+        raise HTTPException(status_code=422, detail="message_type must be markdown or text")
+    service.set("WECOM_MESSAGE_TYPE", normalized, user=username)
+
+
+@router.post("/notifier/{channel}/test", response_model=TestPushResponse)
+def test_notifier(
+    channel: str,
+    request: Request,
+    user: User = Depends(_admin_dep),
+) -> TestPushResponse:
+    svc = _get_notifier_service(request)
+    if channel not in ("webhook", "wecom_app", "email"):
+        raise HTTPException(status_code=404, detail=f"unknown channel: {channel}")
+    try:
+        result = svc.test_push(channel, user=user.username)
+    except Exception as exc:  # noqa: BLE001 - surface as 500 detail
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+    if not result.outcomes:
+        return TestPushResponse(delivered=False, attempts=0, error="no outcome")
+    outcome = result.outcomes[0]
+    return TestPushResponse(
+        delivered=outcome.delivered, attempts=outcome.attempts, error=outcome.error,
+    )
+
+
+@router.get("/push-log", response_model=PushLogResponse)
+def get_push_log(
+    request: Request,
+    channel: Optional[str] = None,
+    since: Optional[str] = None,
+    limit: int = 50,
+    user: User = Depends(_read_dep),
+) -> PushLogResponse:
+    log = _get_push_log(request)
+    rows = log.list_recent(channel=channel, since=since, limit=limit)
+    return PushLogResponse(
+        entries=[PushLogEntry(**r.__dict__) for r in rows],
     )
 
 

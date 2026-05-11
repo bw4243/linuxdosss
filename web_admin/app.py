@@ -17,6 +17,8 @@ from .routers.auth import router as auth_router
 from .routers.health import router as health_router
 from .routers.watch import router as watch_router
 from .services.llm_telemetry import LLMTelemetry, TelemetryRecord
+from .services.notifier_service import NotifierService
+from .services.push_log import PushLog
 from .services.runtime_settings import build_runtime_settings
 from .services.settings import SettingsService
 
@@ -38,6 +40,15 @@ def create_app(config: WebAdminConfig | None = None) -> FastAPI:
         app.state.settings = settings_service
         # LLM telemetry recorder (per-call usage / latency / failure mode).
         app.state.llm_telemetry = LLMTelemetry(db_path=config.db_path)
+        # Push log + notifier channel manager. Notifier channels are
+        # rebuilt on-demand from current settings so credentials can be
+        # updated without process restart.
+        push_log = PushLog(db_path=config.db_path)
+        app.state.push_log = push_log
+        app.state.notifier_service = NotifierService(settings_service, push_log)
+        # Audit log surface — middleware writes here for every
+        # non-readonly request to /admin/* or /watch/*.
+        app.state.audit_log = audit_log
         # Initialize watch runtime assembly with Web Admin's own profile path.
         # The watch_sources_path enables PUT /watch/sources to persist
         # across restarts; if the file exists, the assembly uses its
@@ -52,6 +63,7 @@ def create_app(config: WebAdminConfig | None = None) -> FastAPI:
             telemetry_hook=lambda **kw: app.state.llm_telemetry.record(
                 TelemetryRecord(**kw)
             ),
+            push_log_hook=lambda **kw: push_log.record(**kw),
         )
         assembly = WatchRuntimeAssembly(watch_config)
         app.state.watch_assembly = assembly

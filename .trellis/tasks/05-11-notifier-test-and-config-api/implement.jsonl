@@ -1,0 +1,5 @@
+{"file": ".trellis/spec/backend/database-guidelines.md", "reason": "web_admin_push_log 表 schema 设计。"}
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "channel mask / RBAC / 测试推送路径。"}
+{"file": ".trellis/spec/guides/code-reuse-thinking-guide.md", "reason": "复用现有 channel 实现 + Notifier 重试机制。"}
+{"file": ".trellis/tasks/05-11-watch-admin-extensions-phase1/prd.md", "reason": "父 prd 的子任务 #6 范围与依赖。"}
+{"file": ".trellis/tasks/05-11-settings-full-exposure/prd.md", "reason": "Publisher 字段 hot reload 走 #1 的 settings service。"}

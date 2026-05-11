@@ -720,6 +720,24 @@ def get_watch_llm_recent(
     return {"entries": [entry.__dict__ for entry in telemetry.list_recent(limit=limit)]}
 
 
+@router.get("/push/log")
+def get_watch_push_log(
+    request: Request,
+    channel: Optional[str] = None,
+    since: Optional[str] = None,
+    limit: int = 50,
+    user: User = Depends(_read_dep),
+):
+    push_log = getattr(request.app.state, "push_log", None)
+    if push_log is None:
+        raise HTTPException(status_code=503, detail="Push log not initialized")
+    return {
+        "entries": [
+            entry.__dict__
+            for entry in push_log.list_recent(channel=channel, since=since, limit=limit)
+        ]
+    }
+
 
 # --- Hit details + feedback (#4) ---
 
