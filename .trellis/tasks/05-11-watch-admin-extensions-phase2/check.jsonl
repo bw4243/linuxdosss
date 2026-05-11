@@ -1,0 +1,7 @@
+﻿{"file": ".trellis/spec/backend/index.md", "reason": "Backend conventions index for verification."}
+{"file": ".trellis/spec/backend/database-guidelines.md", "reason": "Verify persistence/update behavior."}
+{"file": ".trellis/spec/backend/error-handling.md", "reason": "Verify fail-open and API errors."}
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "Verify code quality and tests."}
+{"file": ".trellis/spec/backend/logging-guidelines.md", "reason": "Verify audit/masking behavior."}
+{"file": ".trellis/spec/guides/cross-layer-thinking-guide.md", "reason": "Verify end-to-end data flow."}
+{"file": ".trellis/spec/guides/code-reuse-thinking-guide.md", "reason": "Verify reuse and consistency."}
