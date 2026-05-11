@@ -323,6 +323,177 @@ def delete_rule(name: str, request: Request, user: User = Depends(_admin_dep)):
         raise HTTPException(status_code=404, detail=f"Rule '{name}' not found")
 
 
+# --- Rule version history ---
+
+
+class RuleVersionSummary(BaseModel):
+    id: int
+    rule_name: str
+    event: str
+    created_at: str
+    hits_total: int = 0
+    pending_count: int = 0
+    notified_count: int = 0
+    skipped_count: int = 0
+    last_seen_at: Optional[str] = None
+
+
+class RuleVersionDetail(BaseModel):
+    id: int
+    rule_name: str
+    event: str
+    created_at: str
+    rule: dict
+
+
+class RuleDiffResponse(BaseModel):
+    version_id: int
+    against: str
+    changed_fields: list[str]
+    tuple_changes: dict
+    added_keywords: list[str] = Field(default_factory=list)
+    removed_keywords: list[str] = Field(default_factory=list)
+    before: dict
+    after: dict
+
+
+@router.get("/rules/{name}/versions", response_model=list[RuleVersionSummary])
+def list_rule_versions(
+    name: str,
+    request: Request,
+    limit: int = 50,
+    user: User = Depends(_read_dep),
+):
+    """Return rule version snapshots with hit telemetry (newest first)."""
+    assembly = _get_assembly(request)
+    store = assembly.store()
+    summaries = store.list_rule_version_summaries(name, limit=limit)
+    if not summaries and store.get_rule_by_name(name) is None:
+        raise HTTPException(status_code=404, detail=f"Rule {name!r} not found")
+    return [
+        RuleVersionSummary(
+            id=s.id,
+            rule_name=s.rule_name,
+            event=s.event,
+            created_at=s.created_at.isoformat() if hasattr(s.created_at, "isoformat") else str(s.created_at),
+            hits_total=s.hits_total,
+            pending_count=s.pending_count,
+            notified_count=s.notified_count,
+            skipped_count=s.skipped_count,
+            last_seen_at=s.last_seen_at.isoformat() if s.last_seen_at else None,
+        )
+        for s in summaries
+    ]
+
+
+def _find_version_or_404(store, name: str, version_id: int):
+    versions = store.list_rule_versions(name, limit=500)
+    version = next((v for v in versions if v.id == int(version_id)), None)
+    if version is None:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Rule version not found: name={name!r} id={version_id}",
+        )
+    return version
+
+
+@router.get("/rules/{name}/versions/{version_id}", response_model=RuleVersionDetail)
+def get_rule_version(
+    name: str,
+    version_id: int,
+    request: Request,
+    user: User = Depends(_read_dep),
+):
+    assembly = _get_assembly(request)
+    version = _find_version_or_404(assembly.store(), name, version_id)
+    from dataclasses import asdict
+
+    return RuleVersionDetail(
+        id=version.id,
+        rule_name=version.rule_name,
+        event=version.event,
+        created_at=version.created_at.isoformat() if hasattr(version.created_at, "isoformat") else str(version.created_at),
+        rule=asdict(version.rule),
+    )
+
+
+@router.get("/rules/{name}/versions/{version_id}/diff", response_model=RuleDiffResponse)
+def diff_rule_version(
+    name: str,
+    version_id: int,
+    request: Request,
+    user: User = Depends(_read_dep),
+    against: str = "current",
+):
+    """Return a structured diff between the named version and ``against``.
+
+    ``against=current`` compares the stored snapshot against the rule
+    currently active under the same name; if the current rule does not
+    exist (rule was deleted), 404 is returned.
+    """
+    assembly = _get_assembly(request)
+    store = assembly.store()
+    version = _find_version_or_404(store, name, version_id)
+    if against != "current":
+        raise HTTPException(
+            status_code=422,
+            detail="only against=current is supported in this release",
+        )
+    current = store.get_rule_by_name(name)
+    if current is None:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Current rule {name!r} not found; cannot diff against it",
+        )
+    from content_watch.rule_diff import diff_rules
+
+    diff = diff_rules(version.rule, current)
+    return RuleDiffResponse(
+        version_id=version.id,
+        against=against,
+        **diff.to_dict(),
+    )
+
+
+@router.post(
+    "/rules/{name}/versions/{version_id}/rollback",
+    response_model=RuleResponse,
+)
+def rollback_rule_version(
+    name: str,
+    version_id: int,
+    request: Request,
+    user: User = Depends(_write_dep),
+):
+    """Restore the rule named ``name`` to the snapshot at ``version_id``.
+
+    The version's snapshot is upserted (event=rollback so a new history
+    entry is created). If the snapshot carried a different name and that
+    name is taken by another rule, 409.
+    """
+    assembly = _get_assembly(request)
+    store = assembly.store()
+    version = _find_version_or_404(store, name, version_id)
+    target_name = version.rule.name
+    if target_name != name:
+        clash = store.get_rule_by_name(target_name)
+        if clash is not None:
+            raise HTTPException(
+                status_code=409,
+                detail=f"Rule {target_name!r} already exists; rollback would overwrite",
+            )
+    try:
+        restored = store.rollback_rule_version(version.id)
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+    # If rollback restored a different name, also delete the originally
+    # named row so the user does not see two rules. ``upsert_rule``
+    # already wrote the new-name row; we only need to clear the old one.
+    if target_name != name:
+        store.delete_rule(name)
+    return _rule_to_response(restored)
+
+
 # --- Sources ---
 
 
