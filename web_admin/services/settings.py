@@ -234,6 +234,22 @@ def _build_registry() -> Dict[str, SettingDescriptor]:
                           "BARK_SERVER_URL", ""),
         SettingDescriptor("BARK_DEVICE_KEY", "str",
                           "BARK_DEVICE_KEY", "", sensitive=True),
+        # --- Retention & backup -----------------------------------------------
+        SettingDescriptor("WATCH_RETENTION_DAYS_RUNS", "int",
+                          "WATCH_RETENTION_DAYS_RUNS", 90,
+                          "Days to keep watch_runs rows."),
+        SettingDescriptor("WATCH_RETENTION_DAYS_HITS", "int",
+                          "WATCH_RETENTION_DAYS_HITS", 180,
+                          "Days to keep watch_hits rows."),
+        SettingDescriptor("WATCH_RETENTION_DAYS_AUDIT", "int",
+                          "WATCH_RETENTION_DAYS_AUDIT", 365,
+                          "Days to keep audit log rows."),
+        SettingDescriptor("WATCH_RETENTION_DAYS_LLM_CACHE", "int",
+                          "WATCH_RETENTION_DAYS_LLM_CACHE", 7,
+                          "Days for LLM cache expiry cleanup."),
+        SettingDescriptor("WEB_ADMIN_BACKUP_DIR", "str",
+                          "WEB_ADMIN_BACKUP_DIR", "user_data/backups",
+                          "Directory for database backups."),
     ]
     return {d.key: d for d in items}
 

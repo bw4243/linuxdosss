@@ -17,9 +17,11 @@ from pydantic import BaseModel
 from ..auth.dependencies import require_role
 from ..auth.models import Role, User
 from ..services.audit_log import AuditLog, AuditLogQueue
+from ..services.backup import BackupService
 from ..services.llm_telemetry import LLMTelemetry
 from ..services.notifier_service import NotifierService
 from ..services.push_log import PushLog
+from ..services.retention import RetentionService
 from ..services.runtime_settings import build_runtime_settings
 from ..services.settings import (
     REGISTRY,
@@ -636,6 +638,40 @@ def get_audit_log(
         limit=limit,
     )
     return AuditLogResponse(entries=[AuditEntry(**r.__dict__) for r in rows])
+
+
+# ---------------------------------------------------------------------------
+# Retention & Backup (#7)
+# ---------------------------------------------------------------------------
+
+
+@router.post("/retention/run")
+def run_retention(request: Request, user: User = Depends(_admin_dep)):
+    service = _get_service(request)
+    svc = RetentionService(db_path=request.app.state.config.db_path)
+    result = svc.run(
+        runs_days=int(service.get("WATCH_RETENTION_DAYS_RUNS")),
+        hits_days=int(service.get("WATCH_RETENTION_DAYS_HITS")),
+        audit_days=int(service.get("WATCH_RETENTION_DAYS_AUDIT")),
+        cache_days=int(service.get("WATCH_RETENTION_DAYS_LLM_CACHE")),
+    )
+    return result
+
+
+@router.post("/backup")
+def create_backup(request: Request, user: User = Depends(_admin_dep)):
+    service = _get_service(request)
+    backup_dir = str(service.get("WEB_ADMIN_BACKUP_DIR"))
+    svc = BackupService(db_path=request.app.state.config.db_path, backup_dir=backup_dir)
+    return svc.create_backup()
+
+
+@router.get("/backups")
+def list_backups(request: Request, user: User = Depends(_admin_dep)):
+    service = _get_service(request)
+    backup_dir = str(service.get("WEB_ADMIN_BACKUP_DIR"))
+    svc = BackupService(db_path=request.app.state.config.db_path, backup_dir=backup_dir)
+    return svc.list_backups()
 
 
 __all__ = ["router"]
