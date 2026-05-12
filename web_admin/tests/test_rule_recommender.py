@@ -138,17 +138,38 @@ class TestExtractNgrams:
 
     def test_chinese_chars(self):
         c = RuleRecommender._extract_ngrams("Python 机器学习 深度学习", 2, 3)
+        # Token-level n-grams still generated
         assert c["python 机器学习"] == 1
         assert c["机器学习 深度学习"] == 1
         assert c["python 机器学习 深度学习"] == 1
+        # Character-level CJK n-grams also generated
+        assert c["机器"] == 1
+        assert c["器学"] == 1
+        assert c["学习"] == 2  # appears in both 机器学习 and 深度学习
+        assert c["机器学"] == 1
+        assert c["深度"] == 1
+        assert c["度学"] == 1
 
     def test_empty_string(self):
         c = RuleRecommender._extract_ngrams("", 2, 4)
         assert len(c) == 0
 
     def test_single_token(self):
+        # Single English token shorter than nmin produces no n-grams
         c = RuleRecommender._extract_ngrams("hello", 2, 4)
+        # Only 1 token, so no token-level n-grams (need at least 2 tokens)
         assert len(c) == 0
+
+    def test_single_cjk_token_produces_char_ngrams(self):
+        """A single CJK token generates character-level n-grams."""
+        c = RuleRecommender._extract_ngrams("抽奖送会员", 2, 3)
+        assert c["抽奖"] == 1
+        assert c["奖送"] == 1
+        assert c["送会"] == 1
+        assert c["会员"] == 1
+        assert c["抽奖送"] == 1
+        assert c["奖送会"] == 1
+        assert c["送会员"] == 1
 
 
 # ---------------------------------------------------------------------------
@@ -169,8 +190,13 @@ class TestClusterBySharedNgrams:
             ]
             clusters = svc._cluster_by_shared_ngrams(hits)
             assert len(clusters) > 0
-            # First cluster should contain the most common ngram
-            assert "python" in clusters[0]["ngram"] or "机器学习" in clusters[0]["ngram"]
+            # First cluster should contain a common ngram from the titles
+            # With CJK char-level n-grams, "机器" or "python" or "机器学" etc. are valid
+            first_ngram = clusters[0]["ngram"]
+            assert any(
+                kw in first_ngram
+                for kw in ("python", "机器", "学习", "器学")
+            )
 
 
 # ---------------------------------------------------------------------------

@@ -151,18 +151,76 @@ async def run_scan_tick(
             keyword_rules = [r for r in rules if r.matching_mode == "keyword"]
             llm_first_rules = [r for r in rules if r.matching_mode == "llm_first"]
 
-            # Phase A: enrich (pure scoring, no LLM) — keyword rules only
-            pipeline_result = await runtime["pipeline"].enrich(
-                scan_result.candidates,
-                keyword_rules,
-                collector=collector,
-            )
+            # --- Experiment pre-scoring split (B1) ---
+            # Build experiment plan: split keyword rules into normal + variant jobs.
+            # Each candidate is assigned to a variant BEFORE scoring so that the
+            # variant's rule config (keywords, threshold) actually participates.
+            experiment_assignment: dict[tuple[int, str], tuple[int, str, Any]] = {}
+            effective_keyword_rules = keyword_rules
+            experiment_jobs: list[dict] = []
+
+            if _exp_map is not None and _exp_service is not None:
+                try:
+                    effective_keyword_rules, experiment_jobs, experiment_assignment = (
+                        _build_experiment_plan(
+                            exp_service=_exp_service,
+                            exp_map=_exp_map,
+                            seed=_exp_seed,
+                            source=source,
+                            fetched_items=scan_result.fetched,
+                            watch_settings=runtime["watch_settings"],
+                            keyword_rules=keyword_rules,
+                        )
+                    )
+                except Exception as exc:  # noqa: BLE001 - fail-open
+                    logger.warning(
+                        "watch scan: experiment plan build failed; using live rules (%s)", exc
+                    )
+                    effective_keyword_rules = keyword_rules
+                    experiment_jobs = []
+                    experiment_assignment = {}
+            # --- End experiment pre-scoring split ---
+
+            # Phase A: enrich (pure scoring, no LLM) — effective keyword rules
+            if effective_keyword_rules and scan_result.candidates:
+                pipeline_result = await runtime["pipeline"].enrich(
+                    scan_result.candidates,
+                    effective_keyword_rules,
+                    collector=collector,
+                )
+            else:
+                pipeline_result = _empty_pipeline_result()
+
+            # Phase A2: enrich experiment variant jobs
+            for job in experiment_jobs:
+                if job["candidates"]:
+                    try:
+                        job_result = await runtime["pipeline"].enrich(
+                            job["candidates"],
+                            [job["rule"]],
+                            collector=collector,
+                        )
+                        for hit in job_result.hits:
+                            topic_id = hit.item.topic_id
+                            rule_name = job["rule"].name
+                            experiment_assignment[(topic_id, rule_name)] = (
+                                job["exp"].id, job["variant"], job["rule"]
+                            )
+                        pipeline_result = _merge_pipeline_results(pipeline_result, job_result)
+                    except Exception as exc:  # noqa: BLE001 - fail-open
+                        logger.warning(
+                            "watch scan: experiment variant enrich failed for exp %s variant %s (%s)",
+                            job["exp"].id, job["variant"], exc,
+                        )
             # Phase B: dedup — split into dispatchable vs suppressed
             dedup_hit_pairs: list = []
             for enriched_hit in pipeline_result.hits:
+                dedup_rules = _rules_for_enriched_hit(
+                    enriched_hit, keyword_rules, experiment_assignment
+                )
                 verdicts = runtime["dedup"].evaluate(
                     enriched_hit.item,
-                    keyword_rules,
+                    dedup_rules,
                 )
                 if any(should_dispatch(v) for v in verdicts):
                     dedup_hit_pairs.append((enriched_hit, verdicts))
@@ -251,14 +309,17 @@ async def run_scan_tick(
                     if semantic_verdict is not None:
                         _persist_judge_status(store, hit_id, semantic_verdict)
                     # --- Experiment tracking (B1) ---
-                    # When experiments are enabled, record exposure + hit variant.
-                    # Performance: per-tick snapshot query + INSERT OR IGNORE per hit;
-                    # minute-level tick interval makes this negligible.
-                    if _exp_map is not None:
-                        _record_experiment_hit(
-                            _exp_service, _exp_map, _exp_seed,
-                            verdict, enriched_hit, hit_id, source,
-                        )
+                    # Use pre-scoring assignment instead of post-hoc pick_variant.
+                    if _exp_map is not None and experiment_assignment:
+                        rule_name = getattr(verdict.rule, "name", None) if hasattr(verdict, "rule") else None
+                        if rule_name:
+                            assignment = experiment_assignment.get(
+                                (enriched_hit.item.topic_id, rule_name)
+                            )
+                            if assignment is not None:
+                                _record_experiment_hit_variant(
+                                    _exp_service, hit_id, assignment[0], assignment[1]
+                                )
                     # --- End experiment tracking ---
                     if semantic_approved and should_dispatch(verdict):
                         outcome = runtime["push_strategy"].dispatch_one(
@@ -473,36 +534,171 @@ def run_push_tick(
         )
 
 
-def _record_experiment_hit(
+def _build_experiment_plan(
+    *,
     exp_service: Any,
     exp_map: dict,
     seed: int,
-    verdict: Any,
-    enriched_hit: Any,
-    hit_id: int,
     source: Any,
+    fetched_items: list,
+    watch_settings: Any,
+    keyword_rules: list,
+) -> tuple[list, list[dict], dict[tuple[int, str], tuple[int, str, Any]]]:
+    """Build experiment plan: split rules into normal + variant jobs.
+
+    Returns:
+        effective_rules: rules not under experiment (used for normal pipeline).
+        experiment_jobs: list of {exp, variant, rule, candidates} dicts.
+        experiment_assignment: pre-computed {(topic_id, rule_name): (exp_id, variant, rule)}.
+    """
+    from content_watch.rules import score_item
+    from content_watch.scanner import ScanCandidate
+
+    effective_rules: list = []
+    experiment_jobs: list[dict] = []
+    experiment_assignment: dict[tuple[int, str], tuple[int, str, Any]] = {}
+
+    source_key = getattr(source, "key", "") or ""
+
+    for rule in keyword_rules:
+        rule_name = rule.name
+        if rule_name not in exp_map:
+            effective_rules.append(rule)
+            continue
+
+        experiments = exp_map[rule_name]
+        if not experiments:
+            effective_rules.append(rule)
+            continue
+
+        exp = experiments[0]
+
+        # Only support keyword-mode experiments for now
+        if rule.matching_mode != "keyword":
+            logger.warning(
+                "watch scan: experiment %s targets non-keyword rule %s; skipping experiment split",
+                exp.id, rule_name,
+            )
+            effective_rules.append(rule)
+            continue
+
+        # Parse variant payloads into WatchRule objects
+        try:
+            from web_admin.services.experiments import parse_variant_payload
+            variant_a_rule = parse_variant_payload(exp.variant_a_payload, rule_name, live_rule=rule)
+            variant_b_rule = parse_variant_payload(exp.variant_b_payload, rule_name, live_rule=rule)
+            if (
+                variant_a_rule.matching_mode != "keyword"
+                or variant_b_rule.matching_mode != "keyword"
+            ):
+                raise ValueError("experiment variant rules must use keyword matching_mode")
+        except Exception as exc:
+            logger.warning(
+                "watch scan: failed to parse experiment %s variant payloads; using live rule (%s)",
+                exp.id, exc,
+            )
+            effective_rules.append(rule)
+            continue
+
+        # Split candidates by variant assignment
+        a_candidates: list = []
+        b_candidates: list = []
+        for item in fetched_items:
+            item = item if not hasattr(item, "item") else item.item
+            topic_id = item.topic_id
+            item_source_key = source_key or getattr(item, "source_key", "")
+            variant = exp_service.pick_variant(
+                exp.id, exp.traffic_split, topic_id, item_source_key, seed=seed
+            )
+            variant_rule = variant_a_rule if variant == "a" else variant_b_rule
+            # Record exposure for all split topics, including those that do
+            # not become first-pass candidates or second-pass hits.
+            try:
+                exp_service.record_exposure(exp.id, variant, topic_id, item_source_key)
+            except Exception:  # noqa: BLE001
+                pass
+            # Pre-record assignment for later dedup + hit tracking.
+            experiment_assignment[(topic_id, rule_name)] = (exp.id, variant, variant_rule)
+
+            first_pass = score_item([variant_rule], item, watch_settings)
+            if first_pass.blocked_by is not None or first_pass.signal_score <= 0:
+                continue
+            candidate = ScanCandidate(item=item, score_card=first_pass)
+            if variant == "a":
+                a_candidates.append(candidate)
+            else:
+                b_candidates.append(candidate)
+
+        if a_candidates:
+            experiment_jobs.append({
+                "exp": exp,
+                "variant": "a",
+                "rule": variant_a_rule,
+                "candidates": a_candidates,
+            })
+        if b_candidates:
+            experiment_jobs.append({
+                "exp": exp,
+                "variant": "b",
+                "rule": variant_b_rule,
+                "candidates": b_candidates,
+            })
+
+    return effective_rules, experiment_jobs, experiment_assignment
+
+
+def _empty_pipeline_result():
+    """Return an empty PipelineResult-like object."""
+    from types import SimpleNamespace
+    return SimpleNamespace(hits=(), failed_topic_ids=(), skipped_no_match=0)
+
+
+def _merge_pipeline_results(base, addition):
+    """Merge two pipeline results (SimpleNamespace-like) into one."""
+    from types import SimpleNamespace
+    merged_hits = list(base.hits) + list(addition.hits)
+    merged_failed = list(base.failed_topic_ids) + list(getattr(addition, "failed_topic_ids", []))
+    skipped_no_match = int(getattr(base, "skipped_no_match", 0)) + int(
+        getattr(addition, "skipped_no_match", 0)
+    )
+    return SimpleNamespace(
+        hits=tuple(merged_hits),
+        failed_topic_ids=tuple(merged_failed),
+        skipped_no_match=skipped_no_match,
+    )
+
+
+def _rules_for_enriched_hit(
+    enriched_hit: Any,
+    keyword_rules: list,
+    experiment_assignment: dict[tuple[int, str], tuple[int, str, Any]],
+) -> list:
+    """Return the exact rules dedup should use for this enriched hit."""
+    topic_id = enriched_hit.item.topic_id
+    live_rule_index = {rule.name: rule for rule in keyword_rules}
+    rules: list = []
+
+    for rule_name in getattr(enriched_hit.item, "matched_rules", ()):
+        assignment = experiment_assignment.get((topic_id, rule_name))
+        if assignment is not None:
+            rules.append(assignment[2])
+            continue
+        rule = live_rule_index.get(rule_name)
+        if rule is not None:
+            rules.append(rule)
+    return rules
+
+
+def _record_experiment_hit_variant(
+    exp_service: Any, hit_id: int, exp_id: int, variant: str
 ) -> None:
-    """Record experiment exposure + hit variant. Fail-open on any error."""
-    rule_name = getattr(verdict.rule, "name", None) if hasattr(verdict, "rule") else None
-    if not rule_name or rule_name not in exp_map:
-        return
-    experiments = exp_map[rule_name]
-    if not experiments:
-        return
-    # Take first by id (defensive; MAX_PER_RULE=1 means only one)
-    exp = experiments[0]
+    """Record hit variant using pre-computed assignment. Fail-open."""
     try:
-        topic_id = enriched_hit.item.topic_id
-        source_key = getattr(source, "key", "") or enriched_hit.item.source_key
-        variant = exp_service.pick_variant(
-            exp.id, exp.traffic_split, topic_id, source_key, seed=seed
-        )
-        exp_service.record_exposure(exp.id, variant, topic_id, source_key)
-        exp_service.record_hit_variant(hit_id, exp.id, variant)
+        exp_service.record_hit_variant(hit_id, exp_id, variant)
     except Exception as exc:  # noqa: BLE001 - experiment tracking is fail-open
         logger.warning(
-            "watch scan: experiment tracking failed for hit_id=%s exp_id=%s (%s)",
-            hit_id, exp.id, exc,
+            "watch scan: experiment hit tracking failed for hit_id=%s exp_id=%s (%s)",
+            hit_id, exp_id, exc,
         )
 
 

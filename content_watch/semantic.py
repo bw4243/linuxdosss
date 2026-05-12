@@ -263,15 +263,7 @@ class ContentSemanticJudge:
             )
             return results
 
-        parsed = self._parse_batch_response(data, to_judge)
-        # When fail_closed, override any fail-open verdicts from parse
-        # (items missing from response or malformed entries should not be approved)
-        if fail_closed:
-            for tid, verdict in parsed.items():
-                if verdict.approved and "fail-open" in verdict.reason:
-                    parsed[tid] = SemanticVerdict(
-                        False, 0.0, verdict.reason.replace("fail-open", "fail-closed")
-                    )
+        parsed = self._parse_batch_response(data, to_judge, fail_closed=fail_closed)
         results.update(parsed)
         self._emit_telemetry(
             ai_result, latency_ms, success=True, error_kind=None,
@@ -398,14 +390,20 @@ class ContentSemanticJudge:
         self,
         data: object,
         items: list[tuple[WatchItem, TopicContent, ItemScore]],
+        *,
+        fail_closed: bool = False,
     ) -> dict[int, SemanticVerdict]:
         results: dict[int, SemanticVerdict] = {}
         expected_ids = {item.topic_id for item, _, _ in items}
 
         if not isinstance(data, list):
             logger.warning("Semantic batch judge: expected JSON array, got %s", type(data).__name__)
-            for tid in expected_ids:
-                results[tid] = SemanticVerdict(True, 1.0, "batch judge returned non-array")
+            if fail_closed:
+                for tid in expected_ids:
+                    results[tid] = SemanticVerdict(False, 0.0, "batch judge returned non-array; fail-closed")
+            else:
+                for tid in expected_ids:
+                    results[tid] = SemanticVerdict(True, 1.0, "batch judge returned non-array; fail-open")
             return results
 
         seen_ids: set[int] = set()
@@ -423,15 +421,21 @@ class ContentSemanticJudge:
                 confidence = validate_score(float(entry["confidence"]))
                 reason = sanitize_reason(entry["reason"]) or "no_reason_provided"
                 approved = _coerce_bool(entry["is_relevant"]) and confidence >= self._relevance_threshold
-            except Exception as exc:  # noqa: BLE001 — per-entry fail-open
+            except Exception as exc:  # noqa: BLE001 — per-entry fallback
                 logger.warning("Semantic batch judge: malformed entry for topic %s: %s", tid, exc)
-                results[tid] = SemanticVerdict(True, 1.0, f"malformed entry; fail-open: {exc}")
+                if fail_closed:
+                    results[tid] = SemanticVerdict(False, 0.0, f"malformed entry; fail-closed: {exc}")
+                else:
+                    results[tid] = SemanticVerdict(True, 1.0, f"malformed entry; fail-open: {exc}")
                 continue
             results[tid] = SemanticVerdict(approved=approved, confidence=confidence, reason=reason)
 
-        # Missing items → fail-open
+        # Missing items
         for tid in expected_ids - seen_ids:
-            results[tid] = SemanticVerdict(True, 1.0, "not in batch response; fail-open")
+            if fail_closed:
+                results[tid] = SemanticVerdict(False, 0.0, "not in batch response; fail-closed")
+            else:
+                results[tid] = SemanticVerdict(True, 1.0, "not in batch response; fail-open")
         return results
 
     def _request_json(self, item: WatchItem, content: TopicContent, score: ItemScore) -> object:

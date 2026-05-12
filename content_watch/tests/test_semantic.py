@@ -369,3 +369,117 @@ class TestBatchJudge:
         results = _run(judge.batch_judge(items))
         assert results[1].approved is True
         assert "malformed" in results[1].reason
+
+
+class TestBatchJudgeFailClosed:
+    """Tests for fail_closed=True behavior (llm_first mode)."""
+
+    def _item(self, tid: int) -> WatchItem:
+        return WatchItem(
+            topic_id=tid,
+            source_key="latest",
+            title=f"Topic {tid}",
+            url=f"https://linux.do/t/x/{tid}",
+            author="alice",
+            created_at=datetime(2026, 5, 7, tzinfo=timezone.utc),
+        )
+
+    def _score(self, tid: int) -> ItemScore:
+        return ItemScore(
+            total_score=3.0,
+            matched_rules=("coupon",),
+            reasons=(
+                Reason(
+                    rule_name="coupon",
+                    matcher="include_keyword",
+                    target_field="title",
+                    matched_value="coupon",
+                    contribution=3.0,
+                ),
+            ),
+            signal_score=3.0,
+        )
+
+    def test_non_array_response_rejects_all(self) -> None:
+        """fail_closed=True + non-array response → all items rejected."""
+        service = _FakeAIService(response={"error": "bad"})
+        judge = ContentSemanticJudge(service)
+
+        items = [
+            (self._item(1), _content(body="a"), self._score(1)),
+            (self._item(2), _content(body="b"), self._score(2)),
+        ]
+        results = _run(judge.batch_judge(items, fail_closed=True))
+
+        assert results[1].approved is False
+        assert results[2].approved is False
+        assert "fail-closed" in results[1].reason
+        assert "non-array" in results[1].reason
+
+    def test_malformed_entry_rejects_that_item(self) -> None:
+        """fail_closed=True + malformed entry → that item rejected."""
+        service = _FakeAIService(
+            response=[
+                {"topic_id": 1, "is_relevant": True, "confidence": "garbage", "reason": "x"},
+                {"topic_id": 2, "is_relevant": True, "confidence": 0.9, "reason": "ok"},
+            ]
+        )
+        judge = ContentSemanticJudge(service, relevance_threshold=0.7)
+
+        items = [
+            (self._item(1), _content(body="a"), self._score(1)),
+            (self._item(2), _content(body="b"), self._score(2)),
+        ]
+        results = _run(judge.batch_judge(items, fail_closed=True))
+
+        assert results[1].approved is False
+        assert "fail-closed" in results[1].reason
+        assert "malformed" in results[1].reason
+        # Item 2 is valid and should be approved
+        assert results[2].approved is True
+
+    def test_missing_item_rejects(self) -> None:
+        """fail_closed=True + missing item in response → that item rejected."""
+        service = _FakeAIService(
+            response=[
+                {"topic_id": 1, "is_relevant": True, "confidence": 0.9, "reason": "ok"},
+            ]
+        )
+        judge = ContentSemanticJudge(service, relevance_threshold=0.7)
+
+        items = [
+            (self._item(1), _content(body="a"), self._score(1)),
+            (self._item(2), _content(body="b"), self._score(2)),
+        ]
+        results = _run(judge.batch_judge(items, fail_closed=True))
+
+        assert results[1].approved is True
+        assert results[2].approved is False
+        assert "fail-closed" in results[2].reason
+        assert "not in batch response" in results[2].reason
+
+    def test_service_error_rejects_all(self) -> None:
+        """fail_closed=True + service error → all items rejected."""
+        service = _FakeAIService(error=RuntimeError("boom"))
+        judge = ContentSemanticJudge(service)
+
+        items = [
+            (self._item(1), _content(body="a"), self._score(1)),
+            (self._item(2), _content(body="b"), self._score(2)),
+        ]
+        results = _run(judge.batch_judge(items, fail_closed=True))
+
+        assert results[1].approved is False
+        assert results[2].approved is False
+        assert "fail-closed" in results[1].reason
+
+    def test_fail_open_still_works(self) -> None:
+        """Default fail_closed=False still approves on non-array."""
+        service = _FakeAIService(response={"error": "bad"})
+        judge = ContentSemanticJudge(service)
+
+        items = [(self._item(1), _content(body="a"), self._score(1))]
+        results = _run(judge.batch_judge(items, fail_closed=False))
+
+        assert results[1].approved is True
+        assert "fail-open" in results[1].reason

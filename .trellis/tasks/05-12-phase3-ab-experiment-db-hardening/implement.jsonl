@@ -1,0 +1,5 @@
+{"file":".trellis/spec/backend/index.md","reason":"Backend task entry point for database/runtime/service quality expectations."}
+{"file":".trellis/spec/guides/cross-layer-thinking-guide.md","reason":"Task spans runtime tick, service layer, database schema, and tests."}
+{"file":".trellis/spec/guides/code-reuse-thinking-guide.md","reason":"Task should reuse or centralize experiment payload parsing instead of duplicating parser behavior."}
+{"file":"docs/phase3_review_fix_plan.md","reason":"Research context from the Phase 3 review remediation plan and known failure modes."}
+{"file":".trellis/tasks/archive/2026-05/05-11-phase3-ab-testing/prd.md","reason":"Original A/B testing PRD defining split semantics, exposure/hit metrics, and runtime integration intent."}

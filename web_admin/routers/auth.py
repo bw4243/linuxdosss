@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from fastapi import APIRouter, Cookie, Depends, HTTPException, Request, Response
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from ..auth.dependencies import get_current_user, require_role
@@ -141,6 +142,18 @@ def login(body: LoginRequest, request: Request, response: Response):
 
 @router.post("/refresh", response_model=RefreshResponse)
 def refresh(request: Request, response: Response, refresh_token: Optional[str] = Cookie(None)):
+    config = request.app.state.config
+
+    # Feature flag check: if refresh is disabled, reject and clear cookie
+    if not _refresh_enabled(request):
+        disabled_response = JSONResponse(
+            status_code=401,
+            content={"detail": "Refresh token disabled"},
+        )
+        _clear_refresh_cookie(disabled_response, config.dev_mode)
+        session_metrics.inc_refresh_attempts("disabled")
+        return disabled_response
+
     if refresh_token is None:
         session_metrics.inc_refresh_attempts("not_found")
         raise HTTPException(status_code=401, detail="No refresh token")

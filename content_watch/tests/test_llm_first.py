@@ -208,6 +208,28 @@ class TestSemanticJudgeLLMFirst:
         assert verdict.approved is False
         assert "fail-closed" in verdict.reason
 
+    def test_batch_judge_non_array_response_fail_closed(self):
+        """When LLM returns non-array and fail_closed=True, all items rejected (no dispatchable hits)."""
+        judge = self._make_judge()
+        item = self._make_item()
+        content = self._make_content()
+        score = ItemScore(total_score=0.0, matched_rules=(), reasons=(), blocked_by=None)
+
+        # Mock the internal method to return a dict (non-array)
+        mock_response = {"error": "something went wrong"}
+        with patch.object(judge, "_batch_request_json", return_value=(mock_response, MagicMock())) as mock_req:
+            result = asyncio.get_event_loop().run_until_complete(
+                judge.batch_judge(
+                    [(item, content, score)],
+                    fail_closed=True,
+                )
+            )
+
+        verdict = result[item.topic_id]
+        assert verdict.approved is False
+        assert "fail-closed" in verdict.reason
+        assert "non-array" in verdict.reason
+
     def test_prompt_hash_in_cache_key(self):
         """Different prompts produce different cache keys."""
         from content_watch.llm_cache import LLMCache

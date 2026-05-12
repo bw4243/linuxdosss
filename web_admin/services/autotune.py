@@ -121,8 +121,7 @@ class AutotuneService:
                 labels.append("skip")
 
         support = good + bad + skip
-        weighted_bad = bad + skip * skip_weight
-        precision = good / (good + weighted_bad) if (good + weighted_bad) > 0 else 0.0
+        precision = good / (good + bad) if (good + bad) > 0 else 0.0
 
         return RuleStats(
             rule_name=rule_name,
@@ -240,6 +239,7 @@ class AutotuneService:
 
     def apply_suggestion(self, suggestion_id: int, user: str) -> Suggestion:
         """Apply a pending suggestion, creating a new rule version."""
+        from dataclasses import replace
         from content_watch.store import WatchStore
         from content_watch.models import WatchRule
 
@@ -267,33 +267,11 @@ class AutotuneService:
         if rule is None:
             raise ValueError(f"Rule {rule_name!r} not found")
 
-        # Apply the delta
+        # Apply the delta using replace() to preserve all existing fields
         if action in ("raise_threshold", "lower_threshold"):
-            new_rule = WatchRule(
-                name=rule.name,
-                enabled=rule.enabled,
-                source_expr=rule.source_expr,
-                include_keywords=rule.include_keywords,
-                exclude_keywords=rule.exclude_keywords,
-                regex_patterns=rule.regex_patterns,
-                author_blacklist=rule.author_blacklist,
-                threshold=float(suggested_value),
-                weight=rule.weight,
-                notify_channels=rule.notify_channels,
-            )
+            new_rule = replace(rule, threshold=float(suggested_value))
         elif action == "add_exclude_keyword":
-            new_rule = WatchRule(
-                name=rule.name,
-                enabled=rule.enabled,
-                source_expr=rule.source_expr,
-                include_keywords=rule.include_keywords,
-                exclude_keywords=tuple(str(k) for k in suggested_value),
-                regex_patterns=rule.regex_patterns,
-                author_blacklist=rule.author_blacklist,
-                threshold=rule.threshold,
-                weight=rule.weight,
-                notify_channels=rule.notify_channels,
-            )
+            new_rule = replace(rule, exclude_keywords=tuple(str(k) for k in suggested_value))
         else:
             raise ValueError(f"Unknown action: {action}")
 
@@ -448,7 +426,7 @@ class AutotuneService:
     @staticmethod
     def _precision_at_threshold(stats: RuleStats, threshold: float) -> float:
         good = sum(1 for s, l in zip(stats.scores, stats.labels) if s >= threshold and l == "good")
-        bad = sum(1 for s, l in zip(stats.scores, stats.labels) if s >= threshold and l != "good")
+        bad = sum(1 for s, l in zip(stats.scores, stats.labels) if s >= threshold and l == "bad")
         return good / (good + bad) if (good + bad) > 0 else 0.0
 
     def _get_negative_titles(self, rule_name: str, stats: RuleStats) -> tuple:

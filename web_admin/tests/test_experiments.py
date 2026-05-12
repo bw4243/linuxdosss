@@ -79,8 +79,9 @@ def _make_db(tmp_path: Path) -> str:
         CREATE TABLE IF NOT EXISTS web_admin_hit_feedback (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             hit_id INTEGER NOT NULL,
-            rating TEXT NOT NULL,
-            comment TEXT,
+            user TEXT,
+            label TEXT NOT NULL,
+            note TEXT,
             created_at TEXT NOT NULL
         );
     """)
@@ -198,9 +199,9 @@ class TestMetrics:
                 (i, i),
             )
         # Simulate feedback
-        conn.execute("INSERT INTO web_admin_hit_feedback (hit_id, rating, created_at) VALUES (1, 'good', '2026-01-01')")
-        conn.execute("INSERT INTO web_admin_hit_feedback (hit_id, rating, created_at) VALUES (2, 'good', '2026-01-01')")
-        conn.execute("INSERT INTO web_admin_hit_feedback (hit_id, rating, created_at) VALUES (3, 'bad', '2026-01-01')")
+        conn.execute("INSERT INTO web_admin_hit_feedback (hit_id, user, label, created_at) VALUES (1, 'admin', 'good', '2026-01-01')")
+        conn.execute("INSERT INTO web_admin_hit_feedback (hit_id, user, label, created_at) VALUES (2, 'admin', 'good', '2026-01-01')")
+        conn.execute("INSERT INTO web_admin_hit_feedback (hit_id, user, label, created_at) VALUES (3, 'admin', 'bad', '2026-01-01')")
         conn.commit()
         conn.close()
 
@@ -335,3 +336,217 @@ class TestMigration:
         assert "watch_hits_experiment" not in tables
         assert "web_admin_experiment_exposures" not in tables
         conn.close()
+
+
+# ---------------------------------------------------------------------------
+# AC7: adopt() forces experiment rule_name, ignores payload name
+# ---------------------------------------------------------------------------
+
+class TestAdoptForcesRuleName:
+    def test_adopt_uses_experiment_rule_name_not_payload(self, tmp_path):
+        """Payload with wrong name must not create a new rule under that name."""
+        db_path = _make_db(tmp_path)
+        settings = _FakeSettings()
+        svc = ExperimentService(db_path, settings)
+
+        # Create live rule "r1"
+        conn = sqlite3.connect(db_path)
+        conn.execute(
+            "INSERT INTO watch_rules (name, enabled, source_expr, rule_hash, created_at, updated_at) "
+            "VALUES ('r1', 1, 'latest', 'abc123', '2026-01-01', '2026-01-01')"
+        )
+        conn.commit()
+        conn.close()
+
+        # Payload deliberately has wrong name
+        wrong_name_payload = json.dumps({
+            "name": "wrong_payload_name",
+            "enabled": True,
+            "source_expr": "latest",
+            "include_keywords": ["ai", "ml"],
+            "threshold": 0.5,
+            "weight": 2.0,
+        })
+        va_payload = _variant_a_payload()
+
+        exp = svc.create("exp1", "r1", va_payload, wrong_name_payload)
+        svc.start(exp.id)
+        svc.adopt(exp.id, "b", "admin")
+
+        # Rule "r1" should have variant B's config
+        conn = sqlite3.connect(db_path)
+        row = conn.execute("SELECT name, include_keywords FROM watch_rules WHERE name = 'r1'").fetchone()
+        assert row is not None
+        assert "ai" in row[1]  # variant B keywords adopted
+
+        # "wrong_payload_name" should NOT exist
+        wrong = conn.execute("SELECT name FROM watch_rules WHERE name = 'wrong_payload_name'").fetchone()
+        assert wrong is None
+
+        # Rule version history should be under "r1"
+        versions = conn.execute(
+            "SELECT rule_name FROM watch_rule_versions WHERE rule_name = 'r1' ORDER BY id DESC LIMIT 1"
+        ).fetchone()
+        assert versions is not None
+        assert versions[0] == "r1"
+        conn.close()
+
+
+# ---------------------------------------------------------------------------
+# AC8: _variant_metrics() does not silently swallow schema errors
+# ---------------------------------------------------------------------------
+
+class TestMetricsSchemaSafety:
+    def test_metrics_ok_without_feedback_table(self, tmp_path):
+        """When web_admin_hit_feedback table is missing, metrics returns 0 feedback gracefully."""
+        db_path = str(tmp_path / "no_feedback.db")
+        conn = sqlite3.connect(db_path)
+        # Create minimal schema WITHOUT web_admin_hit_feedback
+        conn.executescript("""
+            CREATE TABLE watch_hits (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                item_id INTEGER NOT NULL,
+                rule_id TEXT NOT NULL,
+                first_seen_at TEXT NOT NULL,
+                last_seen_at TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'pending'
+            );
+        """)
+        migration_path = Path(__file__).parent.parent.parent / "ai_comment_core" / "migrations" / "019_add_web_admin_experiments.sql"
+        conn.executescript(migration_path.read_text())
+        conn.commit()
+        conn.close()
+
+        settings = _FakeSettings()
+        svc = ExperimentService(db_path, settings)
+        exp = svc.create("exp1", "r1", _variant_a_payload(), _variant_b_payload())
+        svc.start(exp.id)
+        svc.record_exposure(exp.id, "a", 1, "latest")
+
+        # Should not raise, feedback = 0
+        m = svc.metrics(exp.id)
+        assert m.variant_a.feedback_good == 0
+        assert m.variant_a.feedback_bad == 0
+        assert m.variant_a.exposures == 1
+
+    def test_metrics_raises_on_malformed_feedback_schema(self, tmp_path):
+        """When feedback table exists but has wrong columns, OperationalError propagates."""
+        db_path = str(tmp_path / "bad_schema.db")
+        conn = sqlite3.connect(db_path)
+        conn.executescript("""
+            CREATE TABLE watch_hits (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                item_id INTEGER NOT NULL,
+                rule_id TEXT NOT NULL,
+                first_seen_at TEXT NOT NULL,
+                last_seen_at TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'pending'
+            );
+        """)
+        migration_path = Path(__file__).parent.parent.parent / "ai_comment_core" / "migrations" / "019_add_web_admin_experiments.sql"
+        conn.executescript(migration_path.read_text())
+        # Create feedback table with WRONG schema (no 'label' column)
+        conn.execute("""
+            CREATE TABLE web_admin_hit_feedback (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                hit_id INTEGER NOT NULL,
+                rating INTEGER NOT NULL,
+                created_at TEXT NOT NULL
+            )
+        """)
+        conn.commit()
+        conn.close()
+
+        settings = _FakeSettings()
+        svc = ExperimentService(db_path, settings)
+        exp = svc.create("exp1", "r1", _variant_a_payload(), _variant_b_payload())
+        svc.start(exp.id)
+        svc.record_exposure(exp.id, "a", 1, "latest")
+
+        # Insert a hit so the join has something to work with
+        conn = sqlite3.connect(db_path)
+        conn.execute(
+            "INSERT INTO watch_hits (id, item_id, rule_id, first_seen_at, last_seen_at, status) "
+            "VALUES (1, 1, 'r1', '2026-01-01', '2026-01-01', 'pending')"
+        )
+        conn.execute(
+            "INSERT INTO watch_hits_experiment (hit_id, experiment_id, variant) VALUES (1, ?, 'a')",
+            (exp.id,),
+        )
+        conn.commit()
+        conn.close()
+
+        # Should raise OperationalError because 'label' column doesn't exist
+        with pytest.raises(sqlite3.OperationalError):
+            svc.metrics(exp.id)
+
+
+# ---------------------------------------------------------------------------
+# AC: adopt() inherits stable fields from live rule when payload omits them
+# ---------------------------------------------------------------------------
+
+class TestAdoptInheritsStableFields:
+    def test_adopt_inherits_enabled_source_expr_notify_channels(self, tmp_path):
+        """Variant payload missing stable fields should inherit from live rule."""
+        db_path = _make_db(tmp_path)
+        settings = _FakeSettings()
+        svc = ExperimentService(db_path, settings)
+
+        # Create live rule "r1" with specific stable fields
+        conn = sqlite3.connect(db_path)
+        conn.execute(
+            "INSERT INTO watch_rules (name, enabled, source_expr, include_keywords, "
+            "threshold, weight, rule_hash, notify_channels, created_at, updated_at) "
+            "VALUES ('r1', 1, 'tag:deals,category:5', '[\"old_kw\"]', 1.0, 1.0, "
+            "'hash1', '[\"email\",\"webhook\"]', '2026-01-01', '2026-01-01')"
+        )
+        conn.commit()
+        conn.close()
+
+        # Variant payload deliberately omits enabled, source_expr, notify_channels
+        variant_payload = json.dumps({
+            "name": "wrong_payload_name",
+            "include_keywords": ["ai", "ml"],
+            "threshold": 0.8,
+            "weight": 2.0,
+        })
+        # Variant A is a full payload (control)
+        full_payload = json.dumps({
+            "name": "r1",
+            "enabled": True,
+            "source_expr": "latest",
+            "include_keywords": ["gpt"],
+            "threshold": 1.0,
+            "weight": 1.0,
+        })
+
+        exp = svc.create("exp_inherit", "r1", full_payload, variant_payload)
+        svc.start(exp.id)
+        adopted = svc.adopt(exp.id, "b", "admin")
+        assert adopted.status == "adopted_b"
+
+        # Verify rule "r1" inherited stable fields from live rule
+        from content_watch.store import WatchStore
+        store = WatchStore(db_path, ensure_schema=False)
+        rule = store.get_rule_by_name("r1")
+        assert rule is not None
+        # Inherited from live rule
+        assert rule.enabled is True
+        assert rule.source_expr == "tag:deals,category:5"
+        assert rule.notify_channels == ("email", "webhook")
+        # Adopted from variant payload
+        assert rule.include_keywords == ("ai", "ml")
+        assert rule.threshold == 0.8
+        assert rule.weight == 2.0
+
+        # "wrong_payload_name" must NOT exist
+        assert store.get_rule_by_name("wrong_payload_name") is None
+
+        # Rule version history recorded under "r1"
+        conn = sqlite3.connect(db_path)
+        versions = conn.execute(
+            "SELECT rule_name FROM watch_rule_versions WHERE rule_name = 'r1'"
+        ).fetchall()
+        conn.close()
+        assert len(versions) >= 1
+        assert all(v[0] == "r1" for v in versions)

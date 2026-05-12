@@ -30,6 +30,9 @@ class RecommendationCandidate:
     evidence: dict
 
 
+_CJK_RE = re.compile(r"[\u4e00-\u9fff\u3040-\u30ff]")
+
+
 class RuleRecommender:
     """Generates rule recommendations from positively-labelled hits."""
 
@@ -71,13 +74,30 @@ class RuleRecommender:
 
     @staticmethod
     def _extract_ngrams(text: str, nmin: int, nmax: int) -> Counter:
-        """Extract word n-grams from text (language-insensitive tokenization)."""
-        tokens = re.findall(r"[a-zA-Z\u4e00-\u9fff\u3040-\u30ff]+", text.lower())
+        """Extract n-grams from text.
+
+        For CJK tokens, generates character-level n-grams (e.g. "抽奖送会员" →
+        "抽奖", "奖送", "送会", "会员", "抽奖送", ...).
+        For non-CJK tokens, generates word-level n-grams as before.
+        Additionally generates cross-token n-grams from the full token list.
+        """
+        tokens = re.findall(r"[a-zA-Z0-9]+|[\u4e00-\u9fff\u3040-\u30ff]+", text.lower())
         counter: Counter = Counter()
+
+        # Character-level n-grams for CJK tokens
+        for token in tokens:
+            if _CJK_RE.search(token) and len(token) >= nmin:
+                max_n = min(nmax, len(token))
+                for n in range(nmin, max_n + 1):
+                    for i in range(len(token) - n + 1):
+                        counter[token[i: i + n]] += 1
+
+        # Token-level n-grams (cross-token)
         for n in range(nmin, nmax + 1):
             for i in range(len(tokens) - n + 1):
-                gram = " ".join(tokens[i : i + n])
+                gram = " ".join(tokens[i: i + n])
                 counter[gram] += 1
+
         return counter
 
     def _cluster_by_shared_ngrams(self, hits: list[dict]) -> list[dict]:

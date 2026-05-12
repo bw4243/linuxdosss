@@ -48,6 +48,38 @@ class ExperimentRecord:
     notes: Optional[str] = None
 
 
+def parse_variant_payload(
+    payload_json: str,
+    rule_name: str,
+    live_rule: "Any | None" = None,
+) -> "Any":
+    """Parse a variant payload JSON into a WatchRule, inheriting stable fields from live_rule.
+
+    Shared between ExperimentService.adopt() and watch_runtime _build_experiment_plan()
+    to ensure identical parsing semantics.
+
+    - Forces name = rule_name (never trusts payload).
+    - Converts list fields to tuples.
+    - Inherits enabled/source_expr/notify_channels from live_rule when missing.
+    """
+    from content_watch.models import WatchRule
+
+    data = json.loads(payload_json)
+    # Ensure tuple fields
+    for field in ("include_keywords", "exclude_keywords", "regex_patterns",
+                  "author_blacklist", "notify_channels"):
+        if field in data and isinstance(data[field], list):
+            data[field] = tuple(data[field])
+    # Force rule identity
+    data["name"] = rule_name
+    # Inherit stable fields from live rule when missing
+    if live_rule is not None:
+        data.setdefault("enabled", live_rule.enabled)
+        data.setdefault("source_expr", live_rule.source_expr)
+        data.setdefault("notify_channels", live_rule.notify_channels)
+    return WatchRule(**data)
+
+
 class ExperimentService:
     """Service layer for A/B testing experiments on watch rules."""
 
@@ -179,17 +211,11 @@ class ExperimentService:
                 raise ValueError(f"Can only adopt running/stopped experiments, current: {row[0]}")
             payload = row[1] if variant == "a" else row[2]
             rule_name = row[3]
-            # Reconstruct WatchRule from payload and upsert
-            from content_watch.models import WatchRule
+            # Fetch live rule for stable field inheritance
             from content_watch.store import WatchStore
-            rule_data = json.loads(payload)
-            # Ensure tuple fields
-            for field in ("include_keywords", "exclude_keywords", "regex_patterns",
-                          "author_blacklist", "notify_channels"):
-                if field in rule_data and isinstance(rule_data[field], list):
-                    rule_data[field] = tuple(rule_data[field])
-            rule = WatchRule(**rule_data)
             store = WatchStore(self._db_path, ensure_schema=False)
+            live_rule = store.get_rule_by_name(rule_name)
+            rule = parse_variant_payload(payload, rule_name, live_rule=live_rule)
             store.upsert_rule(rule, event="save")
             now = datetime.now(tz=timezone.utc).isoformat()
             conn.execute(
@@ -288,17 +314,17 @@ class ExperimentService:
         good = 0
         bad = 0
         skip = 0
-        try:
+        if self._table_exists(conn, "web_admin_hit_feedback"):
             good = conn.execute(
                 """SELECT COUNT(*) FROM web_admin_hit_feedback f
                    JOIN watch_hits_experiment e ON f.hit_id = e.hit_id
-                   WHERE e.experiment_id = ? AND e.variant = ? AND f.rating = 'good'""",
+                   WHERE e.experiment_id = ? AND e.variant = ? AND f.label = 'good'""",
                 (exp_id, variant),
             ).fetchone()[0]
             bad = conn.execute(
                 """SELECT COUNT(*) FROM web_admin_hit_feedback f
                    JOIN watch_hits_experiment e ON f.hit_id = e.hit_id
-                   WHERE e.experiment_id = ? AND e.variant = ? AND f.rating = 'bad'""",
+                   WHERE e.experiment_id = ? AND e.variant = ? AND f.label = 'bad'""",
                 (exp_id, variant),
             ).fetchone()[0]
             # Skip = hits with status='skipped' that have no feedback
@@ -312,9 +338,8 @@ class ExperimentService:
                    )""",
                 (exp_id, variant, exp_id, variant),
             ).fetchone()[0]
-        except sqlite3.OperationalError:
-            # Table may not exist in minimal test DBs
-            pass
+        else:
+            logger.debug("_variant_metrics: web_admin_hit_feedback table not found; skipping feedback stats")
         precision = (good / (good + bad)) if (good + bad) > 0 else 0.0
         hit_rate = (hits / exposures) if exposures > 0 else 0.0
         return VariantMetrics(
@@ -326,6 +351,14 @@ class ExperimentService:
             precision=round(precision, 4),
             hit_rate=round(hit_rate, 4),
         )
+
+    @staticmethod
+    def _table_exists(conn: sqlite3.Connection, table_name: str) -> bool:
+        row = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
+            (table_name,),
+        ).fetchone()
+        return row is not None
 
     def record_exposure(
         self, exp_id: int, variant: str, topic_id: int, source_key: str

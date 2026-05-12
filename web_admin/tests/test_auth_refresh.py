@@ -67,6 +67,25 @@ def test_flag_off_refresh_endpoint_fails(client):
     assert resp.status_code == 401
 
 
+def test_refresh_disabled_after_login_rejects_existing_cookie(refresh_client):
+    """Disabling refresh after rollout rejects old refresh cookies and clears them."""
+    login_resp = refresh_client.post(
+        "/auth/login", json={"username": "admin", "password": "admin123"}
+    )
+    assert login_resp.status_code == 200
+    assert refresh_client.cookies.get("refresh_token") is not None
+
+    refresh_client.app.state.settings.set("WEB_ADMIN_REFRESH_ENABLED", False)
+
+    resp = refresh_client.post("/auth/refresh")
+
+    assert resp.status_code == 401
+    assert resp.json()["detail"] == "Refresh token disabled"
+    set_cookie = resp.headers.get("set-cookie", "")
+    assert "refresh_token=" in set_cookie
+    assert "Max-Age=0" in set_cookie
+
+
 # --- Feature flag ON ---
 
 def test_login_returns_session_metadata(refresh_client):
