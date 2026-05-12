@@ -24,6 +24,43 @@ def _count_pending_autotune(db_path: str) -> int:
         return 0
 
 
+def _recommendation_stats(db_path: str) -> dict:
+    """Return recommendation dashboard stats."""
+    try:
+        conn = sqlite3.connect(db_path)
+        try:
+            row = conn.execute(
+                "SELECT COUNT(*) FROM web_admin_rule_recommendations WHERE status = 'pending'"
+            ).fetchone()
+            pending = int(row[0]) if row else 0
+
+            cutoff = (datetime.now(tz=timezone.utc) - timedelta(days=30)).isoformat()
+            row = conn.execute(
+                "SELECT COUNT(*) FROM web_admin_rule_recommendations WHERE status = 'accepted' AND resolved_at >= ?",
+                (cutoff,),
+            ).fetchone()
+            accepted_30d = int(row[0]) if row else 0
+
+            row = conn.execute(
+                "SELECT COUNT(*) FROM web_admin_rule_recommendations WHERE status = 'dismissed' AND resolved_at >= ?",
+                (cutoff,),
+            ).fetchone()
+            dismissed_30d = int(row[0]) if row else 0
+
+            total = accepted_30d + dismissed_30d
+            dismiss_rate = (dismissed_30d / total) if total > 0 else 0.0
+
+            return {
+                "pending_recommendations": pending,
+                "accepted_recommendations_last_30_days": accepted_30d,
+                "dismiss_rate": round(dismiss_rate, 4),
+            }
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return {"pending_recommendations": 0, "accepted_recommendations_last_30_days": 0, "dismiss_rate": 0.0}
+
+
 def get_dashboard(
     *,
     db_path: str,
@@ -137,4 +174,5 @@ def get_dashboard(
         "pushes": pushes,
         "llm": llm,
         "autotune_pending_suggestions": _count_pending_autotune(db_path),
+        **_recommendation_stats(db_path),
     }

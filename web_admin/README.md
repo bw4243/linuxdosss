@@ -287,3 +287,43 @@ venv312\Scripts\python.exe -m pytest watch_runtime/tests/ web_admin/tests/ conte
 | WATCH_AUTOTUNE_LOOKBACK_DAYS | int | 30 | 统计窗口天数 |
 | WATCH_AUTOTUNE_REJECT_COOLDOWN_HOURS | float | 168 | 拒绝后冷却小时 |
 | WATCH_AUTOTUNE_AUTO_RUN | bool | false | 定时自动生成 |
+
+---
+
+## Rule Recommendation
+
+基于正面反馈（good feedback）自动发现新规则候选。系统从已标注为 good 的 hits 中提取共享 n-gram，聚类后生成新规则建议。
+
+### Feature Flag
+
+- `WATCH_RECOMMENDATION_ENABLED` (bool, default: false) — 总开关
+- `WATCH_RECOMMENDATION_UNCOVERED_ENABLED` (bool, default: false) — **未交付**，设为 true 时返回 503 / 抛 NotImplementedError
+
+### 端点
+
+| Method | Path | RBAC | 说明 |
+|--------|------|------|------|
+| GET | `/admin/recommendations?status=pending&limit=20&offset=0` | viewer+ | 列出推荐 |
+| POST | `/admin/recommendations/refresh` | admin only | 生成并持久化新候选 |
+| POST | `/admin/recommendations/{id}/accept` | operator+ | 接受推荐，创建规则 |
+| POST | `/admin/recommendations/{id}/dismiss` | operator+ | 驳回推荐 |
+
+Feature flag 关闭时：GET 返回空列表，POST 返回 503 `feature_disabled`。
+
+### 来源
+
+1. **Positive-seed clustering**（已交付）：从 watch_hits + feedback(good) 提取 n-gram 聚类
+2. **Uncovered trend**（未交付，默认关）：需要 `watch_uncovered_items` 表，当前调用直接抛 NotImplementedError
+
+### Settings
+
+| Key | Type | Default | 说明 |
+|-----|------|---------|------|
+| WATCH_RECOMMENDATION_ENABLED | bool | false | 总开关 |
+| WATCH_RECOMMENDATION_UNCOVERED_ENABLED | bool | false | 未覆盖趋势（未实现） |
+| WATCH_RECOMMENDATION_MIN_SEED_FEEDBACK | int | 3 | 最小 good 反馈数 |
+| WATCH_RECOMMENDATION_NGRAM_MIN | int | 2 | n-gram 最小长度 |
+| WATCH_RECOMMENDATION_NGRAM_MAX | int | 4 | n-gram 最大长度 |
+| WATCH_RECOMMENDATION_LOOKBACK_DAYS | int | 30 | 回溯天数 |
+| WATCH_RECOMMENDATION_DISMISS_COOLDOWN_DAYS | float | 14.0 | 驳回冷却天数 |
+| WATCH_RECOMMENDATION_MAX_CANDIDATES | int | 20 | 每次最大候选数 |

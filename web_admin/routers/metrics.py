@@ -126,4 +126,35 @@ def prometheus_metrics(request: Request):
     except sqlite3.Error:
         lines.append("web_admin_autotune_pending 0")
 
+    # Recommendation metrics
+    try:
+        conn = sqlite3.connect(db_path)
+        try:
+            row = conn.execute(
+                "SELECT COUNT(*) FROM web_admin_rule_recommendations WHERE status = 'pending'"
+            ).fetchone()
+            lines.append(f"web_admin_recommendations_pending {int(row[0]) if row else 0}")
+
+            row = conn.execute(
+                "SELECT COUNT(*) FROM web_admin_rule_recommendations"
+            ).fetchone()
+            lines.append(f"web_admin_recommendations_generated_total {int(row[0]) if row else 0}")
+
+            row = conn.execute(
+                "SELECT COUNT(*) FROM web_admin_rule_recommendations WHERE status = 'accepted'"
+            ).fetchone()
+            lines.append(f"web_admin_recommendations_accepted_total {int(row[0]) if row else 0}")
+
+            row = conn.execute(
+                "SELECT COUNT(*) FROM web_admin_rule_recommendations WHERE status = 'dismissed'"
+            ).fetchone()
+            lines.append(f"web_admin_recommendations_dismissed_total {int(row[0]) if row else 0}")
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        lines.append("web_admin_recommendations_pending 0")
+        lines.append("web_admin_recommendations_generated_total 0")
+        lines.append("web_admin_recommendations_accepted_total 0")
+        lines.append("web_admin_recommendations_dismissed_total 0")
+
     return "\n".join(lines) + "\n"

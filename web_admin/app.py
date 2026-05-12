@@ -18,6 +18,7 @@ from .routers.auth import router as auth_router
 from .routers.autotune import router as autotune_router
 from .routers.health import router as health_router
 from .routers.metrics import router as metrics_router
+from .routers.recommendations import router as recommendations_router
 from .routers.watch import router as watch_router
 from .services.audit_log import AuditLog, AuditLogQueue
 from .services.llm_telemetry import LLMTelemetry, TelemetryRecord
@@ -96,6 +97,7 @@ def create_app(config: WebAdminConfig | None = None) -> FastAPI:
     app.include_router(watch_router)
     app.include_router(admin_router)
     app.include_router(autotune_router)
+    app.include_router(recommendations_router)
     return app
 
 
