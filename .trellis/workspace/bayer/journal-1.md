@@ -74,3 +74,39 @@ Implemented schema-v2 per-source management for watch sources, including legacy 
 ### Next Steps
 
 - None - task complete
+
+
+## Session 3: Phase 3 Wave B: llm_first matching mode
+
+**Date**: 2026-05-12
+**Task**: Phase 3 Wave B: llm_first matching mode
+**Branch**: `main`
+
+### Summary
+
+Implemented matching_mode=llm_first with fail-closed LLM judge, per-rule prompt override, audit_hook runtime wiring, dashboard metrics, and preview endpoint. Fixed MatchReason import bug and wired audit_hook through WatchRuntimeConfig -> builder. 789 tests pass.
+
+### Main Changes
+
+(Add details)
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `6a83a63` | (see git log) |
+| `97364a6` | (see git log) |
+| `86c28ee` | (see git log) |
+| `c5bb769` | (see git log) |
+
+### Testing
+
+- [OK] (Add test results)
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- None - task complete
