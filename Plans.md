@@ -88,7 +88,7 @@ watch 子系统的特性约束（不要在后续工作中破坏）：
   - A3 `phase3-rule-recommendation` — cc:完了 [070c6d0]
 
   Wave B—实验与智能匹配：
-  - B1 `phase3-ab-testing` — cc:TODO
+  - B1 `phase3-ab-testing` — cc:完了 [6fd3edc]
   - B2 `phase3-llm-first-matching` — cc:TODO
 
   Wave C—高级能力：
