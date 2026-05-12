@@ -10,6 +10,26 @@ from typing import Any, Optional
 logger = logging.getLogger(__name__)
 
 
+def _experiment_stats(db_path: str) -> dict:
+    """Return experiment dashboard stats."""
+    try:
+        conn = sqlite3.connect(db_path)
+        try:
+            row = conn.execute(
+                "SELECT COUNT(*) FROM web_admin_experiments WHERE status = 'running'"
+            ).fetchone()
+            running = int(row[0]) if row else 0
+            row = conn.execute(
+                "SELECT COUNT(*) FROM web_admin_experiments WHERE status = 'draft'"
+            ).fetchone()
+            drafts = int(row[0]) if row else 0
+            return {"running_experiments": running, "pending_experiments_drafts": drafts}
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        return {"running_experiments": 0, "pending_experiments_drafts": 0}
+
+
 def _count_pending_autotune(db_path: str) -> int:
     try:
         conn = sqlite3.connect(db_path)
@@ -175,4 +195,5 @@ def get_dashboard(
         "llm": llm,
         "autotune_pending_suggestions": _count_pending_autotune(db_path),
         **_recommendation_stats(db_path),
+        **_experiment_stats(db_path),
     }

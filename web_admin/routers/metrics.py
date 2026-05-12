@@ -157,4 +157,56 @@ def prometheus_metrics(request: Request):
         lines.append("web_admin_recommendations_accepted_total 0")
         lines.append("web_admin_recommendations_dismissed_total 0")
 
+    # Experiment metrics
+    try:
+        conn = sqlite3.connect(db_path)
+        try:
+            row = conn.execute(
+                "SELECT COUNT(*) FROM web_admin_experiments WHERE status = 'running'"
+            ).fetchone()
+            lines.append(f"web_admin_experiments_running {int(row[0]) if row else 0}")
+
+            row = conn.execute(
+                "SELECT COUNT(*) FROM web_admin_experiments"
+            ).fetchone()
+            lines.append(f"web_admin_experiments_created_total {int(row[0]) if row else 0}")
+
+            for variant in ("a", "b"):
+                row = conn.execute(
+                    "SELECT COUNT(*) FROM web_admin_experiments WHERE status = ?",
+                    (f"adopted_{variant}",),
+                ).fetchone()
+                lines.append(f'web_admin_experiments_adopted_total{{variant="{variant}"}} {int(row[0]) if row else 0}')
+
+            row = conn.execute(
+                "SELECT COUNT(*) FROM web_admin_experiments WHERE status = 'discarded'"
+            ).fetchone()
+            lines.append(f"web_admin_experiments_discarded_total {int(row[0]) if row else 0}")
+
+            for variant in ("a", "b"):
+                row = conn.execute(
+                    "SELECT COUNT(*) FROM web_admin_experiment_exposures WHERE variant = ?",
+                    (variant,),
+                ).fetchone()
+                lines.append(f'web_admin_experiment_exposures_total{{variant="{variant}"}} {int(row[0]) if row else 0}')
+
+            for variant in ("a", "b"):
+                row = conn.execute(
+                    "SELECT COUNT(*) FROM watch_hits_experiment WHERE variant = ?",
+                    (variant,),
+                ).fetchone()
+                lines.append(f'web_admin_experiment_hits_total{{variant="{variant}"}} {int(row[0]) if row else 0}')
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        lines.append("web_admin_experiments_running 0")
+        lines.append("web_admin_experiments_created_total 0")
+        lines.append('web_admin_experiments_adopted_total{variant="a"} 0')
+        lines.append('web_admin_experiments_adopted_total{variant="b"} 0')
+        lines.append("web_admin_experiments_discarded_total 0")
+        lines.append('web_admin_experiment_exposures_total{variant="a"} 0')
+        lines.append('web_admin_experiment_exposures_total{variant="b"} 0')
+        lines.append('web_admin_experiment_hits_total{variant="a"} 0')
+        lines.append('web_admin_experiment_hits_total{variant="b"} 0')
+
     return "\n".join(lines) + "\n"

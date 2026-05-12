@@ -16,6 +16,7 @@ from .middleware.audit import AuditMiddleware
 from .routers.admin import router as admin_router
 from .routers.auth import router as auth_router
 from .routers.autotune import router as autotune_router
+from .routers.experiments import router as experiments_router
 from .routers.health import router as health_router
 from .routers.metrics import router as metrics_router
 from .routers.recommendations import router as recommendations_router
@@ -98,6 +99,7 @@ def create_app(config: WebAdminConfig | None = None) -> FastAPI:
     app.include_router(admin_router)
     app.include_router(autotune_router)
     app.include_router(recommendations_router)
+    app.include_router(experiments_router)
     return app
 
 
@@ -186,3 +188,32 @@ def _handle_runtime_setting_change(
             assembly.reload_runtime()
         else:
             assembly.update_runtime_settings(build_runtime_settings(settings_service))
+    # Re-inject experiment service factory after any runtime rebuild (B1)
+    _inject_experiment_runtime(assembly, settings_service)
+
+
+def _inject_experiment_runtime(
+    assembly: WatchRuntimeAssembly,
+    settings_service: SettingsService,
+) -> None:
+    """Inject experiment service factory into the runtime dict (B1).
+
+    Called after runtime build/rebuild. The factory is invoked once per
+    tick; returns None when WATCH_EXPERIMENTS_ENABLED is off, ensuring
+    zero extra DB queries in the disabled path.
+    """
+    try:
+        rt = assembly._runtime
+        if rt is None:
+            return
+
+        def _factory():
+            if not settings_service.get("WATCH_EXPERIMENTS_ENABLED"):
+                return None
+            from .services.experiments import ExperimentService
+            return ExperimentService(db_path=assembly.config.db_path, settings_service=settings_service)
+
+        rt["experiment_service"] = _factory
+        rt["experiment_split_seed"] = int(settings_service.get("WATCH_EXPERIMENTS_SPLIT_SEED"))
+    except Exception:  # noqa: BLE001
+        pass

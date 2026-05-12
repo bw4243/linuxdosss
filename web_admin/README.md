@@ -327,3 +327,59 @@ Feature flag 关闭时：GET 返回空列表，POST 返回 503 `feature_disabled
 | WATCH_RECOMMENDATION_LOOKBACK_DAYS | int | 30 | 回溯天数 |
 | WATCH_RECOMMENDATION_DISMISS_COOLDOWN_DAYS | float | 14.0 | 驳回冷却天数 |
 | WATCH_RECOMMENDATION_MAX_CANDIDATES | int | 20 | 每次最大候选数 |
+
+---
+
+## A/B Testing
+
+规则 A/B 测试功能，允许对同一规则的两个变体进行流量分流实验，通过 exposure/hit/feedback 指标对比选出最优配置。
+
+### 端点
+
+| Method | Path | RBAC | 说明 |
+|--------|------|------|------|
+| GET | `/admin/experiments?status=&rule_name=` | viewer+ | 列出实验 |
+| GET | `/admin/experiments/{id}` | viewer+ | 获取实验详情 |
+| GET | `/admin/experiments/{id}/metrics` | viewer+ | 获取实验指标 |
+| POST | `/admin/experiments` | operator+ | 创建实验 |
+| POST | `/admin/experiments/{id}/start` | operator+ | 启动实验 (draft→running) |
+| POST | `/admin/experiments/{id}/stop` | operator+ | 停止实验 |
+| POST | `/admin/experiments/{id}/adopt` | admin only | 采纳变体 (body: {variant: "a"|"b"}) |
+| POST | `/admin/experiments/{id}/discard` | admin only | 废弃实验 |
+
+Feature flag 关闭时：GET 返回空列表，POST 返回 503 `feature_disabled`。
+
+### 流量分流
+
+使用 `hashlib.blake2s` 对 `(exp_id, topic_id, source_key, seed)` 计算稳定 hash，保证同一候选在实验期间始终分配到相同变体。`traffic_split` 控制 A 组比例（0-1 之间）。
+
+### 指标
+
+`GET /admin/experiments/{id}/metrics` 返回：
+
+```json
+{
+  "variant_a": {"exposures": 100, "hits": 15, "feedback_good": 10, "feedback_bad": 2, "feedback_skip": 1, "precision": 0.8333, "hit_rate": 0.15},
+  "variant_b": {"exposures": 100, "hits": 12, "feedback_good": 8, "feedback_bad": 3, "feedback_skip": 0, "precision": 0.7273, "hit_rate": 0.12},
+  "sample_size_sufficient": true
+}
+```
+
+- `precision` = good / (good + bad)
+- `hit_rate` = hits / exposures
+- `sample_size_sufficient` = 两个变体的 hits 均 ≥ WATCH_EXPERIMENTS_MIN_HITS
+
+### Settings
+
+| Key | Type | Default | 说明 |
+|-----|------|---------|------|
+| WATCH_EXPERIMENTS_ENABLED | bool | false | 总开关 |
+| WATCH_EXPERIMENTS_MIN_HITS | int | 30 | sample_size_sufficient 门槛 |
+| WATCH_EXPERIMENTS_SPLIT_SEED | int | 0 | 分流 hash salt |
+| WATCH_EXPERIMENTS_MAX_PER_RULE | int | 1 | 同一 rule_name 最多同时 running 实验数 |
+
+### 数据库表
+
+- `web_admin_experiments` — 实验主表
+- `watch_hits_experiment` — hit 与实验变体的映射
+- `web_admin_experiment_exposures` — 分流曝光记录（去重）

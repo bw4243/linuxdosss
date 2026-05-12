@@ -327,6 +327,19 @@ def _build_registry() -> Dict[str, SettingDescriptor]:
         SettingDescriptor("WATCH_RECOMMENDATION_MAX_CANDIDATES", "int",
                           "WATCH_RECOMMENDATION_MAX_CANDIDATES", 20,
                           "Maximum candidates per refresh run."),
+        # --- A/B Testing (experiments) ----------------------------------------
+        SettingDescriptor("WATCH_EXPERIMENTS_ENABLED", "bool",
+                          "WATCH_EXPERIMENTS_ENABLED", False,
+                          "Enable A/B testing for watch rules."),
+        SettingDescriptor("WATCH_EXPERIMENTS_MIN_HITS", "int",
+                          "WATCH_EXPERIMENTS_MIN_HITS", 30,
+                          "Minimum hits per variant for sample_size_sufficient."),
+        SettingDescriptor("WATCH_EXPERIMENTS_SPLIT_SEED", "int",
+                          "WATCH_EXPERIMENTS_SPLIT_SEED", 0,
+                          "Salt for traffic split hash (stable variant assignment)."),
+        SettingDescriptor("WATCH_EXPERIMENTS_MAX_PER_RULE", "int",
+                          "WATCH_EXPERIMENTS_MAX_PER_RULE", 1,
+                          "Max concurrent running experiments per rule_name."),
     ]
     return {d.key: d for d in items}
 

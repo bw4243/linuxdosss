@@ -63,6 +63,27 @@ async def run_scan_tick(
     rules = store.list_rules(enabled_only=True)
     errors: list[str] = []
     service = service_provider()
+
+    # --- Experiment snapshot (B1) ---
+    # Feature flag check: if WATCH_EXPERIMENTS_ENABLED is off, skip entirely
+    # (no extra DB query). When on, snapshot running experiments once per tick.
+    _exp_map: dict | None = None
+    _exp_service: Any = None
+    _exp_seed: int = 0
+    exp_service_factory = runtime.get("experiment_service")
+    if exp_service_factory is not None:
+        try:
+            _exp_service = exp_service_factory()
+            if _exp_service is not None:
+                _exp_map = _exp_service.snapshot_running_rules()
+                _exp_seed = int(runtime.get("experiment_split_seed", 0))
+                if not _exp_map:
+                    _exp_map = None  # empty → skip per-hit checks
+        except Exception as exc:  # noqa: BLE001 - fail-open
+            logger.warning("watch scan: experiment snapshot failed; disabling for this tick (%s)", exc)
+            _exp_map = None
+            _exp_service = None
+    # --- End experiment snapshot ---
     debug_titles_enabled = False
     try:
         debug_titles_enabled = bool(debug_titles())
@@ -210,6 +231,16 @@ async def run_scan_tick(
                     )
                     if semantic_verdict is not None:
                         _persist_judge_status(store, hit_id, semantic_verdict)
+                    # --- Experiment tracking (B1) ---
+                    # When experiments are enabled, record exposure + hit variant.
+                    # Performance: per-tick snapshot query + INSERT OR IGNORE per hit;
+                    # minute-level tick interval makes this negligible.
+                    if _exp_map is not None:
+                        _record_experiment_hit(
+                            _exp_service, _exp_map, _exp_seed,
+                            verdict, enriched_hit, hit_id, source,
+                        )
+                    # --- End experiment tracking ---
                     if semantic_approved and should_dispatch(verdict):
                         outcome = runtime["push_strategy"].dispatch_one(
                             hit_id=hit_id,
@@ -420,6 +451,39 @@ def run_push_tick(
     if outcome.total_failed > 0:
         raise RuntimeError(
             f"watch batch push failed for {outcome.total_failed} hit(s)"
+        )
+
+
+def _record_experiment_hit(
+    exp_service: Any,
+    exp_map: dict,
+    seed: int,
+    verdict: Any,
+    enriched_hit: Any,
+    hit_id: int,
+    source: Any,
+) -> None:
+    """Record experiment exposure + hit variant. Fail-open on any error."""
+    rule_name = getattr(verdict.rule, "name", None) if hasattr(verdict, "rule") else None
+    if not rule_name or rule_name not in exp_map:
+        return
+    experiments = exp_map[rule_name]
+    if not experiments:
+        return
+    # Take first by id (defensive; MAX_PER_RULE=1 means only one)
+    exp = experiments[0]
+    try:
+        topic_id = enriched_hit.item.topic_id
+        source_key = getattr(source, "key", "") or enriched_hit.item.source_key
+        variant = exp_service.pick_variant(
+            exp.id, exp.traffic_split, topic_id, source_key, seed=seed
+        )
+        exp_service.record_exposure(exp.id, variant, topic_id, source_key)
+        exp_service.record_hit_variant(hit_id, exp.id, variant)
+    except Exception as exc:  # noqa: BLE001 - experiment tracking is fail-open
+        logger.warning(
+            "watch scan: experiment tracking failed for hit_id=%s exp_id=%s (%s)",
+            hit_id, exp.id, exc,
         )
 
 
