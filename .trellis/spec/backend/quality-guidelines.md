@@ -162,3 +162,79 @@ save_sources_profile(path, profile)
 ```
 
 Use `save_sources_config()` only as the compatibility shim for legacy raw-only callers.
+
+
+## Scenario: LLM-first matching mode and fail-closed audit wiring
+
+### 1. Scope / Trigger
+- Trigger: Rules where subjective judgment (not keyword overlap) decides approval — `WatchRule.matching_mode = "llm_first"`.
+- Use code-spec depth whenever a change touches `WatchRule.matching_mode` / `llm_prompt`, `ContentSemanticJudge.batch_judge(fail_closed=...)`, the `_process_llm_first_rules` branch in `watch_runtime.ticks`, the `audit_hook` runtime key, or the `llm_first_*` dashboard metrics.
+
+### 2. Signatures
+- `WatchRule(matching_mode: Literal["keyword","llm_first"]="keyword", llm_prompt: str | None = None, llm_must_match_keywords: bool = False)`. `matching_mode="llm_first"` requires a non-empty `llm_prompt` (validated in `__post_init__`).
+- `ContentSemanticJudge.batch_judge(items, *, prompt_override: str | None = None, fail_closed: bool = False) -> Dict[topic_id, SemanticVerdict]`.
+- `WatchRuntimeConfig(audit_hook: Callable[..., None] | None = None)` → `build_watch_runtime(..., audit_hook=...)` → `runtime["audit_hook"]`.
+- Audit payload shape for budget skip: `action="llm_first_budget_skip"`, `target_kind="watch_rule"`, `target_id=<rule_name>`, `status_code=200`, `payload=JSON string with rule + skipped_count`.
+
+### 3. Contracts
+- **Rule split in scan tick**: `ticks.run_scan_tick` partitions enabled rules by `matching_mode`. Keyword rules keep the keyword→pipeline→dedup→LLM-post-filter path. llm_first rules bypass keyword scoring and call `sem_judge.batch_judge(..., prompt_override=rule.llm_prompt, fail_closed=True)`. If `rule.llm_must_match_keywords` is true, the tick keyword-pre-filters candidates before calling the LLM.
+- **Fail-closed contract**: `batch_judge(fail_closed=True)` must reject every non-approved branch — budget exhaustion, parse failures, missing content, items missing from the LLM response. Never flip to fail-open under `fail_closed=True`.
+- **audit_hook wiring**: The Web Admin app lifespan constructs an `audit_hook` lambda that wraps `AuditLogQueue.record`, filling in `user=None`, `role=None` for system events. The GUI and other entry points leave `audit_hook=None`; `_record_llm_first_budget_skip` guards with `if audit_hook is not None` so the tick is safe without the Web Admin surface.
+- **Cache partitioning for per-rule prompts**: `LLMCache._key(model, system, user_prompt)` hashes the rendered user prompt. A rule with `llm_prompt` populates a distinct bucket from the global `WATCH_JUDGE_USER_PROMPT_TEMPLATE`. Do not add side-channel caches that bypass this key.
+- **Dashboard metrics**: three metrics must stay in sync with the tick behavior — `llm_first_rules_active`, `llm_first_hits_today`, `llm_first_skipped_due_to_budget_today`. `skipped_due_to_budget_today` is derived by counting `action='llm_first_budget_skip'` rows in `web_admin_audit_log` within the day, so the audit write and the dashboard query must agree on the action string.
+
+### 4. Validation & Error Matrix
+- `matching_mode="llm_first"` with empty `llm_prompt` → `WatchRule.__post_init__` raises `ValueError`; API `_validate_rule_data` also rejects.
+- Unknown `matching_mode` value → `ValueError` at model level.
+- Budget exhausted during llm_first scan → every candidate's verdict is `approved=False, reason="budget exhausted; fail-closed"`; `_record_llm_first_budget_skip` emits one audit row per rule, aggregated by `skipped_count`.
+- LLM API failure during llm_first scan → the outer `try/except` falls back to per-item `_auto_verdict(False, ...)`; still counted toward `budget_skipped` only when the reason string contains `"budget exhausted"`.
+- `runtime["audit_hook"]` missing or raises → log at debug level and continue; never propagate to the scan loop.
+
+### 5. Good/Base/Bad Cases
+- Good: `llm_first` rule with `llm_prompt="判断是否值得买\n{count}\n{items_text}"`, normal budget. Each tick feeds candidates to the LLM with the per-rule prompt; approved items are persisted as hits with `matched_rules=(rule.name,)` and dispatched.
+- Base: Same rule after daily budget exhaustion. No hits persisted, no pushes dispatched, one audit row per rule per tick with `action="llm_first_budget_skip"`.
+- Bad: Returning approved verdicts when the LLM response is empty under `fail_closed=True`, or falling back to keyword scoring when the budget is exhausted. Both violate the fail-closed principle and silently flood users with unreviewed pushes.
+
+### 6. Tests Required
+- Model tests: `matching_mode` default, `llm_first` requires prompt, `llm_must_match_keywords` flag round-trips through store + rule_io export/import.
+- Semantic judge tests: `batch_judge(fail_closed=True)` rejects budget-exhausted and missing-content paths; `prompt_override` propagates to `_batch_request_json` and partitions the cache key.
+- Tick tests: `_process_llm_first_rules` invokes `audit_hook` with the expected action/target on budget skip; no hits or dispatches occur on fail-closed; keyword rules in the same tick are unaffected.
+- Dashboard/metrics tests: payload includes the three `llm_first_*` keys; Prometheus text contains the matching gauges.
+
+### 7. Wrong vs Correct
+
+#### Wrong
+```python
+# Fail-open on budget or parse error even when the caller asked for fail-closed.
+verdict = SemanticVerdict(approved=True, confidence=1.0, reason="fail-open")
+return verdict
+
+# Or: introducing a setting to opt back into keyword approval on budget exhaustion.
+if budget_exhausted and settings.watch.llm_first_budget_fallback == "keyword":
+    return approve_via_keyword(rule, items)
+```
+
+#### Correct
+```python
+if fail_closed:
+    return SemanticVerdict(
+        approved=False,
+        confidence=0.0,
+        reason="budget exhausted; fail-closed",
+    )
+
+# Audit the skip so the dashboard metric surfaces it.
+audit_hook = runtime.get("audit_hook")
+if audit_hook is not None:
+    audit_hook(
+        method="SYSTEM",
+        path="/watch/scan/llm_first_budget_skip",
+        target_kind="watch_rule",
+        target_id=rule.name,
+        action="llm_first_budget_skip",
+        status_code=200,
+        payload=json.dumps({"rule": rule.name, "skipped_count": n}),
+    )
+```
+
+Runtime hooks (`audit_hook`, `telemetry_hook`, `push_log_hook`) are optional by contract; every consumer guards with `if hook is not None` before calling so GUI / smoke-test entry points do not have to wire them.
