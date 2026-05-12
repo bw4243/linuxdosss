@@ -29,7 +29,7 @@ def _csv_tuple_from_json(value: Any) -> tuple[str, ...]:
 
 
 def _rule_to_dict(rule: WatchRule) -> dict[str, Any]:
-    return {
+    d: dict[str, Any] = {
         "name": rule.name,
         "enabled": rule.enabled,
         "source_expr": rule.source_expr,
@@ -40,12 +40,24 @@ def _rule_to_dict(rule: WatchRule) -> dict[str, Any]:
         "threshold": rule.threshold,
         "weight": rule.weight,
     }
+    if rule.matching_mode != "keyword":
+        d["matching_mode"] = rule.matching_mode
+    if rule.llm_prompt:
+        d["llm_prompt"] = rule.llm_prompt
+    if rule.llm_must_match_keywords:
+        d["llm_must_match_keywords"] = rule.llm_must_match_keywords
+    return d
 
 
 def _rule_from_dict(data: Any) -> WatchRule:
     if not isinstance(data, dict):
         raise ValueError("规则导入文件格式不正确：规则项必须是对象")
     try:
+        matching_mode = data.get("matching_mode", "keyword") or "keyword"
+        llm_prompt = data.get("llm_prompt") or None
+        # Backward compat: if llm_first but no prompt, downgrade to keyword
+        if matching_mode == "llm_first" and not (llm_prompt or "").strip():
+            matching_mode = "keyword"
         return WatchRule(
             name=str(data["name"]),
             enabled=bool(data.get("enabled", True)),
@@ -56,6 +68,9 @@ def _rule_from_dict(data: Any) -> WatchRule:
             author_blacklist=_csv_tuple_from_json(data.get("author_blacklist")),
             threshold=float(data.get("threshold", 1.0)),
             weight=float(data.get("weight", 1.0)),
+            matching_mode=matching_mode,
+            llm_prompt=llm_prompt,
+            llm_must_match_keywords=bool(data.get("llm_must_match_keywords", False)),
         )
     except KeyError as exc:
         raise ValueError(f"规则导入文件缺少字段：{exc.args[0]}") from exc

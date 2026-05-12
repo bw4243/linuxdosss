@@ -133,6 +133,9 @@ def _rule_snapshot_payload(rule: WatchRule) -> dict:
         "author_blacklist": list(rule.author_blacklist),
         "threshold": float(rule.threshold),
         "weight": float(rule.weight),
+        "matching_mode": rule.matching_mode,
+        "llm_prompt": rule.llm_prompt,
+        "llm_must_match_keywords": bool(rule.llm_must_match_keywords),
     }
 
 
@@ -149,6 +152,12 @@ def _rule_from_snapshot_json(snapshot: str) -> WatchRule:
         raise WatchStoreError(
             f"Rule snapshot must decode to object, got {type(payload).__name__}"
         )
+    matching_mode = payload.get("matching_mode", "keyword") or "keyword"
+    llm_prompt = payload.get("llm_prompt")
+    # Backward compat: old snapshots without llm_prompt but matching_mode=llm_first
+    # would fail validation. Force keyword mode for old snapshots missing prompt.
+    if matching_mode == "llm_first" and not (llm_prompt or "").strip():
+        matching_mode = "keyword"
     return WatchRule(
         name=str(payload["name"]),
         enabled=bool(payload.get("enabled", True)),
@@ -159,6 +168,9 @@ def _rule_from_snapshot_json(snapshot: str) -> WatchRule:
         author_blacklist=tuple(str(v) for v in payload.get("author_blacklist", [])),
         threshold=float(payload.get("threshold", 1.0)),
         weight=float(payload.get("weight", 1.0)),
+        matching_mode=matching_mode,
+        llm_prompt=llm_prompt,
+        llm_must_match_keywords=bool(payload.get("llm_must_match_keywords", False)),
     )
 
 
@@ -258,6 +270,9 @@ class WatchStore:
               weight REAL NOT NULL DEFAULT 1.0,
               rule_hash TEXT NOT NULL,
               notify_channels TEXT NOT NULL DEFAULT '[]',
+              matching_mode TEXT NOT NULL DEFAULT 'keyword',
+              llm_prompt TEXT DEFAULT NULL,
+              llm_must_match_keywords INTEGER NOT NULL DEFAULT 0,
               created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
               updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
             );
@@ -367,8 +382,9 @@ class WatchStore:
                 INSERT INTO watch_rules
                   (name, enabled, source_expr, include_keywords, exclude_keywords,
                    regex_patterns, author_blacklist, threshold, weight, rule_hash,
-                   notify_channels, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                   notify_channels, matching_mode, llm_prompt, llm_must_match_keywords,
+                   created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(name) DO UPDATE SET
                     enabled=excluded.enabled,
                     source_expr=excluded.source_expr,
@@ -380,6 +396,9 @@ class WatchStore:
                     weight=excluded.weight,
                     rule_hash=excluded.rule_hash,
                     notify_channels=excluded.notify_channels,
+                    matching_mode=excluded.matching_mode,
+                    llm_prompt=excluded.llm_prompt,
+                    llm_must_match_keywords=excluded.llm_must_match_keywords,
                     updated_at=excluded.updated_at
                 """,
                 (
@@ -394,6 +413,9 @@ class WatchStore:
                     rule.weight,
                     rule_hash,
                     _json_list(rule.notify_channels),
+                    rule.matching_mode,
+                    rule.llm_prompt,
+                    1 if rule.llm_must_match_keywords else 0,
                     now,
                     now,
                 ),
@@ -560,6 +582,9 @@ class WatchStore:
     @staticmethod
     def _row_to_rule(row: sqlite3.Row) -> WatchRule:
         notify_channels_raw = row["notify_channels"] if "notify_channels" in row.keys() else "[]"
+        matching_mode = row["matching_mode"] if "matching_mode" in row.keys() else "keyword"
+        llm_prompt = row["llm_prompt"] if "llm_prompt" in row.keys() else None
+        llm_must_match_keywords = bool(row["llm_must_match_keywords"]) if "llm_must_match_keywords" in row.keys() else False
         return WatchRule(
             name=row["name"],
             enabled=bool(row["enabled"]),
@@ -571,6 +596,9 @@ class WatchStore:
             threshold=float(row["threshold"]),
             weight=float(row["weight"]),
             notify_channels=_from_json_list(notify_channels_raw or "[]"),
+            matching_mode=matching_mode or "keyword",
+            llm_prompt=llm_prompt,
+            llm_must_match_keywords=llm_must_match_keywords,
         )
 
     @staticmethod

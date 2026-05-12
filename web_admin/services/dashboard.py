@@ -105,13 +105,21 @@ def get_dashboard(
         watch["last_error"] = assembly.last_error or str(exc)
 
     # --- rules ---
-    rules: dict[str, int] = {"total": 0, "enabled": 0, "disabled": 0}
+    rules: dict[str, int] = {"total": 0, "enabled": 0, "disabled": 0, "llm_first_rules_active": 0}
+    llm_first_rule_hashes: set[str] = set()
     try:
         store = assembly.store()
         all_rules = store.list_rules()
         rules["total"] = len(all_rules)
         rules["enabled"] = sum(1 for r in all_rules if r.enabled)
         rules["disabled"] = rules["total"] - rules["enabled"]
+        rules["llm_first_rules_active"] = sum(
+            1 for r in all_rules if r.enabled and r.matching_mode == "llm_first"
+        )
+        from content_watch.dedup import compute_rule_hash
+        llm_first_rule_hashes = {
+            compute_rule_hash(r) for r in all_rules if r.matching_mode == "llm_first"
+        }
     except Exception:  # noqa: BLE001
         pass
 
@@ -131,6 +139,8 @@ def get_dashboard(
 
     hits = {"today": 0, "this_week": 0, "total": 0}
     pushes = {"today": 0, "this_week": 0, "total": 0, "failed": 0}
+    llm_first_hits_today = 0
+    llm_first_skipped_due_to_budget_today = 0
     try:
         conn = sqlite3.connect(db_path)
         try:
@@ -146,6 +156,22 @@ def get_dashboard(
                 hits["total"] = int(row[0] or 0)
                 hits["today"] = int(row[1] or 0)
                 hits["this_week"] = int(row[2] or 0)
+
+            # llm_first hits today: hits from llm_first rules
+            if llm_first_rule_hashes:
+                placeholders = ",".join("?" for _ in llm_first_rule_hashes)
+                row = conn.execute(
+                    f"SELECT COUNT(*) FROM watch_hits WHERE rule_id IN ({placeholders}) AND first_seen_at >= ?",
+                    (*llm_first_rule_hashes, today),
+                ).fetchone()
+                llm_first_hits_today = int(row[0]) if row else 0
+
+            # llm_first budget skips today: from audit log
+            row = conn.execute(
+                "SELECT COUNT(*) FROM web_admin_audit_log WHERE action = 'llm_first_budget_skip' AND timestamp >= ?",
+                (today,),
+            ).fetchone()
+            llm_first_skipped_due_to_budget_today = int(row[0]) if row else 0
 
             row = conn.execute(
                 """SELECT
@@ -193,6 +219,8 @@ def get_dashboard(
         "hits": hits,
         "pushes": pushes,
         "llm": llm,
+        "llm_first_hits_today": llm_first_hits_today,
+        "llm_first_skipped_due_to_budget_today": llm_first_skipped_due_to_budget_today,
         "autotune_pending_suggestions": _count_pending_autotune(db_path),
         **_recommendation_stats(db_path),
         **_experiment_stats(db_path),

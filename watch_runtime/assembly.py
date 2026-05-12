@@ -79,6 +79,7 @@ class WatchRuntimeConfig:
     enable_semantic_judge: bool = True
     telemetry_hook: Optional[Callable[..., None]] = None
     push_log_hook: Optional[Callable[..., None]] = None
+    audit_hook: Optional[Callable[..., None]] = None
     judge_system_prompt: Optional[str] = None
     judge_user_prompt_template: Optional[str] = None
 
@@ -190,6 +191,7 @@ class WatchRuntimeAssembly:
                 enable_semantic_judge=self._config.enable_semantic_judge,
                 telemetry_hook=self._config.telemetry_hook,
                 push_log_hook=self._config.push_log_hook,
+                audit_hook=self._config.audit_hook,
             )
         except Exception as exc:  # noqa: BLE001
             self._last_error = f"内容监控运行时初始化失败：{exc}"

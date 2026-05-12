@@ -51,7 +51,7 @@ class TestDashboard:
         assert resp.status_code == 200
         data = resp.json()
         # Top-level keys
-        assert set(data.keys()) == {"watch", "rules", "sources", "hits", "pushes", "llm", "autotune_pending_suggestions", "pending_recommendations", "accepted_recommendations_last_30_days", "dismiss_rate", "running_experiments", "pending_experiments_drafts"}
+        assert set(data.keys()) == {"watch", "rules", "sources", "hits", "pushes", "llm", "autotune_pending_suggestions", "pending_recommendations", "accepted_recommendations_last_30_days", "dismiss_rate", "running_experiments", "pending_experiments_drafts", "llm_first_hits_today", "llm_first_skipped_due_to_budget_today"}
         # watch shape
         w = data["watch"]
         assert "running" in w
@@ -60,7 +60,7 @@ class TestDashboard:
         assert "last_error" in w
         # rules shape
         r = data["rules"]
-        assert set(r.keys()) == {"total", "enabled", "disabled"}
+        assert set(r.keys()) == {"total", "enabled", "disabled", "llm_first_rules_active"}
         # sources shape
         s = data["sources"]
         assert set(s.keys()) == {"total", "enabled", "with_errors"}

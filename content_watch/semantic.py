@@ -177,24 +177,39 @@ class ContentSemanticJudge:
     async def batch_judge(
         self,
         items: list[tuple[WatchItem, TopicContent | None, ItemScore]],
+        *,
+        prompt_override: str | None = None,
+        fail_closed: bool = False,
     ) -> dict[int, SemanticVerdict]:
         """Batch LLM judge. Returns {topic_id: SemanticVerdict}.
 
-        fail-open: overall exception → all approved;
+        fail-open (default): overall exception → all approved;
         per-item parse / match failure → that item approved.
+
+        When ``fail_closed=True`` (llm_first mode), budget exhaustion
+        or LLM failure → all items SKIPPED (not approved).
+        ``prompt_override`` replaces the global user prompt template
+        for this batch (per-rule prompt).
         """
         if not items:
             return {}
 
-        # Budget check: if exhausted, fail-open (approve all)
+        # Budget check
         if self._budget_checker is not None:
             try:
                 if self._budget_checker():
-                    logger.warning("LLM daily token budget exhausted; approving all")
-                    return {
-                        item.topic_id: SemanticVerdict(True, 1.0, "budget exhausted; fail-open")
-                        for item, _, _ in items
-                    }
+                    if fail_closed:
+                        logger.warning("LLM daily token budget exhausted; skipping llm_first candidates (fail-closed)")
+                        return {
+                            item.topic_id: SemanticVerdict(False, 0.0, "budget exhausted; fail-closed")
+                            for item, _, _ in items
+                        }
+                    else:
+                        logger.warning("LLM daily token budget exhausted; approving all")
+                        return {
+                            item.topic_id: SemanticVerdict(True, 1.0, "budget exhausted; fail-open")
+                            for item, _, _ in items
+                        }
             except Exception:  # noqa: BLE001
                 pass  # fail-open on budget check error
 
@@ -202,9 +217,14 @@ class ContentSemanticJudge:
         to_judge: list[tuple[WatchItem, TopicContent, ItemScore]] = []
         for item, content, score in items:
             if content is None:
-                results[item.topic_id] = SemanticVerdict(
-                    True, 1.0, "no content; skipped semantic judge"
-                )
+                if fail_closed:
+                    results[item.topic_id] = SemanticVerdict(
+                        False, 0.0, "no content; fail-closed"
+                    )
+                else:
+                    results[item.topic_id] = SemanticVerdict(
+                        True, 1.0, "no content; skipped semantic judge"
+                    )
             else:
                 to_judge.append((item, content, score))
 
@@ -215,7 +235,9 @@ class ContentSemanticJudge:
         ai_result = None
         error_kind: Optional[str] = None
         try:
-            data, ai_result = await asyncio.to_thread(self._batch_request_json, to_judge)
+            data, ai_result = await asyncio.to_thread(
+                self._batch_request_json, to_judge, prompt_override=prompt_override
+            )
         except asyncio.TimeoutError as exc:
             error_kind = "timeout"
             logger.warning("Semantic batch judge timed out: %s", exc)
@@ -227,9 +249,14 @@ class ContentSemanticJudge:
 
         if error_kind is not None:
             for item, _, _ in to_judge:
-                results[item.topic_id] = SemanticVerdict(
-                    True, 1.0, f"batch judge unavailable ({error_kind})"
-                )
+                if fail_closed:
+                    results[item.topic_id] = SemanticVerdict(
+                        False, 0.0, f"batch judge unavailable ({error_kind}); fail-closed"
+                    )
+                else:
+                    results[item.topic_id] = SemanticVerdict(
+                        True, 1.0, f"batch judge unavailable ({error_kind})"
+                    )
             self._emit_telemetry(
                 ai_result, latency_ms, success=False,
                 error_kind=error_kind, judge_count=0, batch_size=len(to_judge),
@@ -237,6 +264,14 @@ class ContentSemanticJudge:
             return results
 
         parsed = self._parse_batch_response(data, to_judge)
+        # When fail_closed, override any fail-open verdicts from parse
+        # (items missing from response or malformed entries should not be approved)
+        if fail_closed:
+            for tid, verdict in parsed.items():
+                if verdict.approved and "fail-open" in verdict.reason:
+                    parsed[tid] = SemanticVerdict(
+                        False, 0.0, verdict.reason.replace("fail-open", "fail-closed")
+                    )
         results.update(parsed)
         self._emit_telemetry(
             ai_result, latency_ms, success=True, error_kind=None,
@@ -288,9 +323,12 @@ class ContentSemanticJudge:
     def _batch_request_json(
         self,
         items: list[tuple[WatchItem, TopicContent, ItemScore]],
+        *,
+        prompt_override: str | None = None,
     ):
         system_prompt = self._system_prompt
-        user_prompt = self._build_batch_prompt(items)
+        user_template = prompt_override if prompt_override else self._user_prompt_template
+        user_prompt = self._build_batch_prompt(items, user_template=user_template)
         model = getattr(self._ai_service.backend, "default_model_name", "unknown")
 
         # Cache lookup
@@ -333,6 +371,8 @@ class ContentSemanticJudge:
     def _build_batch_prompt(
         self,
         items: list[tuple[WatchItem, TopicContent, ItemScore]],
+        *,
+        user_template: str | None = None,
     ) -> str:
         sections: list[str] = []
         for item, content, score in items:
@@ -351,7 +391,8 @@ class ContentSemanticJudge:
                 f"回复样本:\n{reply_text}"
             )
         items_text = "\n\n".join(sections)
-        return self._user_prompt_template.format(count=len(items), items_text=items_text)
+        template = user_template or self._user_prompt_template
+        return template.format(count=len(items), items_text=items_text)
 
     def _parse_batch_response(
         self,

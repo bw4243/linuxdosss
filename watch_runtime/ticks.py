@@ -13,6 +13,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Mapping, Optional
 
 from content_watch.semantic import SemanticVerdict
+from content_watch.models import WatchItem
 from content_watch.store import WatchStore
 
 logger = logging.getLogger(__name__)
@@ -145,10 +146,15 @@ async def run_scan_tick(
 
         try:
             collector = runtime["dispatcher"].get_collector(source)
-            # Phase A: enrich (pure scoring, no LLM)
+
+            # Separate rules by matching mode
+            keyword_rules = [r for r in rules if r.matching_mode == "keyword"]
+            llm_first_rules = [r for r in rules if r.matching_mode == "llm_first"]
+
+            # Phase A: enrich (pure scoring, no LLM) — keyword rules only
             pipeline_result = await runtime["pipeline"].enrich(
                 scan_result.candidates,
-                rules,
+                keyword_rules,
                 collector=collector,
             )
             # Phase B: dedup — split into dispatchable vs suppressed
@@ -156,7 +162,7 @@ async def run_scan_tick(
             for enriched_hit in pipeline_result.hits:
                 verdicts = runtime["dedup"].evaluate(
                     enriched_hit.item,
-                    rules,
+                    keyword_rules,
                 )
                 if any(should_dispatch(v) for v in verdicts):
                     dedup_hit_pairs.append((enriched_hit, verdicts))
@@ -164,7 +170,7 @@ async def run_scan_tick(
                     for v in verdicts:
                         runtime["dedup"].register(v)
 
-            # Phase C: batch LLM judge (NEW/REFRESH only)
+            # Phase C: batch LLM judge for keyword-mode hits (NEW/REFRESH only)
             sem_judge = runtime.get("semantic_judge")
             sem_verdicts: dict = {}
             if sem_judge is not None and dedup_hit_pairs:
@@ -210,6 +216,19 @@ async def run_scan_tick(
                             hit.item.topic_id,
                             reason,
                         )
+
+            # Phase C2: llm_first rules — feed candidates directly to LLM
+            if sem_judge is not None and llm_first_rules and scan_result.candidates:
+                await _process_llm_first_rules(
+                    llm_first_rules=llm_first_rules,
+                    candidates=scan_result.candidates,
+                    collector=collector,
+                    runtime=runtime,
+                    sem_judge=sem_judge,
+                    dedup_hit_pairs=dedup_hit_pairs,
+                    sem_verdicts=sem_verdicts,
+                    store=store,
+                )
 
             # Phase D: persist + dispatch
             for enriched_hit, verdicts in dedup_hit_pairs:
@@ -485,6 +504,158 @@ def _record_experiment_hit(
             "watch scan: experiment tracking failed for hit_id=%s exp_id=%s (%s)",
             hit_id, exp.id, exc,
         )
+
+
+async def _process_llm_first_rules(
+    *,
+    llm_first_rules: list,
+    candidates: list,
+    collector: Any,
+    runtime: Mapping[str, Any],
+    sem_judge: Any,
+    dedup_hit_pairs: list,
+    sem_verdicts: dict,
+    store: Any,
+) -> None:
+    """Process llm_first rules: skip keyword scoring, feed to LLM directly.
+
+    For each llm_first rule:
+    - If llm_must_match_keywords: filter candidates by keyword first, then LLM.
+    - Otherwise: feed all candidates to LLM with the rule's per-rule prompt.
+    - Budget exhausted → skip (fail-closed), never approve.
+    """
+    from content_watch.pipeline import EnrichedHit
+    from content_watch.rules import ItemScore, score_item
+    from content_watch.dedup import should_dispatch
+
+    batch_size = max(1, int(runtime["watch_settings"].llm_batch_size))
+
+    for rule in llm_first_rules:
+        # Determine which candidates to evaluate for this rule
+        rule_candidates = []
+        for candidate in candidates:
+            item = candidate.item
+            # If llm_must_match_keywords, do keyword pre-filter
+            if rule.llm_must_match_keywords:
+                kw_score = score_item([rule], item, runtime["watch_settings"])
+                if not kw_score.matched_rules:
+                    continue
+            rule_candidates.append(candidate)
+
+        if not rule_candidates:
+            continue
+
+        # Fetch content for candidates (reuse pipeline's content fetch)
+        items_for_judge: list[tuple] = []
+        for candidate in rule_candidates:
+            try:
+                content = await collector.fetch_topic_content(candidate.item.topic_id)
+            except Exception:  # noqa: BLE001
+                content = None
+            # Build a minimal ItemScore for the judge
+            dummy_score = ItemScore(
+                total_score=0.0,
+                matched_rules=(rule.name,),
+                reasons=(),
+                blocked_by=None,
+            )
+            items_for_judge.append((candidate.item, content, dummy_score))
+
+        if not items_for_judge:
+            continue
+
+        # Call LLM judge with per-rule prompt, fail-closed
+        llm_verdicts: dict = {}
+        try:
+            for chunk_start in range(0, len(items_for_judge), batch_size):
+                chunk = items_for_judge[chunk_start: chunk_start + batch_size]
+                chunk_verdicts = await sem_judge.batch_judge(
+                    chunk,
+                    prompt_override=rule.llm_prompt,
+                    fail_closed=True,
+                )
+                llm_verdicts.update(chunk_verdicts)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "watch scan: llm_first judge failed for rule %s; fail-closed (%s)",
+                rule.name, exc,
+            )
+            # fail-closed: skip all
+            for item, _, _ in items_for_judge:
+                llm_verdicts[item.topic_id] = _auto_verdict(False, f"llm_first judge error; fail-closed: {exc}")
+
+        # Count budget-skipped items and log audit event
+        budget_skipped = sum(
+            1 for v in llm_verdicts.values()
+            if not v.approved and "budget exhausted" in (v.reason or "")
+        )
+        if budget_skipped > 0:
+            logger.warning(
+                "watch scan: llm_first rule %s skipped %d item(s) due to budget (fail-closed)",
+                rule.name, budget_skipped,
+            )
+            _record_llm_first_budget_skip(runtime, rule.name, budget_skipped)
+
+        # Process verdicts: only approved items become hits
+        for item, content, dummy_score in items_for_judge:
+            verdict = llm_verdicts.get(item.topic_id)
+            if verdict is None or not verdict.approved:
+                continue
+            # Build an EnrichedHit-like entry for the dedup/persist phase
+            enriched_score = ItemScore(
+                total_score=verdict.confidence,
+                matched_rules=(rule.name,),
+                reasons=(),
+                blocked_by=None,
+            )
+            enriched_item = WatchItem(
+                topic_id=item.topic_id,
+                source_key=item.source_key,
+                title=item.title,
+                url=item.url,
+                author=item.author,
+                created_at=item.created_at,
+                excerpt=item.excerpt,
+                matched_rules=(rule.name,),
+                score=verdict.confidence,
+            )
+            # Check dedup
+            dedup_verdicts = runtime["dedup"].evaluate(enriched_item, [rule])
+            dispatchable = [v for v in dedup_verdicts if should_dispatch(v)]
+            if not dispatchable:
+                for v in dedup_verdicts:
+                    runtime["dedup"].register(v)
+                continue
+            # Add to dedup_hit_pairs for Phase D processing
+            from content_watch.scanner import ScanCandidate
+            fake_first_pass = ScanCandidate(item=item, score_card=enriched_score)
+            enriched_hit = EnrichedHit(
+                item=enriched_item,
+                first_pass=fake_first_pass,
+                second_pass=enriched_score,
+                content=content,
+            )
+            dedup_hit_pairs.append((enriched_hit, dispatchable))
+            # Mark as semantically approved
+            sem_verdicts[item.topic_id] = verdict
+
+
+def _record_llm_first_budget_skip(runtime: Mapping[str, Any], rule_name: str, skipped: int) -> None:
+    """Record llm_first budget-skip event via audit log hook if available."""
+    try:
+        audit_hook = runtime.get("audit_hook")
+        if audit_hook is not None:
+            audit_hook(
+                method="SYSTEM",
+                path="/watch/scan/llm_first_budget_skip",
+                target_kind="watch_rule",
+                target_id=rule_name,
+                action="llm_first_budget_skip",
+                status_code=200,
+                payload=f'{{"rule": "{rule_name}", "skipped_count": {skipped}}}',
+            )
+    except Exception:  # noqa: BLE001
+        logger.debug("watch scan: failed to record llm_first audit event")
 
 
 __all__ = ["run_scan_tick", "run_push_tick"]

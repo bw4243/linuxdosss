@@ -27,6 +27,9 @@ class RuleCreate(BaseModel):
     author_blacklist: list[str] = Field(default_factory=list)
     threshold: float = 1.0
     weight: float = 1.0
+    matching_mode: str = "keyword"
+    llm_prompt: Optional[str] = None
+    llm_must_match_keywords: bool = False
 
 
 class RuleUpdate(BaseModel):
@@ -38,6 +41,9 @@ class RuleUpdate(BaseModel):
     author_blacklist: Optional[list[str]] = None
     threshold: Optional[float] = None
     weight: Optional[float] = None
+    matching_mode: Optional[str] = None
+    llm_prompt: Optional[str] = None
+    llm_must_match_keywords: Optional[bool] = None
 
 
 class RulePatch(RuleUpdate):
@@ -62,6 +68,9 @@ class RuleResponse(BaseModel):
     author_blacklist: list[str]
     threshold: float
     weight: float
+    matching_mode: str = "keyword"
+    llm_prompt: Optional[str] = None
+    llm_must_match_keywords: bool = False
 
 
 class ScheduleResponse(BaseModel):
@@ -186,6 +195,12 @@ class TemplateApplyRequest(BaseModel):
     overrides: dict = Field(default_factory=dict)
 
 
+class RulePreviewRequest(BaseModel):
+    topic_id: int
+    rule: Optional[dict] = None
+    llm_prompt: Optional[str] = None
+
+
 # --- Helpers ---
 
 
@@ -207,6 +222,9 @@ def _rule_to_response(rule) -> RuleResponse:
         author_blacklist=list(rule.author_blacklist),
         threshold=rule.threshold,
         weight=rule.weight,
+        matching_mode=rule.matching_mode,
+        llm_prompt=rule.llm_prompt,
+        llm_must_match_keywords=rule.llm_must_match_keywords,
     )
 
 
@@ -260,6 +278,9 @@ def _validate_rule_data(name: str, data: dict):
             ),
             threshold=float(data.get("threshold", 1.0)),
             weight=float(data.get("weight", 1.0)),
+            matching_mode=data.get("matching_mode", "keyword") or "keyword",
+            llm_prompt=data.get("llm_prompt") or None,
+            llm_must_match_keywords=bool(data.get("llm_must_match_keywords", False)),
         )
     except (ValueError, TypeError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -382,6 +403,73 @@ def create_rule(body: RuleCreate, request: Request, user: User = Depends(_write_
     return _rule_to_response(rule)
 
 
+@router.post("/rules/preview", status_code=200)
+async def preview_rule(body: RulePreviewRequest, request: Request, user: User = Depends(_write_dep)):
+    """Preview llm_first judgment for a topic without persisting.
+
+    Body includes ``topic_id`` and optionally a rule payload or just
+    ``llm_prompt``. Returns the LLM judgment result + reasoning.
+    """
+    assembly = _get_assembly(request)
+    runtime = assembly.runtime()
+    sem_judge = runtime.get("semantic_judge")
+    if sem_judge is None:
+        raise HTTPException(status_code=503, detail="Semantic judge not available")
+
+    # Determine prompt
+    prompt = body.llm_prompt
+    if body.rule and not prompt:
+        prompt = body.rule.get("llm_prompt")
+    if not prompt:
+        raise HTTPException(status_code=422, detail="llm_prompt is required for preview")
+
+    # Fetch topic content
+    collector = runtime["dispatcher"].get_collector(
+        type("_S", (), {"key": "latest", "type": "latest", "value": None, "interval_minutes": 10})()
+    )
+    try:
+        content = await collector.fetch_topic_content(body.topic_id)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Failed to fetch topic: {exc}") from exc
+
+    if content is None:
+        raise HTTPException(status_code=404, detail=f"Topic {body.topic_id} not found or empty")
+
+    from content_watch.models import WatchItem
+    from content_watch.rules import ItemScore
+    from datetime import datetime, timezone
+
+    item = WatchItem(
+        topic_id=body.topic_id,
+        source_key="preview",
+        title=getattr(content, "title", "") or f"Topic {body.topic_id}",
+        url=f"https://linux.do/t/{body.topic_id}",
+        author=getattr(content, "author", "") or "",
+        created_at=datetime.now(tz=timezone.utc),
+        excerpt="",
+    )
+    dummy_score = ItemScore(
+        total_score=0.0,
+        matched_rules=(),
+        reasons=(),
+        blocked_by=None,
+    )
+
+    verdicts = await sem_judge.batch_judge(
+        [(item, content, dummy_score)],
+        prompt_override=prompt,
+        fail_closed=True,
+    )
+    verdict = verdicts.get(body.topic_id)
+    if verdict is None:
+        return {"approved": False, "confidence": 0.0, "reason": "no verdict returned"}
+    return {
+        "approved": verdict.approved,
+        "confidence": verdict.confidence,
+        "reason": verdict.reason,
+    }
+
+
 @router.put("/rules/{name}", response_model=RuleResponse)
 def update_rule(name: str, body: RuleUpdate, request: Request, user: User = Depends(_write_dep)):
     assembly = _get_assembly(request)
@@ -411,6 +499,9 @@ def _merge_rule_update(existing, body: "RuleUpdate") -> dict:
         "author_blacklist": body.author_blacklist if body.author_blacklist is not None else list(existing.author_blacklist),
         "threshold": body.threshold if body.threshold is not None else existing.threshold,
         "weight": body.weight if body.weight is not None else existing.weight,
+        "matching_mode": body.matching_mode if body.matching_mode is not None else existing.matching_mode,
+        "llm_prompt": body.llm_prompt if body.llm_prompt is not None else existing.llm_prompt,
+        "llm_must_match_keywords": body.llm_must_match_keywords if body.llm_must_match_keywords is not None else existing.llm_must_match_keywords,
     }
 
 

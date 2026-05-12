@@ -441,3 +441,183 @@ def test_marginal_only_sends_marginal_to_llm():
 
     assert store.hit_statuses == ["pending"]
     assert push_strategy.dispatched == [1]
+
+
+
+def test_run_scan_tick_llm_first_budget_skip_invokes_audit_hook():
+    """Budget-exhausted llm_first rule: no approvals, audit_hook receives record."""
+    from content_watch.scanner import ScanCandidate
+
+    settings = _settings()
+    # Keyword rule for the normal path, plus a separate llm_first rule.
+    kw_rule = _rule()
+    llm_rule = WatchRule(
+        name="llm_first_rule",
+        enabled=True,
+        source_expr="latest",
+        matching_mode="llm_first",
+        llm_prompt="judge {count}\n{items_text}",
+    )
+    item = _item()
+    store = _Store(kw_rule)
+
+    # Store.list_rules must surface BOTH rules so ticks can split them.
+    def _list_rules(*, enabled_only: bool = False):  # noqa: ARG001
+        return [kw_rule, llm_rule]
+
+    store.list_rules = _list_rules  # type: ignore[attr-defined]
+
+    push_strategy = _PushStrategy()
+
+    class _BudgetExhaustedJudge:
+        def __init__(self) -> None:
+            self.calls: list[dict] = []
+
+        async def batch_judge(self, items, *, prompt_override=None, fail_closed=False):
+            self.calls.append(
+                {
+                    "prompt_override": prompt_override,
+                    "fail_closed": fail_closed,
+                    "count": len(items),
+                }
+            )
+            # Only respond budget-exhausted for llm_first path (fail_closed=True).
+            # Keyword path (fail_closed=False) still gets approvals.
+            verdicts: dict = {}
+            for it, _content, _score in items:
+                if fail_closed:
+                    verdicts[it.topic_id] = SemanticVerdict(
+                        approved=False,
+                        confidence=0.0,
+                        reason="budget exhausted; fail-closed",
+                    )
+                else:
+                    verdicts[it.topic_id] = SemanticVerdict(
+                        approved=True, confidence=0.9, reason="ok"
+                    )
+            return verdicts
+
+    judge = _BudgetExhaustedJudge()
+    runtime = _runtime(item, settings, judge, push_strategy)
+
+    # Make scanner emit ScanCandidate objects for the llm_first path.
+    class _ScannerCandidates:
+        def __init__(self, it: WatchItem) -> None:
+            self.it = it
+
+        async def scan(self, source, rules):  # noqa: ARG002
+            return SimpleNamespace(
+                error=None,
+                fetched=(self.it,),
+                candidates=(ScanCandidate(item=self.it, score_card=_score()),),
+                collector_kind="api",
+            )
+
+    runtime["scanner"] = _ScannerCandidates(item)
+
+    # Minimal collector with an async fetch_topic_content used by the
+    # llm_first path.
+    class _Collector:
+        async def fetch_topic_content(self, topic_id):  # noqa: ARG002
+            return SimpleNamespace(content="body", replies=[])
+
+    runtime["dispatcher"] = SimpleNamespace(get_collector=lambda _source: _Collector())
+
+    audit_records: list[dict] = []
+
+    def _audit_hook(**kwargs):
+        audit_records.append(kwargs)
+
+    runtime["audit_hook"] = _audit_hook
+
+    asyncio.run(
+        run_scan_tick(
+            runtime=runtime,
+            store=store,  # type: ignore[arg-type]
+            service_provider=lambda: None,
+        )
+    )
+
+    # Keyword rule still processed normally (1 approved hit, 1 dispatched).
+    assert store.hit_statuses == ["pending"]
+    assert push_strategy.dispatched == [1]
+
+    # llm_first path called with fail_closed=True and per-rule prompt override.
+    fail_closed_calls = [c for c in judge.calls if c["fail_closed"]]
+    assert fail_closed_calls, "llm_first rule must call batch_judge(fail_closed=True)"
+    assert fail_closed_calls[0]["prompt_override"] == llm_rule.llm_prompt
+
+    # Budget-skip audit event recorded with expected action + target.
+    assert len(audit_records) == 1
+    rec = audit_records[0]
+    assert rec["action"] == "llm_first_budget_skip"
+    assert rec["target_kind"] == "watch_rule"
+    assert rec["target_id"] == llm_rule.name
+    assert rec["status_code"] == 200
+    assert "llm_first_rule" in rec["payload"]
+
+
+def test_run_scan_tick_llm_first_no_approvals_when_budget_skip():
+    """When LLM returns budget-exhausted verdicts, no hits are persisted for llm_first."""
+    from content_watch.scanner import ScanCandidate
+
+    settings = _settings()
+    # Only an llm_first rule; keyword path stays empty.
+    llm_rule = WatchRule(
+        name="llm_first_only",
+        enabled=True,
+        source_expr="latest",
+        matching_mode="llm_first",
+        llm_prompt="judge {count}\n{items_text}",
+    )
+    item = _item()
+    # Item no longer matched against keyword rule.
+    store = _Store(llm_rule)
+    store.list_rules = lambda *, enabled_only=False: [llm_rule]  # type: ignore[assignment]
+
+    push_strategy = _PushStrategy()
+
+    class _AlwaysBudgetJudge:
+        async def batch_judge(self, items, *, prompt_override=None, fail_closed=False):  # noqa: ARG002
+            return {
+                it.topic_id: SemanticVerdict(
+                    approved=False,
+                    confidence=0.0,
+                    reason="budget exhausted; fail-closed",
+                )
+                for it, _c, _s in items
+            }
+
+    runtime = _runtime(item, settings, _AlwaysBudgetJudge(), push_strategy)
+
+    class _ScannerCandidates:
+        def __init__(self, it: WatchItem) -> None:
+            self.it = it
+
+        async def scan(self, source, rules):  # noqa: ARG002
+            return SimpleNamespace(
+                error=None,
+                fetched=(self.it,),
+                candidates=(ScanCandidate(item=self.it, score_card=_score()),),
+                collector_kind="api",
+            )
+
+    runtime["scanner"] = _ScannerCandidates(item)
+
+    class _Collector:
+        async def fetch_topic_content(self, topic_id):  # noqa: ARG002
+            return SimpleNamespace(content="body", replies=[])
+
+    runtime["dispatcher"] = SimpleNamespace(get_collector=lambda _source: _Collector())
+
+    asyncio.run(
+        run_scan_tick(
+            runtime=runtime,
+            store=store,  # type: ignore[arg-type]
+            service_provider=lambda: None,
+        )
+    )
+
+    # No hits persisted, no dispatches — fail-closed.
+    assert store.hit_statuses == []
+    assert push_strategy.dispatched == []

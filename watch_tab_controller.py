@@ -37,6 +37,9 @@ class WatchRuleFormDraft:
     author_blacklist: str = ""
     threshold: str = "1.0"
     weight: str = "1.0"
+    matching_mode: str = "keyword"
+    llm_prompt: str = ""
+    llm_must_match_keywords: bool = False
 
     @classmethod
     def from_rule(cls, rule: WatchRule) -> "WatchRuleFormDraft":
@@ -50,6 +53,9 @@ class WatchRuleFormDraft:
             author_blacklist=format_csv(rule.author_blacklist),
             threshold=str(rule.threshold),
             weight=str(rule.weight),
+            matching_mode=rule.matching_mode,
+            llm_prompt=rule.llm_prompt or "",
+            llm_must_match_keywords=rule.llm_must_match_keywords,
         )
 
     def to_rule(self) -> WatchRule:
@@ -77,6 +83,9 @@ class WatchRuleFormDraft:
             author_blacklist=parse_csv(self.author_blacklist),
             threshold=threshold,
             weight=weight,
+            matching_mode=self.matching_mode or "keyword",
+            llm_prompt=self.llm_prompt.strip() or None,
+            llm_must_match_keywords=bool(self.llm_must_match_keywords),
         )
 
     def update(self, field_name: str, value: Any) -> "WatchRuleFormDraft":

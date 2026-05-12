@@ -24,6 +24,8 @@ def prometheus_metrics(request: Request):
     pushes_total = 0
     calls_total = 0
     tokens_total = 0
+    llm_first_rules_active = 0
+    rules_list = []
 
     if assembly is not None:
         try:
@@ -33,8 +35,11 @@ def prometheus_metrics(request: Request):
                 running = 1 if snap.state == "running" else 0
             except WatchRuntimeError:
                 pass
-            rules = assembly.store().list_rules()
-            enabled_count = sum(1 for r in rules if r.enabled)
+            rules_list = assembly.store().list_rules()
+            enabled_count = sum(1 for r in rules_list if r.enabled)
+            llm_first_rules_active = sum(
+                1 for r in rules_list if r.enabled and r.matching_mode == "llm_first"
+            )
             profile = assembly.sources_profile()
             sources_enabled = sum(1 for s in profile.sources if s.enabled)
         except Exception:  # noqa: BLE001
@@ -66,7 +71,42 @@ def prometheus_metrics(request: Request):
         f"watch_pushes_total {pushes_total}",
         f"llm_calls_total {calls_total}",
         f"llm_tokens_total {tokens_total}",
+        f"llm_first_rules_active {llm_first_rules_active}",
     ]
+
+    # llm_first daily metrics
+    llm_first_hits_today = 0
+    llm_first_skipped_due_to_budget_today = 0
+    try:
+        from datetime import datetime, timezone
+        today = datetime.now(tz=timezone.utc).strftime("%Y-%m-%d")
+        conn = sqlite3.connect(db_path)
+        try:
+            if llm_first_rules_active > 0 and assembly is not None:
+                from content_watch.dedup import compute_rule_hash
+                llm_first_hashes = [
+                    compute_rule_hash(r) for r in rules_list
+                    if r.enabled and r.matching_mode == "llm_first"
+                ]
+                if llm_first_hashes:
+                    placeholders = ",".join("?" for _ in llm_first_hashes)
+                    row = conn.execute(
+                        f"SELECT COUNT(*) FROM watch_hits WHERE rule_id IN ({placeholders}) AND first_seen_at >= ?",
+                        (*llm_first_hashes, today),
+                    ).fetchone()
+                    llm_first_hits_today = int(row[0]) if row else 0
+            row = conn.execute(
+                "SELECT COUNT(*) FROM web_admin_audit_log WHERE action = 'llm_first_budget_skip' AND timestamp >= ?",
+                (today,),
+            ).fetchone()
+            llm_first_skipped_due_to_budget_today = int(row[0]) if row else 0
+        finally:
+            conn.close()
+    except Exception:  # noqa: BLE001
+        pass
+
+    lines.append(f"llm_first_hits_today {llm_first_hits_today}")
+    lines.append(f"llm_first_skipped_due_to_budget_today {llm_first_skipped_due_to_budget_today}")
 
     # Session metrics
     from ..auth.sessions import SessionStore

@@ -67,6 +67,7 @@ def build_watch_runtime(
     enable_semantic_judge: bool = True,
     telemetry_hook: Optional[Callable[..., None]] = None,
     push_log_hook: Optional[Callable[..., None]] = None,
+    audit_hook: Optional[Callable[..., None]] = None,
 ) -> dict:
     """Build the full watch runtime component dict.
 
@@ -199,6 +200,7 @@ def build_watch_runtime(
         ),
         "watch_run_cls": WatchRun,
         "semantic_judge": semantic_judge,
+        "audit_hook": audit_hook,
     }
 
 

@@ -23,6 +23,13 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal, Optional
 
+MatchingMode = Literal["keyword", "llm_first"]
+"""Rule matching strategy.
+
+- ``keyword`` — classic keyword/regex/author scoring (default).
+- ``llm_first`` — skip keyword scoring, feed candidates directly to LLM judge.
+"""
+
 WatchHitStatus = Literal["pending", "notified", "skipped"]
 """Lifecycle marker for a (item, rule) pair.
 
@@ -70,6 +77,9 @@ class WatchRule:
     threshold: float = 1.0
     weight: float = 1.0
     notify_channels: tuple[str, ...] = ()
+    matching_mode: MatchingMode = "keyword"
+    llm_prompt: Optional[str] = None
+    llm_must_match_keywords: bool = False
 
     def __post_init__(self) -> None:
         _require_non_empty(self.name, "WatchRule.name")
@@ -78,6 +88,16 @@ class WatchRule:
             raise ValueError("WatchRule.enabled must be a bool")
         _require_non_negative(self.threshold, "WatchRule.threshold")
         _require_non_negative(self.weight, "WatchRule.weight")
+        if self.matching_mode not in ("keyword", "llm_first"):
+            raise ValueError(
+                f"WatchRule.matching_mode must be 'keyword' or 'llm_first', got {self.matching_mode!r}"
+            )
+        if self.matching_mode == "llm_first" and not (self.llm_prompt or "").strip():
+            raise ValueError(
+                "WatchRule.llm_prompt is required when matching_mode='llm_first'"
+            )
+        if not isinstance(self.llm_must_match_keywords, bool):
+            raise ValueError("WatchRule.llm_must_match_keywords must be a bool")
         for tup_name in (
             "include_keywords",
             "exclude_keywords",
@@ -228,6 +248,7 @@ class WatchRun:
 
 
 __all__ = [
+    "MatchingMode",
     "WatchRule",
     "WatchItem",
     "WatchHit",

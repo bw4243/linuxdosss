@@ -52,6 +52,9 @@ def _make_db(tmp_path: Path) -> str:
             weight REAL NOT NULL DEFAULT 1.0,
             rule_hash TEXT NOT NULL DEFAULT '',
             notify_channels TEXT NOT NULL DEFAULT '[]',
+            matching_mode TEXT NOT NULL DEFAULT 'keyword',
+            llm_prompt TEXT DEFAULT NULL,
+            llm_must_match_keywords INTEGER NOT NULL DEFAULT 0,
             created_at TEXT NOT NULL,
             updated_at TEXT NOT NULL
         );

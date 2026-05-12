@@ -73,6 +73,11 @@ def create_app(config: WebAdminConfig | None = None) -> FastAPI:
                 TelemetryRecord(**kw)
             ),
             push_log_hook=lambda **kw: push_log.record(**kw),
+            audit_hook=lambda **kw: audit_log.record(
+                user=kw.pop("user", None),
+                role=kw.pop("role", None),
+                **kw,
+            ),
         )
         assembly = WatchRuntimeAssembly(watch_config)
         app.state.watch_assembly = assembly

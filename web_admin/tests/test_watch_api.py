@@ -62,6 +62,9 @@ class FakeRule:
     author_blacklist: tuple = ()
     threshold: float = 1.0
     weight: float = 1.0
+    matching_mode: str = "keyword"
+    llm_prompt: Optional[str] = None
+    llm_must_match_keywords: bool = False
 
 
 def _make_mock_assembly():
