@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-1.md`
-- **Total Sessions**: 4
+- **Total Sessions**: 5
 - **Last Active**: 2026-05-13
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-1.md` | ~147 | Active |
+| `journal-1.md` | ~181 | Active |
 <!-- @@@/auto:active-documents -->
 
 ---
@@ -29,6 +29,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 5 | 2026-05-13 | A/B experiment admin observability: full implementation | `7639fcf`, `0f7165c` | `main` |
 | 4 | 2026-05-13 | AI reply review fixes: P0-P2 implementation | `96f2a8e`, `2779882`, `f38423f` | `main` |
 | 3 | 2026-05-12 | Phase 3 Wave B: llm_first matching mode | `6a83a63`, `97364a6`, `86c28ee`, `c5bb769` | `main` |
 | 2 | 2026-05-11 | Watch Admin Phase 2 Wave 2 | `f1400f7`, `a3742fd` | `main` |

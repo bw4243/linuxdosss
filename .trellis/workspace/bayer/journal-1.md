@@ -145,3 +145,37 @@ Implemented P0 (unified mode gate, trace redaction), P1 (content validation enfo
 ### Next Steps
 
 - None - task complete
+
+
+## Session 5: A/B experiment admin observability: full implementation
+
+**Date**: 2026-05-13
+**Task**: A/B experiment admin observability: full implementation
+**Branch**: `main`
+
+### Summary
+
+Implemented experiment summary DTO, list_summaries, adopt-preview, dashboard running cards, Prometheus variant metrics, README docs. 303 web_admin tests pass.
+
+### Main Changes
+
+(Add details)
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `7639fcf` | (see git log) |
+| `0f7165c` | (see git log) |
+
+### Testing
+
+- [OK] (Add test results)
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- None - task complete
