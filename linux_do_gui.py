@@ -2891,12 +2891,18 @@ class Bot:
         )
         return topic_content, main_author_id
 
-    def _generate_ai_reply_content(s, topic):
+    def _generate_ai_reply_content(s, topic, *, count_on_draft=True):
         """使用 LinuxDo AI 回复链路生成评论内容，但保留 GUI 的页面发布方式。
 
         统一走 AIReplyManager.generate_reply_for_content() 公共 facade：
         限流/抽奖检测/作者过滤/内容校验/计数/时间戳全部由 manager 内部处理，
         GUI 不再访问私有成员，避免后续 drift。
+
+        Args:
+            topic: Topic dict from the GUI browse loop.
+            count_on_draft: If True, count generated drafts toward per-run
+                quota (dry_run default). If False, the caller is responsible
+                for calling manager.record_reply_success() after publish.
         """
         s._last_browse_should_retry = True
 
@@ -2923,7 +2929,11 @@ class Bot:
 
         try:
             skipped, reason, reply_text = s._run_ai_coro(
-                manager.generate_reply_for_content(topic_content, main_author_id=main_author_id),
+                manager.generate_reply_for_content(
+                    topic_content,
+                    main_author_id=main_author_id,
+                    count_on_draft=count_on_draft,
+                ),
                 timeout=30,
             )
         except asyncio.TimeoutError:
@@ -3029,12 +3039,18 @@ class Bot:
                 else:
                     if s.enable_wait:
                         s._random_delay(s.cfg["wait_min"], s.cfg["wait_max"], "准备回帖")
-                    reply_content = s._generate_ai_reply_content(topic)
+                    reply_content = s._generate_ai_reply_content(
+                        topic,
+                        count_on_draft=(ai_mode != "live"),
+                    )
                     if reply_content:
-                        # 记账已在 generate_reply_for_content 内部完成（
-                        # 限流计数 + last reply timestamp）。发布与否
-                        # 只看 settings.ai_reply.mode，不再引用老的
-                        # AI_REPLY_PREVIEW_ONLY，避免语义分裂。
+                        # GUI live mode: count_on_draft=False above means
+                        # reply_count_this_run is NOT incremented on draft
+                        # generation. We call record_reply_success() only
+                        # after browser publish succeeds (R4).
+                        #
+                        # dry_run mode: count_on_draft=True (default) so
+                        # drafts still count toward per-run quota (R4.5).
                         #
                         # D0c 注意：dry_run 分支不持久化草稿。GUI 浏览路径
                         # 拿不到 posts.id（它没走 scraper→storage 的摄入
@@ -3042,14 +3058,17 @@ class Bot:
                         # 「AI 草稿」tab 的数据由 CLI pipeline 的
                         # _process_single_post 填入；GUI 预览是一次性日志。
                         if ai_mode == "live":
+                            s.ai_reply_manager.record_reply_attempt()
                             if s.do_reply(reply_content):
+                                s.ai_reply_manager.record_reply_success()
                                 s._remember_ai_topic(topic, reply_status="live_replied")
                                 s._last_browse_should_retry = False
                             else:
                                 s._last_browse_should_retry = True
                         else:  # dry_run
                             s.lg(
-                                f"[一次性预览 dry_run，未落库] AI 评论内容: {reply_content}"
+                                "[dry_run 预览] AI 评论内容（仅本次日志可见，不进入草稿页）:\n"
+                                f"{reply_content}"
                             )
                             s._last_browse_should_retry = False
             else:

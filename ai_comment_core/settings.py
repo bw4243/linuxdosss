@@ -203,6 +203,8 @@ class AiReplySettings:
     ai_response_mime: Optional[str]
     relevance_threshold: float
     interest_prompt: str
+    validate_content: bool
+    extract_requirements: bool
 
 
 @dataclass(frozen=True)
@@ -449,6 +451,8 @@ def _build(cfg: Config) -> AppSettings:
         ai_response_mime=cfg.ai_response_mime,
         relevance_threshold=cfg.relevance_threshold,
         interest_prompt=cfg.interest_prompt,
+        validate_content=_env_flag("AI_REPLY_VALIDATE_CONTENT", True),
+        extract_requirements=_env_flag("AI_REPLY_EXTRACT_REQUIREMENTS", False),
     )
     publisher = PublisherSettings(
         wechat_webhook=cfg.wechat_webhook,

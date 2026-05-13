@@ -36,6 +36,7 @@ from .use_cases import (
     UseCaseResult,
 )
 from .settings import get_settings
+from .ai_reply_generator import ContentValidation
 
 try:
     from .structured_logging import get_logger, OperationContext
@@ -89,7 +90,11 @@ class AIReplyManager:
             cfg.ai_reply_keywords,
             exclude_keywords=getattr(cfg, "ai_reply_exclude_keywords", ""),
         )
-        self.ai_reply_generator = AIReplyGenerator(trace_logger=self.trace_logger)
+        # Lazily construct the provider-backed generator.  This is load-bearing:
+        # safe skip paths (mode=off / missing API key) must not eagerly build an
+        # external AI client, otherwise CLI/GUI import and task collection can
+        # fail before the runtime gate in process_lottery_posts() is reached.
+        self._ai_reply_generator: Optional[AIReplyGenerator] = None
         self.reply_publisher = ReplyPublisher(self.api_client)
         self.last_generate_failure_reason: str = ""
         self.last_generate_failure_detail: str = ""
@@ -99,6 +104,7 @@ class AIReplyManager:
         # Rate limiting and frequency control
         self.last_reply_time: Optional[datetime] = None
         self.reply_count_this_run = 0
+        self.reply_attempts_this_run = 0
         self.max_replies_per_run = cfg.ai_reply_max_per_run
         self.reply_interval_minutes = cfg.ai_reply_interval_minutes
 
@@ -114,6 +120,20 @@ class AIReplyManager:
             session_id=self.trace_logger.session_id,
             component="ai_reply_manager",
         )
+
+    @property
+    def ai_reply_generator(self) -> AIReplyGenerator:
+        """Provider-backed AI generator, initialized only when first needed."""
+        generator = getattr(self, "_ai_reply_generator", None)
+        if generator is None:
+            generator = AIReplyGenerator(trace_logger=self.trace_logger)
+            self._ai_reply_generator = generator
+        return generator
+
+    @ai_reply_generator.setter
+    def ai_reply_generator(self, value: AIReplyGenerator) -> None:
+        """Allow tests and callers to inject a fake/shared generator."""
+        self._ai_reply_generator = value
 
     def _remember_review(self, reason: str, detail: str = "") -> None:
         self.last_review_reason = (reason or "").strip()
@@ -200,14 +220,22 @@ class AIReplyManager:
         Returns:
             Number of successful replies published
         """
-        if not cfg.ai_reply_enabled:
-            log.debug("AI reply feature is disabled, skipping processing",
+        mode = get_settings().ai_reply.mode
+        if mode == "off":
+            log.debug("AI reply mode=off, skipping processing",
                      component="ai_reply_manager")
             return 0
 
-        if get_settings().ai_reply.mode == "off":
-            log.debug("AI reply mode=off, skipping processing",
-                     component="ai_reply_manager")
+        # Require an API key when mode != off; skip cleanly if missing.
+        settings = get_settings()
+        has_api_key = bool(
+            settings.ai_reply.ai_api_key
+            or settings.ai_reply.google_api_key
+        )
+        if not has_api_key:
+            log.warning(
+                f"AI reply mode={mode} but no API key configured; skipping batch"
+            )
             return 0
 
         if not posts:
@@ -451,6 +479,17 @@ class AIReplyManager:
                             topic_id=topic_id,
                             component="ai_reply_manager")
                     update_ai_reply_status(post_id, 'skipped')
+                    return False
+
+                # Step 2b: Content safety validation (phishing/lottery check)
+                validation_gate = await self._validate_content_safety(
+                    topic_content, post_id=post_id,
+                )
+                if validation_gate is not None:
+                    log.info(
+                        f"Skipping reply - content validation gate "
+                        f"(post_id={post_id}, topic_id={topic_id}, gate_reason={validation_gate})"
+                    )
                     return False
 
                 # Step 3: Generate AI reply
@@ -718,6 +757,85 @@ class AIReplyManager:
         log.debug(f"No lottery keywords found in content, but title matched")
         return True
 
+    async def _validate_content_safety(
+        self,
+        topic_content: TopicContent,
+        *,
+        post_id: Optional[int] = None,
+        main_author_id: Optional[int] = None,
+    ) -> Optional[str]:
+        """Shared content validation helper enforced before draft/publish.
+
+        Returns None when validation passes (caller may proceed).
+        Returns a gate-reason string when the content should be skipped.
+
+        Respects ``AI_REPLY_VALIDATE_CONTENT`` setting; when disabled,
+        always returns None (pass).
+        """
+        settings = get_settings()
+        if not settings.ai_reply.validate_content:
+            return None
+
+        def _skip(gate_reason: str, detail: str) -> str:
+            if post_id is not None:
+                update_ai_reply_status(post_id, "skipped")
+            self._remember_review(gate_reason, detail)
+            self._write_review_trace(
+                topic_content=topic_content,
+                outcome="skipped",
+                gate_reason=gate_reason,
+                detail=detail,
+                main_author_id=main_author_id,
+                extra={"post_id": post_id} if post_id is not None else None,
+            )
+            return gate_reason
+
+        timeout = settings.ai_reply.ai_timeout_seconds or 30.0
+        try:
+            result: ContentValidation = await asyncio.wait_for(
+                self.ai_reply_generator.validate_content(topic_content),
+                timeout=timeout,
+            )
+        except asyncio.TimeoutError:
+            log.warning(
+                f"Content validation timed out (topic_id={topic_content.topic_id}), "
+                f"skipping post conservatively"
+            )
+            return _skip("validation_timeout", "Content validation timed out")
+        except Exception as exc:
+            log.warning(
+                f"Content validation raised exception (topic_id={topic_content.topic_id}): "
+                f"{exc}, skipping post conservatively"
+            )
+            return _skip("validation_error", f"{type(exc).__name__}: {exc}")
+
+        if not isinstance(result, ContentValidation):
+            detail = f"Malformed validation result: {type(result).__name__}"
+            log.warning(
+                f"Content validation returned malformed result "
+                f"(topic_id={topic_content.topic_id}, result_type={type(result).__name__}), "
+                f"skipping post conservatively"
+            )
+            return _skip("validation_error", detail)
+
+        if result.is_phishing:
+            detail = result.reason or "Content validation detected phishing"
+            log.info(
+                f"Content validation detected phishing (topic_id={topic_content.topic_id}): "
+                f"{detail}"
+            )
+            return _skip("validation_phishing", detail)
+
+        if not result.is_lottery_related:
+            detail = result.reason or "Content validation: not lottery related"
+            log.info(
+                f"Content validation: not lottery related (topic_id={topic_content.topic_id}): "
+                f"{detail}"
+            )
+            return _skip("validation_not_lottery", detail)
+
+        return None
+
     async def _generate_reply(self, topic_content: TopicContent) -> Optional[str]:
         """
         Generate AI reply with error handling.
@@ -877,6 +995,8 @@ class AIReplyManager:
         self,
         topic_content: TopicContent,
         main_author_id: Optional[int] = None,
+        *,
+        count_on_draft: bool = True,
     ) -> Tuple[bool, str, Optional[str]]:
         """Public facade for callers that already have a TopicContent (e.g. GUI).
 
@@ -884,26 +1004,44 @@ class AIReplyManager:
         author/content checks — then generates a reply and, on success,
         updates reply_count_this_run / last_reply_time atomically.
 
+        Args:
+            topic_content: Pre-fetched topic content.
+            main_author_id: Optional author user ID for filtering.
+            count_on_draft: If True (default), increment reply_count_this_run
+                on successful draft generation. GUI live mode passes False
+                and calls record_reply_success() after browser publish.
+
         Returns (skipped, reason, reply_text):
           - skipped=True  -> reply_text is None, reason explains why
           - skipped=False -> reply_text is the generated reply, reason is empty
         """
-        use_case = GenerateReplyDraftUseCase(
-            evaluate_gate=self._evaluate_reply_gate,
-            generate_draft=self._generate_reply,
+        # Run cheap/local gates first.  This prevents unnecessary provider
+        # calls (and content egress) when title/quota/rate/author/basic-content
+        # checks already block the reply.
+        gate_result = self._evaluate_reply_gate(topic_content, main_author_id)
+        if gate_result is not None:
+            return True, gate_result.reason, None
+
+        # Enforce AI-backed phishing / lottery validation after local gates and
+        # before draft generation.
+        validation_gate = await self._validate_content_safety(
+            topic_content,
+            main_author_id=main_author_id,
         )
-        result = await use_case.execute(topic_content, main_author_id)
+        if validation_gate is not None:
+            return True, validation_gate, None
 
-        if result.outcome == "drafted":
-            self.reply_count_this_run += 1
-            self.last_reply_time = datetime.now()
-            return False, "", result.draft
+        draft = await self._generate_reply(topic_content)
+        if draft:
+            if count_on_draft:
+                self.reply_count_this_run += 1
+                self.last_reply_time = datetime.now()
+            return False, "", draft
 
-        if result.reason == "generate_failed":
-            detailed_reason = (getattr(self, "last_generate_failure_reason", "") or "").strip()
-            if detailed_reason:
-                return True, detailed_reason, None
-        return True, result.reason, None
+        detailed_reason = (getattr(self, "last_generate_failure_reason", "") or "").strip()
+        if detailed_reason:
+            return True, detailed_reason, None
+        return True, "generate_failed", None
 
     async def publish_draft(
         self,
@@ -1070,6 +1208,20 @@ class AIReplyManager:
     def reset_run_counter(self) -> None:
         """Reset the per-run reply counter to zero."""
         self.reply_count_this_run = 0
+        self.reply_attempts_this_run = 0
+
+    def record_reply_success(self) -> None:
+        """Record a successful reply publish (GUI live path).
+
+        Increments reply_count_this_run and updates last_reply_time.
+        Called by the GUI after browser publish succeeds.
+        """
+        self.reply_count_this_run += 1
+        self.last_reply_time = datetime.now()
+
+    def record_reply_attempt(self) -> None:
+        """Record a reply attempt for diagnostics/loop protection."""
+        self.reply_attempts_this_run += 1
 
     def get_stats(self) -> Dict[str, Any]:
         """
@@ -1081,6 +1233,7 @@ class AIReplyManager:
         return {
             'run_count': self.reply_count_this_run,
             'run_limit': self.max_replies_per_run,
+            'reply_attempts_this_run': self.reply_attempts_this_run,
             'reply_interval_minutes': self.reply_interval_minutes,
             'last_reply_time': self.last_reply_time.isoformat() if self.last_reply_time else None,
             'can_reply_now': self._can_reply_now(),
