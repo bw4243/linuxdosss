@@ -1,0 +1,8 @@
+{"file": "web_admin/README.md", "reason": "Verify UI PRD matches current API surface"}
+{"file": "web_admin/routers/watch.py", "reason": "Verify watch API paths and RBAC match PRD R2-R7"}
+{"file": "web_admin/routers/admin.py", "reason": "Verify admin API paths match PRD R8-R9, R12"}
+{"file": "web_admin/routers/autotune.py", "reason": "Verify autotune API paths match PRD R10"}
+{"file": "web_admin/routers/recommendations.py", "reason": "Verify recommendations API paths match PRD R10"}
+{"file": "web_admin/routers/experiments.py", "reason": "Verify experiments API paths match PRD R11"}
+{"file": "web_admin/routers/auth.py", "reason": "Verify auth/session API paths match PRD R1"}
+{"file": ".trellis/tasks/05-11-phase3-pwa-notification-center/prd.md", "reason": "Verify PWA PRD tech decision override is acknowledged"}
