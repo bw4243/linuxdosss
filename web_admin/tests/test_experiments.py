@@ -482,6 +482,157 @@ class TestMetricsSchemaSafety:
 
 
 # ---------------------------------------------------------------------------
+# Unit tests: summary derived fields
+# ---------------------------------------------------------------------------
+
+class TestSummaryDerivedFields:
+    def test_no_feedback_warning(self, tmp_path):
+        db_path = _make_db(tmp_path)
+        svc = ExperimentService(db_path, _FakeSettings())
+        exp = svc.create("exp1", "r1", _variant_a_payload(), _variant_b_payload())
+        svc.start(exp.id)
+        svc.record_exposure(exp.id, "a", 1, "latest")
+        s = svc.summary(exp.id)
+        assert "no_feedback" in s.warnings
+        assert s.leading_variant is None
+        assert s.lead_reason == "insufficient_sample"
+
+    def test_insufficient_sample_warning(self, tmp_path):
+        db_path = _make_db(tmp_path)
+        svc = ExperimentService(db_path, _FakeSettings())
+        exp = svc.create("exp1", "r1", _variant_a_payload(), _variant_b_payload())
+        svc.start(exp.id)
+        conn = sqlite3.connect(db_path)
+        for i in range(1, 6):
+            conn.execute(
+                "INSERT INTO watch_hits (id, item_id, rule_id, first_seen_at, last_seen_at, status) VALUES (?, ?, 'r1', '2026-01-01', '2026-01-01', 'pending')",
+                (i, i),
+            )
+        conn.commit()
+        conn.close()
+        for i in range(1, 6):
+            svc.record_hit_variant(i, exp.id, "a")
+        s = svc.summary(exp.id)
+        assert "insufficient_sample" in s.warnings
+        assert not s.sample_size_sufficient
+
+    def test_leading_variant_precision_winner(self, tmp_path):
+        db_path = _make_db(tmp_path)
+        settings = _FakeSettings()
+        settings._data["WATCH_EXPERIMENTS_MIN_HITS"] = 2
+        svc = ExperimentService(db_path, settings)
+        exp = svc.create("exp1", "r1", _variant_a_payload(), _variant_b_payload())
+        svc.start(exp.id)
+        conn = sqlite3.connect(db_path)
+        for i in range(1, 5):
+            conn.execute(
+                "INSERT INTO watch_hits (id, item_id, rule_id, first_seen_at, last_seen_at, status) VALUES (?, ?, 'r1', '2026-01-01', '2026-01-01', 'pending')",
+                (i, i),
+            )
+        conn.execute("INSERT INTO web_admin_hit_feedback (hit_id, user, label, created_at) VALUES (1, 'admin', 'good', '2026-01-01')")
+        conn.execute("INSERT INTO web_admin_hit_feedback (hit_id, user, label, created_at) VALUES (2, 'admin', 'good', '2026-01-01')")
+        conn.execute("INSERT INTO web_admin_hit_feedback (hit_id, user, label, created_at) VALUES (3, 'admin', 'bad', '2026-01-01')")
+        conn.execute("INSERT INTO web_admin_hit_feedback (hit_id, user, label, created_at) VALUES (4, 'admin', 'bad', '2026-01-01')")
+        conn.commit()
+        conn.close()
+        for i in range(1, 5):
+            svc.record_exposure(exp.id, "a" if i <= 2 else "b", i, "latest")
+            svc.record_hit_variant(i, exp.id, "a" if i <= 2 else "b")
+        s = svc.summary(exp.id)
+        assert s.leading_variant == "a"
+        assert s.lead_reason == "precision"
+        assert s.precision_delta > 0
+
+    def test_leading_variant_tie(self, tmp_path):
+        db_path = _make_db(tmp_path)
+        settings = _FakeSettings()
+        settings._data["WATCH_EXPERIMENTS_MIN_HITS"] = 1
+        svc = ExperimentService(db_path, settings)
+        exp = svc.create("exp1", "r1", _variant_a_payload(), _variant_b_payload())
+        svc.start(exp.id)
+        conn = sqlite3.connect(db_path)
+        for i in range(1, 3):
+            conn.execute(
+                "INSERT INTO watch_hits (id, item_id, rule_id, first_seen_at, last_seen_at, status) VALUES (?, ?, 'r1', '2026-01-01', '2026-01-01', 'pending')",
+                (i, i),
+            )
+        conn.execute("INSERT INTO web_admin_hit_feedback (hit_id, user, label, created_at) VALUES (1, 'admin', 'good', '2026-01-01')")
+        conn.execute("INSERT INTO web_admin_hit_feedback (hit_id, user, label, created_at) VALUES (2, 'admin', 'good', '2026-01-01')")
+        conn.commit()
+        conn.close()
+        for i in range(1, 3):
+            svc.record_exposure(exp.id, "a" if i == 1 else "b", i, "latest")
+            svc.record_hit_variant(i, exp.id, "a" if i == 1 else "b")
+        s = svc.summary(exp.id)
+        assert s.leading_variant is None
+        assert s.lead_reason == "tie"
+
+    def test_zero_exposure_warning(self, tmp_path):
+        db_path = _make_db(tmp_path)
+        svc = ExperimentService(db_path, _FakeSettings())
+        exp = svc.create("exp1", "r1", _variant_a_payload(), _variant_b_payload())
+        svc.start(exp.id)
+        s = svc.summary(exp.id)
+        assert "zero_exposure" in s.warnings
+
+    def test_list_summaries_sorted(self, tmp_path):
+        db_path = _make_db(tmp_path)
+        settings = _FakeSettings()
+        settings._data["WATCH_EXPERIMENTS_MAX_PER_RULE"] = 10
+        svc = ExperimentService(db_path, settings)
+        svc.create("draft1", "r1", _variant_a_payload(), _variant_b_payload())
+        e2 = svc.create("running1", "r2", _variant_a_payload(), _variant_b_payload())
+        svc.start(e2.id)
+        summaries = svc.list_summaries()
+        assert summaries[0].status == "running"
+        assert summaries[1].status == "draft"
+
+
+# ---------------------------------------------------------------------------
+# Unit tests: adopt_preview does not write DB
+# ---------------------------------------------------------------------------
+
+class TestAdoptPreview:
+    def test_adopt_preview_no_write(self, tmp_path):
+        db_path = _make_db(tmp_path)
+        svc = ExperimentService(db_path, _FakeSettings())
+        exp = svc.create("exp1", "test_rule", _variant_a_payload(), _variant_b_payload())
+        svc.start(exp.id)
+        preview = svc.adopt_preview(exp.id, "a")
+        rec = svc.get(exp.id)
+        assert rec.status == "running"
+        assert preview.selected_variant == "a"
+        assert preview.live_rule_name == "test_rule"
+
+    def test_adopt_preview_shows_field_changes(self, tmp_path):
+        db_path = _make_db(tmp_path)
+        svc = ExperimentService(db_path, _FakeSettings())
+        conn = sqlite3.connect(db_path)
+        conn.execute(
+            "INSERT INTO watch_rules (name, enabled, source_expr, include_keywords, "
+            "threshold, weight, rule_hash, notify_channels, created_at, updated_at) "
+            "VALUES ('test_rule', 1, 'latest', '[\"old\"]', 1.0, 1.0, "
+            "'hash1', '[]', '2026-01-01', '2026-01-01')"
+        )
+        conn.commit()
+        conn.close()
+        exp = svc.create("exp1", "test_rule", _variant_a_payload(), _variant_b_payload())
+        svc.start(exp.id)
+        preview = svc.adopt_preview(exp.id, "b")
+        assert "include_keywords" in preview.fields_that_will_change
+        assert "threshold" in preview.fields_that_will_change
+        assert "weight" in preview.fields_that_will_change
+
+    def test_adopt_preview_invalid_variant(self, tmp_path):
+        db_path = _make_db(tmp_path)
+        svc = ExperimentService(db_path, _FakeSettings())
+        exp = svc.create("exp1", "r1", _variant_a_payload(), _variant_b_payload())
+        svc.start(exp.id)
+        with pytest.raises(ValueError, match="variant must be"):
+            svc.adopt_preview(exp.id, "c")
+
+
+# ---------------------------------------------------------------------------
 # AC: adopt() inherits stable fields from live rule when payload omits them
 # ---------------------------------------------------------------------------
 

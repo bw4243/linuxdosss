@@ -80,6 +80,37 @@ def parse_variant_payload(
     return WatchRule(**data)
 
 
+@dataclass
+class ExperimentSummary:
+    id: int
+    name: str
+    rule_name: str
+    status: str
+    traffic_split: float
+    started_at: Optional[str]
+    ended_at: Optional[str]
+    winner: Optional[str]
+    notes: Optional[str]
+    variant_a: VariantMetrics
+    variant_b: VariantMetrics
+    sample_size_sufficient: bool
+    leading_variant: Optional[str]
+    lead_reason: str
+    precision_delta: float
+    hit_rate_delta: float
+    warnings: List[str]
+
+
+@dataclass
+class AdoptPreview:
+    summary: ExperimentSummary
+    selected_variant: str
+    selected_payload_parsed: dict
+    live_rule_name: str
+    fields_that_will_change: dict
+    warnings: List[str]
+
+
 class ExperimentService:
     """Service layer for A/B testing experiments on watch rules."""
 
@@ -300,6 +331,143 @@ class ExperimentService:
             )
         finally:
             conn.close()
+
+    def summary(self, exp_id: int) -> ExperimentSummary:
+        rec = self.get(exp_id)
+        m = self.metrics(exp_id)
+        return self._build_summary(rec, m)
+
+    def list_summaries(
+        self,
+        status: Optional[str] = None,
+        rule_name: Optional[str] = None,
+        limit: int = 100,
+    ) -> List[ExperimentSummary]:
+        records = self.list(status=status, rule_name=rule_name, limit=limit)
+        results: List[ExperimentSummary] = []
+        for rec in records:
+            try:
+                m = self.metrics(rec.id)
+                results.append(self._build_summary(rec, m))
+            except Exception:
+                # If metrics fail for one experiment, include with warnings
+                empty = VariantMetrics()
+                results.append(self._build_summary(
+                    rec,
+                    ExperimentMetrics(variant_a=empty, variant_b=empty, sample_size_sufficient=False),
+                    extra_warnings=["metrics_unavailable"],
+                ))
+        # Sort: running > draft > stopped > adopted/discarded; within same: newest first
+        status_order = {"running": 0, "draft": 1, "stopped": 2}
+        results.sort(key=lambda s: (status_order.get(s.status, 3), -s.id))
+        return results
+
+    def adopt_preview(self, exp_id: int, variant: str) -> AdoptPreview:
+        if variant not in ("a", "b"):
+            raise ValueError(f"variant must be 'a' or 'b', got {variant!r}")
+        rec = self.get(exp_id)
+        s = self.summary(exp_id)
+        payload = rec.variant_a_payload if variant == "a" else rec.variant_b_payload
+        parsed = json.loads(payload)
+
+        from content_watch.store import WatchStore
+        store = WatchStore(self._db_path, ensure_schema=False)
+        live_rule = store.get_rule_by_name(rec.rule_name)
+
+        changeable = (
+            "include_keywords", "exclude_keywords", "regex_patterns",
+            "author_blacklist", "threshold", "weight", "notify_channels", "matching_mode",
+        )
+        changes: dict = {}
+        for field in changeable:
+            new_val = parsed.get(field)
+            if new_val is not None:
+                old_val = getattr(live_rule, field, None) if live_rule else None
+                if isinstance(old_val, tuple):
+                    old_val = list(old_val)
+                if old_val != new_val:
+                    changes[field] = {"from": old_val, "to": new_val}
+
+        warnings = list(s.warnings)
+        if not s.sample_size_sufficient:
+            if "insufficient_sample" not in warnings:
+                warnings.append("insufficient_sample")
+
+        return AdoptPreview(
+            summary=s,
+            selected_variant=variant,
+            selected_payload_parsed=parsed,
+            live_rule_name=rec.rule_name,
+            fields_that_will_change=changes,
+            warnings=warnings,
+        )
+
+    @staticmethod
+    def _build_summary(
+        rec: ExperimentRecord,
+        m: ExperimentMetrics,
+        extra_warnings: Optional[List[str]] = None,
+    ) -> ExperimentSummary:
+        warnings: List[str] = list(extra_warnings or [])
+        has_feedback = (
+            m.variant_a.feedback_good + m.variant_a.feedback_bad +
+            m.variant_b.feedback_good + m.variant_b.feedback_bad
+        ) > 0
+        if not has_feedback:
+            warnings.append("no_feedback")
+        if not m.sample_size_sufficient:
+            warnings.append("insufficient_sample")
+        if m.variant_a.exposures == 0 and m.variant_b.exposures == 0:
+            warnings.append("zero_exposure")
+        elif m.variant_a.exposures > 0 and m.variant_b.exposures > 0:
+            ratio = min(m.variant_a.exposures, m.variant_b.exposures) / max(m.variant_a.exposures, m.variant_b.exposures)
+            if ratio < 0.3:
+                warnings.append("imbalanced_exposure")
+
+        precision_delta = round(m.variant_a.precision - m.variant_b.precision, 4)
+        hit_rate_delta = round(m.variant_a.hit_rate - m.variant_b.hit_rate, 4)
+
+        if not m.sample_size_sufficient:
+            leading_variant = None
+            lead_reason = "insufficient_sample"
+        elif not has_feedback:
+            leading_variant = None
+            lead_reason = "no_feedback"
+        elif precision_delta > 0:
+            leading_variant = "a"
+            lead_reason = "precision"
+        elif precision_delta < 0:
+            leading_variant = "b"
+            lead_reason = "precision"
+        elif hit_rate_delta > 0:
+            leading_variant = "a"
+            lead_reason = "hit_rate"
+        elif hit_rate_delta < 0:
+            leading_variant = "b"
+            lead_reason = "hit_rate"
+        else:
+            leading_variant = None
+            lead_reason = "tie"
+
+        return ExperimentSummary(
+            id=rec.id,
+            name=rec.name,
+            rule_name=rec.rule_name,
+            status=rec.status,
+            traffic_split=rec.traffic_split,
+            started_at=rec.started_at,
+            ended_at=rec.ended_at,
+            winner=rec.winner,
+            notes=rec.notes,
+            variant_a=m.variant_a,
+            variant_b=m.variant_b,
+            sample_size_sufficient=m.sample_size_sufficient,
+            leading_variant=leading_variant,
+            lead_reason=lead_reason,
+            precision_delta=precision_delta,
+            hit_rate_delta=hit_rate_delta,
+            warnings=warnings,
+        )
 
     def _variant_metrics(self, conn: sqlite3.Connection, exp_id: int, variant: str) -> VariantMetrics:
         exposures = conn.execute(

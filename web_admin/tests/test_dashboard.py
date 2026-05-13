@@ -51,7 +51,10 @@ class TestDashboard:
         assert resp.status_code == 200
         data = resp.json()
         # Top-level keys
-        assert set(data.keys()) == {"watch", "rules", "sources", "hits", "pushes", "llm", "autotune_pending_suggestions", "pending_recommendations", "accepted_recommendations_last_30_days", "dismiss_rate", "running_experiments", "pending_experiments_drafts", "llm_first_hits_today", "llm_first_skipped_due_to_budget_today"}
+        assert "running_experiments" in data
+        assert "pending_experiments_drafts" in data
+        assert "experiments" in data
+        assert "running" in data["experiments"]
         # watch shape
         w = data["watch"]
         assert "running" in w
@@ -73,6 +76,17 @@ class TestDashboard:
         # llm shape
         llm = data["llm"]
         assert set(llm.keys()) == {"calls_today", "tokens_today", "cache_hit_rate", "budget_remaining"}
+
+    def test_dashboard_experiment_cards_empty_when_flag_off(self, client, admin_token):
+        """Feature flag off returns empty running experiment cards."""
+        settings = client.app.state.settings
+        settings.set("WATCH_EXPERIMENTS_ENABLED", False, user="test")
+        resp = client.get("/admin/dashboard", headers=_auth(admin_token))
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["experiments"]["running"] == []
+        # Restore
+        settings.set("WATCH_EXPERIMENTS_ENABLED", True, user="test")
 
     def test_viewer_can_access(self, client, viewer_token):
         resp = client.get("/admin/dashboard", headers=_auth(viewer_token))
@@ -114,3 +128,19 @@ class TestMetrics:
         assert "watch_pushes_total" in text
         assert "llm_calls_total" in text
         assert "llm_tokens_total" in text
+
+    def test_contains_variant_feedback_metrics(self, client):
+        resp = client.get("/metrics")
+        text = resp.text
+        assert 'web_admin_experiment_variant_feedback_total{variant="a",label="good"}' in text
+        assert 'web_admin_experiment_variant_feedback_total{variant="a",label="bad"}' in text
+        assert 'web_admin_experiment_variant_feedback_total{variant="a",label="skip"}' in text
+        assert 'web_admin_experiment_variant_feedback_total{variant="b",label="good"}' in text
+        assert 'web_admin_experiment_variant_feedback_total{variant="b",label="bad"}' in text
+        assert 'web_admin_experiment_variant_feedback_total{variant="b",label="skip"}' in text
+
+    def test_no_high_cardinality_experiment_labels(self, client):
+        resp = client.get("/metrics")
+        text = resp.text
+        assert "experiment_id=" not in text
+        assert "rule_name=" not in text

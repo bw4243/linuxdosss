@@ -50,6 +50,63 @@ def _check_enabled(request: Request) -> bool:
     return bool(settings.get("WATCH_EXPERIMENTS_ENABLED"))
 
 
+@router.get("/summary")
+def list_summaries(
+    request: Request,
+    status: Optional[str] = Query(None),
+    rule_name: Optional[str] = Query(None),
+    user: User = Depends(_viewer_dep),
+):
+    if not _check_enabled(request):
+        return {"items": []}
+    service = _get_service(request)
+    items = service.list_summaries(status=status, rule_name=rule_name)
+    return {"items": [_summary_dict(s) for s in items]}
+
+
+@router.get("/{exp_id}/summary")
+def get_summary(
+    exp_id: int,
+    request: Request,
+    user: User = Depends(_viewer_dep),
+):
+    if not _check_enabled(request):
+        return {"items": []}
+    service = _get_service(request)
+    try:
+        s = service.summary(exp_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    return _summary_dict(s)
+
+
+@router.get("/{exp_id}/adopt-preview")
+def adopt_preview(
+    exp_id: int,
+    request: Request,
+    variant: str = Query(...),
+    user: User = Depends(_viewer_dep),
+):
+    if not _check_enabled(request):
+        raise HTTPException(status_code=503, detail="feature_disabled")
+    service = _get_service(request)
+    try:
+        preview = service.adopt_preview(exp_id, variant)
+    except ValueError as exc:
+        detail = str(exc)
+        if "not found" in detail:
+            raise HTTPException(status_code=404, detail=detail)
+        raise HTTPException(status_code=422, detail=detail)
+    return {
+        "summary": _summary_dict(preview.summary),
+        "selected_variant": preview.selected_variant,
+        "selected_payload_parsed": preview.selected_payload_parsed,
+        "live_rule_name": preview.live_rule_name,
+        "fields_that_will_change": preview.fields_that_will_change,
+        "warnings": preview.warnings,
+    }
+
+
 @router.get("")
 def list_experiments(
     request: Request,
@@ -215,4 +272,26 @@ def _variant_dict(v) -> dict:
         "feedback_skip": v.feedback_skip,
         "precision": v.precision,
         "hit_rate": v.hit_rate,
+    }
+
+
+def _summary_dict(s) -> dict:
+    return {
+        "id": s.id,
+        "name": s.name,
+        "rule_name": s.rule_name,
+        "status": s.status,
+        "traffic_split": s.traffic_split,
+        "started_at": s.started_at,
+        "ended_at": s.ended_at,
+        "winner": s.winner,
+        "notes": s.notes,
+        "variant_a": _variant_dict(s.variant_a),
+        "variant_b": _variant_dict(s.variant_b),
+        "sample_size_sufficient": s.sample_size_sufficient,
+        "leading_variant": s.leading_variant,
+        "lead_reason": s.lead_reason,
+        "precision_delta": s.precision_delta,
+        "hit_rate_delta": s.hit_rate_delta,
+        "warnings": s.warnings,
     }

@@ -383,3 +383,121 @@ Feature flag 关闭时：GET 返回空列表，POST 返回 503 `feature_disabled
 - `web_admin_experiments` — 实验主表
 - `watch_hits_experiment` — hit 与实验变体的映射
 - `web_admin_experiment_exposures` — 分流曝光记录（去重）
+
+### Observability Endpoints
+
+#### Summary
+
+| Method | Path | RBAC | 说明 |
+|--------|------|------|------|
+| GET | `/admin/experiments/summary?status=&rule_name=` | viewer+ | 卡片级摘要列表（含 metrics + derived fields） |
+| GET | `/admin/experiments/{id}/summary` | viewer+ | 单个实验摘要 |
+| GET | `/admin/experiments/{id}/adopt-preview?variant=a\|b` | viewer+ | 采纳前确认信息（不执行写入） |
+
+Summary 返回结构：
+
+```json
+{
+  "id": 1,
+  "name": "exp1",
+  "rule_name": "r1",
+  "status": "running",
+  "traffic_split": 0.5,
+  "started_at": "...",
+  "ended_at": null,
+  "winner": null,
+  "notes": null,
+  "variant_a": {"exposures": 100, "hits": 15, "precision": 0.83, "hit_rate": 0.15, ...},
+  "variant_b": {"exposures": 100, "hits": 12, "precision": 0.73, "hit_rate": 0.12, ...},
+  "sample_size_sufficient": true,
+  "leading_variant": "a",
+  "lead_reason": "precision",
+  "precision_delta": 0.1,
+  "hit_rate_delta": 0.03,
+  "warnings": []
+}
+```
+
+#### Adopt Preview
+
+`GET /admin/experiments/{id}/adopt-preview?variant=a` 返回：
+
+```json
+{
+  "summary": { ... },
+  "selected_variant": "a",
+  "selected_payload_parsed": { ... },
+  "live_rule_name": "r1",
+  "fields_that_will_change": {
+    "include_keywords": {"from": ["old"], "to": ["gpt"]},
+    "threshold": {"from": 1.0, "to": 0.5}
+  },
+  "warnings": ["insufficient_sample"]
+}
+```
+
+此端点**不执行写入**，仅供管理员确认后再调用 `POST /admin/experiments/{id}/adopt`。
+
+#### Dashboard Experiment Cards
+
+`GET /admin/dashboard` 响应中包含 `experiments.running` 字段（最多 10 条 running 实验卡片）：
+
+```json
+{
+  "running_experiments": 2,
+  "pending_experiments_drafts": 1,
+  "experiments": {
+    "running": [
+      {
+        "id": 1,
+        "name": "...",
+        "rule_name": "...",
+        "variant_a": {"exposures": ..., "hits": ..., "precision": ..., "hit_rate": ...},
+        "variant_b": {...},
+        "sample_size_sufficient": false,
+        "leading_variant": null,
+        "warnings": ["insufficient_sample"]
+      }
+    ]
+  }
+}
+```
+
+Feature flag 关闭时 `experiments.running = []`。单个实验 metrics 计算失败不影响整个 dashboard。
+
+### Warnings 含义
+
+| Warning | 说明 |
+|---------|------|
+| `insufficient_sample` | 两个变体的 hits 未达到 `WATCH_EXPERIMENTS_MIN_HITS` |
+| `no_feedback` | 无任何 good/bad 反馈，无法计算 precision |
+| `zero_exposure` | 两个变体均无曝光 |
+| `imbalanced_exposure` | 两个变体曝光比例严重失衡（< 30%） |
+| `metrics_unavailable` | 该实验的 metrics 计算失败（dashboard 降级） |
+
+### Leading Variant
+
+`leading_variant` 为建议性字段，**不代表自动采纳**。管理员仍需显式调用 `POST /admin/experiments/{id}/adopt`。
+
+判定逻辑：
+1. `sample_size_sufficient = false` → `null` (reason: `insufficient_sample`)
+2. 无 feedback → `null` (reason: `no_feedback`)
+3. precision_delta ≠ 0 → 精度高的一方 (reason: `precision`)
+4. hit_rate_delta ≠ 0 → 命中率高的一方 (reason: `hit_rate`)
+5. 完全相同 → `null` (reason: `tie`)
+
+### Prometheus Metrics
+
+`/metrics` 端点包含以下实验相关指标：
+
+```
+web_admin_experiments_running <gauge>
+web_admin_experiments_created_total <counter>
+web_admin_experiments_adopted_total{variant="a|b"} <counter>
+web_admin_experiments_discarded_total <counter>
+web_admin_experiment_exposures_total{variant="a|b"} <counter>
+web_admin_experiment_hits_total{variant="a|b"} <counter>
+web_admin_experiment_variant_feedback_total{variant="a|b",label="good|bad|skip"} <counter>
+```
+
+注意：不使用 `experiment_id` / `rule_name` 作为 label，避免高基数。DB 异常时输出 0。

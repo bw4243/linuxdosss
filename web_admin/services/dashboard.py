@@ -10,8 +10,8 @@ from typing import Any, Optional
 logger = logging.getLogger(__name__)
 
 
-def _experiment_stats(db_path: str) -> dict:
-    """Return experiment dashboard stats."""
+def _experiment_stats(db_path: str, settings_service: Any) -> dict:
+    """Return experiment dashboard stats including running cards."""
     try:
         conn = sqlite3.connect(db_path)
         try:
@@ -23,11 +23,50 @@ def _experiment_stats(db_path: str) -> dict:
                 "SELECT COUNT(*) FROM web_admin_experiments WHERE status = 'draft'"
             ).fetchone()
             drafts = int(row[0]) if row else 0
-            return {"running_experiments": running, "pending_experiments_drafts": drafts}
         finally:
             conn.close()
     except sqlite3.Error:
-        return {"running_experiments": 0, "pending_experiments_drafts": 0}
+        return {"running_experiments": 0, "pending_experiments_drafts": 0, "experiments": {"running": []}}
+
+    # Build running experiment cards (max 10)
+    running_cards: list = []
+    enabled = False
+    if settings_service:
+        enabled = bool(settings_service.get("WATCH_EXPERIMENTS_ENABLED"))
+    if enabled:
+        try:
+            from .experiments import ExperimentService
+            svc = ExperimentService(db_path, settings_service)
+            summaries = svc.list_summaries(status="running", limit=10)
+            for s in summaries:
+                running_cards.append({
+                    "id": s.id,
+                    "name": s.name,
+                    "rule_name": s.rule_name,
+                    "variant_a": {
+                        "exposures": s.variant_a.exposures,
+                        "hits": s.variant_a.hits,
+                        "precision": s.variant_a.precision,
+                        "hit_rate": s.variant_a.hit_rate,
+                    },
+                    "variant_b": {
+                        "exposures": s.variant_b.exposures,
+                        "hits": s.variant_b.hits,
+                        "precision": s.variant_b.precision,
+                        "hit_rate": s.variant_b.hit_rate,
+                    },
+                    "sample_size_sufficient": s.sample_size_sufficient,
+                    "leading_variant": s.leading_variant,
+                    "warnings": s.warnings,
+                })
+        except Exception as exc:
+            logger.warning("Dashboard: experiment cards failed (%s)", exc)
+
+    return {
+        "running_experiments": running,
+        "pending_experiments_drafts": drafts,
+        "experiments": {"running": running_cards},
+    }
 
 
 def _count_pending_autotune(db_path: str) -> int:
@@ -223,5 +262,5 @@ def get_dashboard(
         "llm_first_skipped_due_to_budget_today": llm_first_skipped_due_to_budget_today,
         "autotune_pending_suggestions": _count_pending_autotune(db_path),
         **_recommendation_stats(db_path),
-        **_experiment_stats(db_path),
+        **_experiment_stats(db_path, settings_service),
     }

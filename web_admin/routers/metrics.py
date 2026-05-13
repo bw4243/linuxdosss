@@ -236,6 +236,31 @@ def prometheus_metrics(request: Request):
                     (variant,),
                 ).fetchone()
                 lines.append(f'web_admin_experiment_hits_total{{variant="{variant}"}} {int(row[0]) if row else 0}')
+
+            # Variant feedback metrics
+            for variant in ("a", "b"):
+                for label in ("good", "bad", "skip"):
+                    count = 0
+                    try:
+                        if label == "skip":
+                            row = conn.execute(
+                                """SELECT COUNT(*) FROM watch_hits_experiment e
+                                   JOIN watch_hits h ON e.hit_id = h.id
+                                   WHERE e.variant = ? AND h.status = 'skipped'
+                                   AND e.hit_id NOT IN (SELECT hit_id FROM web_admin_hit_feedback)""",
+                                (variant,),
+                            ).fetchone()
+                        else:
+                            row = conn.execute(
+                                """SELECT COUNT(*) FROM web_admin_hit_feedback f
+                                   JOIN watch_hits_experiment e ON f.hit_id = e.hit_id
+                                   WHERE e.variant = ? AND f.label = ?""",
+                                (variant, label),
+                            ).fetchone()
+                        count = int(row[0]) if row else 0
+                    except sqlite3.Error:
+                        pass
+                    lines.append(f'web_admin_experiment_variant_feedback_total{{variant="{variant}",label="{label}"}} {count}')
         finally:
             conn.close()
     except sqlite3.Error:
@@ -248,5 +273,8 @@ def prometheus_metrics(request: Request):
         lines.append('web_admin_experiment_exposures_total{variant="b"} 0')
         lines.append('web_admin_experiment_hits_total{variant="a"} 0')
         lines.append('web_admin_experiment_hits_total{variant="b"} 0')
+        for variant in ("a", "b"):
+            for label in ("good", "bad", "skip"):
+                lines.append(f'web_admin_experiment_variant_feedback_total{{variant="{variant}",label="{label}"}} 0')
 
     return "\n".join(lines) + "\n"
