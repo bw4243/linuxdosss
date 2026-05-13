@@ -34,7 +34,10 @@ wheels/
 !requirements*.txt
 !.trellis/**/task.json
 !.trellis/**/*.jsonl
+!web_admin/frontend/**/*.json
 *.html
+!web_admin/frontend/**/*.html
+!web_admin/frontend/index.html
 *.png
 *.pyw
 nul

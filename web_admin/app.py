@@ -6,7 +6,9 @@ from contextlib import asynccontextmanager
 from dataclasses import replace
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.staticfiles import StaticFiles
 
 from watch_runtime import WatchRuntimeAssembly, WatchRuntimeConfig
 
@@ -105,7 +107,117 @@ def create_app(config: WebAdminConfig | None = None) -> FastAPI:
     app.include_router(autotune_router)
     app.include_router(recommendations_router)
     app.include_router(experiments_router)
+
+    # --- Frontend static files (production mode) ---
+    _mount_frontend(app)
+
     return app
+
+
+# Paths that are handled by backend routers and must NOT be served as SPA.
+#
+# Keep exact "/watch" and "/admin" available for the SPA navigation pages while
+# protecting their API subpaths ("/watch/status", "/admin/settings", ...).
+# "/api/" is reserved for future backend REST endpoints.
+_BACKEND_PATH_PREFIXES = (
+    "/auth/",
+    "/watch/",
+    "/admin/",
+    "/health/",
+    "/metrics/",
+    "/api/",
+)
+_BACKEND_EXACT_PATHS = {"/auth", "/health", "/metrics"}
+
+
+def _frontend_dist_path() -> Path:
+    return Path(__file__).parent / "frontend" / "dist"
+
+
+def _is_backend_path(path: str) -> bool:
+    return path in _BACKEND_EXACT_PATHS or any(
+        path.startswith(prefix) for prefix in _BACKEND_PATH_PREFIXES
+    )
+
+
+def _safe_frontend_file(frontend_dist: Path, url_path: str) -> Path | None:
+    """Return a dist file for ``url_path`` without allowing path traversal."""
+    relative = url_path.lstrip("/")
+    if not relative:
+        return None
+    root = frontend_dist.resolve()
+    candidate = (root / relative).resolve()
+    if candidate.is_file() and root in candidate.parents:
+        return candidate
+    return None
+
+
+def _mount_frontend(app: FastAPI) -> None:
+    """Mount built frontend assets and add SPA history fallback.
+
+    In production the Vite build output lives at web_admin/frontend/dist/.
+    If the directory does not exist (dev mode), this is a no-op.
+    """
+    frontend_dist = _frontend_dist_path()
+    if not frontend_dist.is_dir():
+        return
+
+    index_html = frontend_dist / "index.html"
+
+    # Mount static assets (JS, CSS, images) under /assets
+    assets_dir = frontend_dist / "assets"
+    if assets_dir.is_dir():
+        app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="frontend-assets")
+
+    # Serve files from dist root (manifest.json, icons, sw.js, etc.)
+    @app.get("/manifest.json", include_in_schema=False)
+    async def _manifest():
+        return FileResponse(frontend_dist / "manifest.json", media_type="application/json")
+
+    @app.get("/sw.js", include_in_schema=False)
+    async def _sw():
+        return FileResponse(frontend_dist / "sw.js", media_type="application/javascript")
+
+    @app.get("/offline.html", include_in_schema=False)
+    async def _offline():
+        return FileResponse(frontend_dist / "offline.html", media_type="text/html")
+
+    # Serve icon files
+    icons_dir = frontend_dist / "icons"
+    if icons_dir.is_dir():
+        app.mount("/icons", StaticFiles(directory=str(icons_dir)), name="frontend-icons")
+
+    # SPA history fallback via 404 exception handler.
+    # This ensures dynamically-added routes (e.g. in tests) are not shadowed.
+    from starlette.exceptions import HTTPException as StarletteHTTPException
+
+    @app.exception_handler(404)
+    async def _spa_fallback(request: Request, exc: StarletteHTTPException):
+        # Only handle GET requests (not API writes).
+        if request.method != "GET":
+            return HTMLResponse(status_code=404, content="Not Found")
+
+        path = request.url.path
+        # Skip backend API paths.
+        if _is_backend_path(path):
+            return HTMLResponse(status_code=404, content="Not Found")
+
+        # Serve Vite/PWA root files that are not under /assets or /icons
+        # (for example /workbox-*.js and /registerSW.js). Keep this inside
+        # the 404 handler so tests or extensions can add routes after app
+        # creation without being shadowed by a catch-all route.
+        static_file = _safe_frontend_file(frontend_dist, path)
+        if static_file is not None:
+            return FileResponse(static_file)
+
+        # Check Accept header — only serve SPA for browser navigation.
+        accept = request.headers.get("accept", "")
+        if "text/html" not in accept and "application/xhtml+xml" not in accept and "*/*" not in accept:
+            return HTMLResponse(status_code=404, content="Not Found")
+        # Serve index.html for SPA routing
+        if index_html.is_file():
+            return FileResponse(index_html, media_type="text/html")
+        return HTMLResponse(status_code=404, content="Frontend not built")
 
 
 _SCHEDULE_KEYS = {
