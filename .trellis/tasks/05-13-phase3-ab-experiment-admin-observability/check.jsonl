@@ -1,4 +1,0 @@
-{"file":".trellis/spec/backend/index.md","reason":"Backend quality checklist."}
-{"file":".trellis/spec/guides/cross-layer-thinking-guide.md","reason":"Verify summary data flow across DB, service, router, dashboard, and metrics."}
-{"file":".trellis/tasks/05-12-phase3-ab-experiment-db-hardening/prd.md","reason":"Ensure new observability does not regress hardened runtime/DB behavior."}
-{"file":".trellis/tasks/archive/2026-05/05-11-phase3-ab-testing/prd.md","reason":"Check output remains within A/B experiment MVP scope."}

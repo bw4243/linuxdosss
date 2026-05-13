@@ -1,5 +1,0 @@
-{"file":".trellis/spec/backend/index.md","reason":"Backend API/service/dashboard task entry point."}
-{"file":".trellis/spec/guides/cross-layer-thinking-guide.md","reason":"Task spans service DTOs, router endpoints, dashboard payload, metrics, and docs."}
-{"file":".trellis/spec/guides/code-reuse-thinking-guide.md","reason":"Task should reuse existing ExperimentService metrics and router serialization helpers."}
-{"file":".trellis/tasks/05-12-phase3-ab-experiment-db-hardening/prd.md","reason":"Immediate predecessor task defining trustworthy experiment runtime/DB semantics."}
-{"file":".trellis/tasks/archive/2026-05/05-11-phase3-ab-testing/prd.md","reason":"Original A/B experiment semantics and MVP constraints."}
