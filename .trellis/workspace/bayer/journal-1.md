@@ -110,3 +110,38 @@ Implemented matching_mode=llm_first with fail-closed LLM judge, per-rule prompt 
 ### Next Steps
 
 - None - task complete
+
+
+## Session 4: AI reply review fixes: P0-P2 implementation
+
+**Date**: 2026-05-13
+**Task**: AI reply review fixes: P0-P2 implementation
+**Branch**: `main`
+
+### Summary
+
+Implemented P0 (unified mode gate, trace redaction), P1 (content validation enforcement), P2 (GUI quota accounting, dry-run wording). 76 tests pass, all py_compile clean.
+
+### Main Changes
+
+(Add details)
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `96f2a8e` | (see git log) |
+| `2779882` | (see git log) |
+| `f38423f` | (see git log) |
+
+### Testing
+
+- [OK] (Add test results)
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- None - task complete
