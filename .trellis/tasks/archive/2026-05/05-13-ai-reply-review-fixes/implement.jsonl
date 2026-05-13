@@ -1,0 +1,9 @@
+{"file":".trellis/tasks/05-13-ai-reply-review-fixes/prd.md","reason":"Authoritative task scope, requirements, acceptance criteria, and deferred backlog decisions."}
+{"file":".trellis/tasks/05-13-ai-reply-review-fixes/plan.md","reason":"Step-by-step implementation plan and phase quality gates."}
+{"file":".trellis/spec/backend/index.md","reason":"Backend spec entry point for ai_comment_core module conventions."}
+{"file":".trellis/spec/backend/quality-guidelines.md","reason":"Quality standards for tests, code style, and regression checks."}
+{"file":".trellis/spec/backend/logging-guidelines.md","reason":"Trace redaction and logging behavior are central to P0/P1."}
+{"file":".trellis/spec/backend/error-handling.md","reason":"P1 validation requires conservative fail-skip behavior on errors and timeouts."}
+{"file":".trellis/spec/backend/database-guidelines.md","reason":"Confirm that GUI dry_run persistence remains out of scope and avoid unsafe storage shortcuts."}
+{"file":".trellis/spec/guides/code-reuse-thinking-guide.md","reason":"Encourage shared validation/accounting helpers instead of duplicating CLI and GUI logic."}
+{"file":".trellis/spec/guides/cross-layer-thinking-guide.md","reason":"P1/P2 touch backend manager and GUI call sites; preserve layer boundaries."}
