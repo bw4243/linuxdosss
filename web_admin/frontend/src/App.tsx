@@ -13,6 +13,14 @@ import { SourcesPage } from './pages/SourcesPage';
 import { SchedulePage } from './pages/SchedulePage';
 import { NotFoundPage } from './pages/NotFoundPage';
 import { ToastProvider } from './components/Toast';
+import { AdminPage } from './pages/admin/AdminPage';
+import { SettingsPage } from './pages/admin/SettingsPage';
+import { NotifierPage } from './pages/admin/NotifierPage';
+import { LLMPage } from './pages/admin/LLMPage';
+import { AuditPage } from './pages/admin/AuditPage';
+import { AutotunePage } from './pages/admin/AutotunePage';
+import { RecommendationsPage } from './pages/admin/RecommendationsPage';
+import { ExperimentsPage } from './pages/admin/ExperimentsPage';
 
 export function App() {
   const { user, loading } = useAuth();
@@ -55,26 +63,66 @@ export function App() {
                   <Route path="/sources" element={<SourcesPage />} />
                   <Route path="/schedule" element={<SchedulePage />} />
                   <Route
-                    path="/notifier"
-                    element={
-                      <PermissionGuard minRole="operator">
-                        <PlaceholderPage title="Notifier" />
-                      </PermissionGuard>
-                    }
-                  />
-                  <Route
-                    path="/llm"
-                    element={
-                      <PermissionGuard minRole="operator">
-                        <PlaceholderPage title="LLM" />
-                      </PermissionGuard>
-                    }
-                  />
-                  <Route
                     path="/admin"
                     element={
                       <PermissionGuard minRole="admin">
-                        <PlaceholderPage title="Admin" />
+                        <AdminPage />
+                      </PermissionGuard>
+                    }
+                  />
+                  <Route
+                    path="/admin/settings"
+                    element={
+                      <PermissionGuard minRole="admin">
+                        <SettingsPage />
+                      </PermissionGuard>
+                    }
+                  />
+                  <Route
+                    path="/admin/notifier"
+                    element={
+                      <PermissionGuard minRole="admin">
+                        <NotifierPage />
+                      </PermissionGuard>
+                    }
+                  />
+                  <Route
+                    path="/admin/llm"
+                    element={
+                      <PermissionGuard minRole="admin">
+                        <LLMPage />
+                      </PermissionGuard>
+                    }
+                  />
+                  <Route
+                    path="/admin/audit"
+                    element={
+                      <PermissionGuard minRole="admin">
+                        <AuditPage />
+                      </PermissionGuard>
+                    }
+                  />
+                  <Route
+                    path="/admin/autotune"
+                    element={
+                      <PermissionGuard minRole="admin">
+                        <AutotunePage />
+                      </PermissionGuard>
+                    }
+                  />
+                  <Route
+                    path="/admin/recommendations"
+                    element={
+                      <PermissionGuard minRole="admin">
+                        <RecommendationsPage />
+                      </PermissionGuard>
+                    }
+                  />
+                  <Route
+                    path="/admin/experiments"
+                    element={
+                      <PermissionGuard minRole="admin">
+                        <ExperimentsPage />
                       </PermissionGuard>
                     }
                   />

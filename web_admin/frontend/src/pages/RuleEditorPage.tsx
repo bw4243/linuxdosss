@@ -8,7 +8,7 @@ import { ConfirmDialog } from '../components/ConfirmDialog';
 import { useAuth } from '../auth/AuthProvider';
 import { isOperator } from '../auth/roles';
 
-const MATCHING_MODES = ['any', 'all', 'weighted', 'llm_first'];
+const MATCHING_MODES = ['keyword', 'llm_first'];
 
 interface FormState {
   name: string;
@@ -29,14 +29,14 @@ interface FormState {
 const emptyForm: FormState = {
   name: '',
   enabled: true,
-  matching_mode: 'any',
+  matching_mode: 'keyword',
   include_keywords: [],
   exclude_keywords: [],
   regex_patterns: [],
   author_blacklist: [],
   threshold: 0,
   description: '',
-  source_expr: '',
+  source_expr: 'latest',
   weight: 1,
   llm_prompt: '',
   llm_must_match_keywords: false,
@@ -53,6 +53,9 @@ export function RuleEditorPage() {
   const [loading, setLoading] = useState(false);
   const [fetchLoading, setFetchLoading] = useState(isEdit);
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [previewTopicId, setPreviewTopicId] = useState('');
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [previewResult, setPreviewResult] = useState<Record<string, unknown> | null>(null);
 
   // Versions
   const [versions, setVersions] = useState<RuleVersion[]>([]);
@@ -113,7 +116,20 @@ export function RuleEditorPage() {
   const validate = (): boolean => {
     const errs: Record<string, string> = {};
     if (!form.name.trim()) errs.name = '规则名称不能为空';
-    if (form.threshold < 0) errs.threshold = '阈值不能为负数';
+    if (!Number.isFinite(form.threshold) || form.threshold < 0) errs.threshold = '阈值必须是不小于 0 的数字';
+    if (!Number.isFinite(form.weight) || form.weight < 0) errs.weight = '权重必须是不小于 0 的数字';
+    if (form.matching_mode === 'llm_first' && !form.llm_prompt.trim()) {
+      errs.llm_prompt = 'llm_first 模式必须填写 LLM Prompt';
+    }
+    const invalidRegex = form.regex_patterns.find((pattern) => {
+      try {
+        new RegExp(pattern);
+        return false;
+      } catch {
+        return true;
+      }
+    });
+    if (invalidRegex) errs.regex_patterns = `正则表达式无效：${invalidRegex}`;
     setErrors(errs);
     return Object.keys(errs).length === 0;
   };
@@ -124,6 +140,7 @@ export function RuleEditorPage() {
     try {
       if (isEdit) {
         const body: Record<string, unknown> = {
+          new_name: form.name.trim() !== name ? form.name.trim() : undefined,
           enabled: form.enabled,
           matching_mode: form.matching_mode,
           include_keywords: form.include_keywords,
@@ -132,12 +149,12 @@ export function RuleEditorPage() {
           author_blacklist: form.author_blacklist,
           threshold: form.threshold,
           description: form.description,
-          source_expr: form.source_expr || undefined,
+          source_expr: form.source_expr || 'latest',
           weight: form.weight,
           llm_prompt: form.llm_prompt || undefined,
           llm_must_match_keywords: form.llm_must_match_keywords,
         };
-        await api.put(`/watch/rules/${encodeURIComponent(name!)}`, body);
+        await api.patch(`/watch/rules/${encodeURIComponent(name!)}`, body);
         showToast('success', '规则已更新');
       } else {
         const body: RuleCreateBody = {
@@ -150,7 +167,7 @@ export function RuleEditorPage() {
           author_blacklist: form.author_blacklist,
           threshold: form.threshold,
           description: form.description,
-          source_expr: form.source_expr || undefined,
+          source_expr: form.source_expr || 'latest',
           weight: form.weight,
           llm_prompt: form.llm_prompt || undefined,
           llm_must_match_keywords: form.llm_must_match_keywords,
@@ -186,7 +203,7 @@ export function RuleEditorPage() {
     setRollbackLoading(true);
     try {
       await api.post(`/watch/rules/${encodeURIComponent(name!)}/versions/${rollbackTarget.id}/rollback`);
-      showToast('success', `已回滚到版本 ${rollbackTarget.version}`);
+      showToast('success', `已回滚版本快照 #${rollbackTarget.id}`);
       setRollbackTarget(null);
       // Reload rule data
       navigate(0);
@@ -198,6 +215,41 @@ export function RuleEditorPage() {
       }
     } finally {
       setRollbackLoading(false);
+    }
+  };
+
+  const handlePreview = async () => {
+    const topicId = Number(previewTopicId);
+    if (!Number.isInteger(topicId) || topicId <= 0) {
+      showToast('error', '请输入有效的 topic_id');
+      return;
+    }
+    if (!form.llm_prompt.trim()) {
+      showToast('error', '预览需要填写 LLM Prompt');
+      return;
+    }
+    setPreviewLoading(true);
+    setPreviewResult(null);
+    try {
+      const result = await api.post<Record<string, unknown>>('/watch/rules/preview', {
+        topic_id: topicId,
+        rule: {
+          ...form,
+          name: form.name.trim() || 'preview',
+          source_expr: form.source_expr || 'latest',
+        },
+        llm_prompt: form.llm_prompt,
+      });
+      setPreviewResult(result);
+      showToast('success', '规则预览完成');
+    } catch (err) {
+      if (err instanceof ApiRequestError) {
+        showToast('error', err.message, { detail: err.detail, requestId: err.requestId });
+      } else {
+        showToast('error', '规则预览失败');
+      }
+    } finally {
+      setPreviewLoading(false);
     }
   };
 
@@ -228,8 +280,8 @@ export function RuleEditorPage() {
             className={`form-input ${errors.name ? 'form-input--error' : ''}`}
             value={form.name}
             onChange={(e) => setField('name', e.target.value)}
-            disabled={isEdit}
-            placeholder="唯一规则名称"
+            disabled={!canEdit}
+            placeholder={isEdit ? '修改名称将通过 PATCH new_name 重命名' : '唯一规则名称'}
           />
           {errors.name && <span className="form-error">{errors.name}</span>}
         </div>
@@ -291,6 +343,7 @@ export function RuleEditorPage() {
             placeholder="输入正则，回车或逗号分隔"
             disabled={!canEdit}
           />
+          {errors.regex_patterns && <span className="form-error">{errors.regex_patterns}</span>}
         </div>
 
         {/* Author blacklist */}
@@ -336,25 +389,27 @@ export function RuleEditorPage() {
           <label className="form-label">权重 (weight)</label>
           <input
             type="number"
-            className="form-input"
+            className={`form-input ${errors.weight ? 'form-input--error' : ''}`}
             value={form.weight}
             onChange={(e) => setField('weight', Number(e.target.value))}
             min={0}
             disabled={!canEdit}
           />
+          {errors.weight && <span className="form-error">{errors.weight}</span>}
         </div>
 
         {/* LLM prompt */}
         <div className="form-group">
           <label className="form-label">LLM Prompt</label>
           <textarea
-            className="form-input form-textarea"
+            className={`form-input form-textarea ${errors.llm_prompt ? 'form-input--error' : ''}`}
             value={form.llm_prompt}
             onChange={(e) => setField('llm_prompt', e.target.value)}
             disabled={!canEdit}
             rows={3}
             placeholder="可选，LLM 判定提示词"
           />
+          {errors.llm_prompt && <span className="form-error">{errors.llm_prompt}</span>}
         </div>
 
         {/* LLM must match keywords */}
@@ -367,6 +422,38 @@ export function RuleEditorPage() {
             disabled={!canEdit}
           />
         </div>
+
+        {/* Rule preview */}
+        {canEdit && (
+          <div className="form-group">
+            <label className="form-label">规则预览</label>
+            <p className="form-hint">
+              预览会拉取指定 topic 内容并调用 LLM 判定，可能产生网络请求和模型 token 成本。
+            </p>
+            <div className="form-group--row">
+              <input
+                type="number"
+                className="form-input"
+                value={previewTopicId}
+                onChange={(e) => setPreviewTopicId(e.target.value)}
+                min={1}
+                placeholder="topic_id"
+              />
+              <button
+                className="btn btn--secondary"
+                onClick={handlePreview}
+                disabled={previewLoading}
+              >
+                {previewLoading ? '预览中...' : '预览'}
+              </button>
+            </div>
+            {previewResult && (
+              <pre className="diff-view__content" style={{ marginTop: '0.75rem' }}>
+                {JSON.stringify(previewResult, null, 2)}
+              </pre>
+            )}
+          </div>
+        )}
 
         {/* Description */}
         <div className="form-group">
@@ -405,18 +492,20 @@ export function RuleEditorPage() {
               <table className="data-table">
                 <thead>
                   <tr>
-                    <th>版本</th>
+                    <th>快照</th>
+                    <th>事件</th>
                     <th>时间</th>
-                    <th>作者</th>
+                    <th>命中/待推送</th>
                     <th>操作</th>
                   </tr>
                 </thead>
                 <tbody>
                   {versions.map((v) => (
                     <tr key={v.id}>
-                      <td>v{v.version}</td>
+                      <td>#{v.id}</td>
+                      <td>{v.event}</td>
                       <td className="td-nowrap">{v.created_at ? new Date(v.created_at).toLocaleString('zh-CN') : '--'}</td>
-                      <td>{v.author || '--'}</td>
+                      <td>{v.hits_total} / {v.pending_count}</td>
                       <td>
                         <button className="btn btn--small btn--secondary" onClick={() => handleViewDiff(v)}>
                           查看 Diff
@@ -445,7 +534,9 @@ export function RuleEditorPage() {
                 <h3>版本 Diff</h3>
                 <button className="btn btn--small btn--secondary" onClick={() => setSelectedDiff(null)}>关闭</button>
               </div>
-              <pre className="diff-view__content">{selectedDiff.diff}</pre>
+              <pre className="diff-view__content">
+                {JSON.stringify(selectedDiff, null, 2)}
+              </pre>
             </div>
           )}
         </div>
@@ -455,7 +546,7 @@ export function RuleEditorPage() {
       <ConfirmDialog
         open={Boolean(rollbackTarget)}
         title="确认回滚"
-        message={`确定要将规则 "${name}" 回滚到版本 ${rollbackTarget?.version} 吗？此操作不可撤销。`}
+        message={`确定要将规则 "${name}" 回滚到快照 #${rollbackTarget?.id} 吗？此操作不可撤销。`}
         confirmLabel="回滚"
         danger
         loading={rollbackLoading}

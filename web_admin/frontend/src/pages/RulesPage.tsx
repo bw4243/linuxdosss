@@ -138,6 +138,8 @@ export function RulesPage() {
                 <th>匹配模式</th>
                 <th>包含关键词</th>
                 <th>排除关键词</th>
+                <th>正则</th>
+                <th>黑名单</th>
                 <th>阈值</th>
                 {(canEdit || canDelete) && <th>操作</th>}
               </tr>
@@ -154,6 +156,8 @@ export function RulesPage() {
                   <td>{rule.matching_mode}</td>
                   <td className="td-muted">{truncateKeywords(rule.include_keywords)}</td>
                   <td className="td-muted">{truncateKeywords(rule.exclude_keywords)}</td>
+                  <td className="td-muted">{truncateKeywords(rule.regex_patterns)}</td>
+                  <td className="td-muted">{truncateKeywords(rule.author_blacklist)}</td>
                   <td>{rule.threshold ?? '--'}</td>
                   {(canEdit || canDelete) && (
                     <td className="td-actions">

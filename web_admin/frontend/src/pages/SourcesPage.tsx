@@ -4,7 +4,7 @@ import { useToast } from '../components/Toast';
 import { useAuth } from '../auth/AuthProvider';
 import { isOperator } from '../auth/roles';
 import type { SourceHealth } from '../types/dashboard';
-import type { WatchSource, SourcePatchBody } from '../types/sources';
+import type { WatchSource, SourcesPayload, SourcePatchBody } from '../types/sources';
 
 function formatTime(dateStr: string | null | undefined): string {
   if (!dateStr) return '--';
@@ -50,10 +50,10 @@ export function SourcesPage() {
     setLoading(true);
     try {
       const [srcData, healthData] = await Promise.all([
-        api.get<WatchSource[]>('/watch/sources'),
+        api.get<SourcesPayload>('/watch/sources'),
         api.get<SourceHealth[]>('/watch/sources/health'),
       ]);
-      setSources(srcData);
+      setSources(srcData.sources);
       setHealth(healthData);
     } catch (err) {
       showToast('error', '加载源数据失败', {
@@ -83,7 +83,7 @@ export function SourcesPage() {
     setEditSources((prev) => prev.map((s, i) => i === idx ? { ...s, enabled: !s.enabled } : s));
   };
 
-  const updateInterval = (idx: number, value: number) => {
+  const updateInterval = (idx: number, value: number | null) => {
     setEditSources((prev) => prev.map((s, i) => i === idx ? { ...s, interval_minutes: value } : s));
   };
 
@@ -192,7 +192,10 @@ export function SourcesPage() {
                         type="number"
                         className="form-input form-input--small"
                         value={src.interval_minutes ?? ''}
-                        onChange={(e) => updateInterval(idx, Number(e.target.value))}
+                        onChange={(e) => updateInterval(
+                          idx,
+                          e.target.value === '' ? null : Number(e.target.value),
+                        )}
                         min={1}
                         placeholder="默认"
                       />

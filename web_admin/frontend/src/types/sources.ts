@@ -12,6 +12,9 @@ export interface WatchSource {
 }
 
 export interface SourcesPayload {
+  schema_version: number;
+  raw: string;
+  normalized: string[];
   sources: WatchSource[];
 }
 

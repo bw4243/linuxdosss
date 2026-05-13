@@ -37,7 +37,7 @@ export function HitDetailPage() {
   );
   const detailUrl = data ? safeExternalUrl(data.url) : null;
 
-  const [confirmAction, setConfirmAction] = useState<'skip' | 'repush' | null>(null);
+  const [confirmAction, setConfirmAction] = useState<'feedback_good' | 'feedback_bad' | 'skip' | 'repush' | null>(null);
   const [actionLoading, setActionLoading] = useState(false);
 
   const handleFeedback = async (label: 'good' | 'bad') => {
@@ -45,6 +45,7 @@ export function HitDetailPage() {
     try {
       await api.post(`/watch/hits/${id}/feedback`, { label });
       showToast('success', `反馈已提交：${label === 'good' ? '👍 好' : '👎 差'}`);
+      setConfirmAction(null);
       refetch();
     } catch (err) {
       if (err instanceof ApiRequestError) {
@@ -74,6 +75,31 @@ export function HitDetailPage() {
       setActionLoading(false);
     }
   };
+
+  const handleConfirmedAction = () => {
+    if (confirmAction === 'feedback_good') {
+      void handleFeedback('good');
+    } else if (confirmAction === 'feedback_bad') {
+      void handleFeedback('bad');
+    } else if (confirmAction) {
+      void handleAction(confirmAction);
+    }
+  };
+
+  const confirmCopy = (() => {
+    switch (confirmAction) {
+      case 'feedback_good':
+        return { title: '确认提交好评', message: '确定要将此命中标记为“好”吗？', label: '提交好评', danger: false };
+      case 'feedback_bad':
+        return { title: '确认提交差评', message: '确定要将此命中标记为“差”吗？', label: '提交差评', danger: true };
+      case 'skip':
+        return { title: '确认跳过', message: '跳过后此命中将不再被推送，确定吗？', label: '跳过', danger: true };
+      case 'repush':
+        return { title: '确认重新推送', message: '确定要重新推送此命中吗？', label: '重新推送', danger: false };
+      default:
+        return { title: '', message: '', label: '确认', danger: false };
+    }
+  })();
 
   return (
     <div className="page detail-page">
@@ -207,14 +233,14 @@ export function HitDetailPage() {
               <div className="btn-group">
                 <button
                   className="btn btn--primary"
-                  onClick={() => handleFeedback('good')}
+                  onClick={() => setConfirmAction('feedback_good')}
                   disabled={actionLoading}
                 >
                   👍 好
                 </button>
                 <button
                   className="btn btn--warning"
-                  onClick={() => handleFeedback('bad')}
+                  onClick={() => setConfirmAction('feedback_bad')}
                   disabled={actionLoading}
                 >
                   👎 差
@@ -241,14 +267,12 @@ export function HitDetailPage() {
 
       <ConfirmDialog
         open={confirmAction !== null}
-        title={confirmAction === 'skip' ? '确认跳过' : '确认重新推送'}
-        message={confirmAction === 'skip'
-          ? '跳过后此命中将不再被推送，确定吗？'
-          : '确定要重新推送此命中吗？'}
-        confirmLabel={confirmAction === 'skip' ? '跳过' : '重新推送'}
-        danger={confirmAction === 'skip'}
+        title={confirmCopy.title}
+        message={confirmCopy.message}
+        confirmLabel={confirmCopy.label}
+        danger={confirmCopy.danger}
         loading={actionLoading}
-        onConfirm={() => confirmAction && handleAction(confirmAction)}
+        onConfirm={handleConfirmedAction}
         onCancel={() => setConfirmAction(null)}
       />
     </div>

@@ -53,15 +53,22 @@ export interface RuleUpdateBody {
 export interface RuleVersion {
   id: number;
   rule_name: string;
-  version: number;
+  event: string;
   created_at: string;
-  author?: string;
-  comment?: string;
+  hits_total: number;
+  pending_count: number;
+  notified_count: number;
+  skipped_count: number;
+  last_seen_at: string | null;
 }
 
 export interface RuleVersionDiff {
   version_id: number;
-  diff: string;
-  previous_version_id?: number;
+  against: string;
+  changed_fields: string[];
+  tuple_changes: Record<string, unknown>;
+  added_keywords: string[];
+  removed_keywords: string[];
+  before: Record<string, unknown>;
+  after: Record<string, unknown>;
 }
-
