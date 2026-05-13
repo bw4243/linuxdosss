@@ -3,7 +3,7 @@
   "name": "web-admin-ui-readonly-dashboard",
   "title": "Web Admin UI-2 只读总览、规则与命中浏览",
   "description": "实现 viewer 可用的 Dashboard、Watch 状态、日志、规则只读列表、命中列表与详情。",
-  "status": "in_progress",
+  "status": "completed",
   "dev_type": null,
   "scope": "frontend:web_admin_ui:readonly",
   "package": null,
