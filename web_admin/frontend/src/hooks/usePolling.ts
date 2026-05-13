@@ -2,6 +2,7 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 
 interface UsePollingOptions {
   enabled?: boolean;
+  hiddenIntervalMs?: number;
 }
 
 interface UsePollingResult<T> {
@@ -13,7 +14,7 @@ interface UsePollingResult<T> {
 
 /**
  * Polls a fetcher function at the given interval.
- * Pauses when the document is hidden (tab inactive).
+ * Uses a reduced interval when the document is hidden (tab inactive).
  */
 export function usePolling<T>(
   fetcher: () => Promise<T>,
@@ -30,6 +31,7 @@ export function usePolling<T>(
   fetcherRef.current = fetcher;
 
   const enabled = options?.enabled !== false;
+  const hiddenIntervalMs = options?.hiddenIntervalMs ?? Math.max(intervalMs * 6, 60000);
 
   const doFetch = useCallback(async () => {
     try {
@@ -51,8 +53,9 @@ export function usePolling<T>(
 
   const startPolling = useCallback(() => {
     if (timerRef.current) return;
-    timerRef.current = setInterval(doFetch, intervalMs);
-  }, [doFetch, intervalMs]);
+    const nextInterval = document.hidden ? hiddenIntervalMs : intervalMs;
+    timerRef.current = setInterval(doFetch, nextInterval);
+  }, [doFetch, intervalMs, hiddenIntervalMs]);
 
   const stopPolling = useCallback(() => {
     if (timerRef.current) {
@@ -74,12 +77,11 @@ export function usePolling<T>(
     startPolling();
 
     const handleVisibility = () => {
-      if (document.hidden) {
-        stopPolling();
-      } else {
+      stopPolling();
+      if (!document.hidden) {
         doFetch();
-        startPolling();
       }
+      startPolling();
     };
 
     document.addEventListener('visibilitychange', handleVisibility);

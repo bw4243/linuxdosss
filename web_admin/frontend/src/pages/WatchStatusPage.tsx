@@ -1,5 +1,10 @@
+import { useState } from 'react';
 import { usePolling } from '../hooks/usePolling';
-import { api } from '../api/client';
+import { api, ApiRequestError } from '../api/client';
+import { useAuth } from '../auth/AuthProvider';
+import { isOperator } from '../auth/roles';
+import { useToast } from '../components/Toast';
+import { ConfirmDialog } from '../components/ConfirmDialog';
 import type { WatchStatus, SourceHealth } from '../types/dashboard';
 
 function formatTime(dateStr: string | null | undefined): string {
@@ -37,6 +42,13 @@ function SourceStatusBadge({ status }: { status: string }) {
 }
 
 export function WatchStatusPage() {
+  const { user } = useAuth();
+  const { showToast } = useToast();
+  const canOperate = user ? isOperator(user.role) : false;
+
+  const [confirmAction, setConfirmAction] = useState<'stop' | 'restart' | null>(null);
+  const [actionLoading, setActionLoading] = useState(false);
+
   const statusResult = usePolling<WatchStatus>(
     () => api.get<WatchStatus>('/watch/status'),
     10000,
@@ -47,9 +59,74 @@ export function WatchStatusPage() {
     10000,
   );
 
+  const handleLifecycleAction = async (action: 'start' | 'stop' | 'restart') => {
+    setActionLoading(true);
+    try {
+      await api.post(`/watch/${action}`);
+      showToast('success', `监控已${action === 'start' ? '启动' : action === 'stop' ? '停止' : '重启'}`);
+      statusResult.refresh();
+    } catch (err) {
+      if (err instanceof ApiRequestError) {
+        showToast('error', err.message, { detail: err.detail, requestId: err.requestId });
+      } else {
+        showToast('error', '操作失败');
+      }
+    } finally {
+      setActionLoading(false);
+      setConfirmAction(null);
+    }
+  };
+
+  const onConfirmAction = () => {
+    if (confirmAction) handleLifecycleAction(confirmAction);
+  };
+
   return (
     <div className="page">
       <h1>监控状态</h1>
+
+      {/* Lifecycle controls */}
+      {canOperate && (
+        <div className="section lifecycle-controls">
+          <h2>生命周期控制</h2>
+          <div className="btn-group">
+            <button
+              className="btn btn--primary"
+              onClick={() => handleLifecycleAction('start')}
+              disabled={actionLoading}
+            >
+              启动
+            </button>
+            <button
+              className="btn btn--warning"
+              onClick={() => setConfirmAction('stop')}
+              disabled={actionLoading}
+            >
+              停止
+            </button>
+            <button
+              className="btn btn--secondary"
+              onClick={() => setConfirmAction('restart')}
+              disabled={actionLoading}
+            >
+              重启
+            </button>
+          </div>
+        </div>
+      )}
+
+      <ConfirmDialog
+        open={confirmAction !== null}
+        title={confirmAction === 'stop' ? '确认停止' : '确认重启'}
+        message={confirmAction === 'stop'
+          ? '停止监控后将不再采集新数据，确定要停止吗？'
+          : '重启监控会短暂中断采集，确定要重启吗？'}
+        confirmLabel={confirmAction === 'stop' ? '停止' : '重启'}
+        danger={confirmAction === 'stop'}
+        loading={actionLoading}
+        onConfirm={onConfirmAction}
+        onCancel={() => setConfirmAction(null)}
+      />
 
       {/* Status section */}
       <div className="section">
@@ -71,20 +148,20 @@ export function WatchStatusPage() {
               <StatusBadge running={statusResult.data.running} lastError={statusResult.data.last_error} />
             </div>
             <div className="status-detail__row">
-              <span className="status-detail__label">扫描次数</span>
-              <span>{statusResult.data.scan_count}</span>
+              <span className="status-detail__label">当前源</span>
+              <span>{statusResult.data.current_source || '--'}</span>
             </div>
             <div className="status-detail__row">
-              <span className="status-detail__label">推送次数</span>
-              <span>{statusResult.data.push_count}</span>
+              <span className="status-detail__label">累计命中</span>
+              <span>{statusResult.data.hits_total}</span>
+            </div>
+            <div className="status-detail__row">
+              <span className="status-detail__label">待推送</span>
+              <span>{statusResult.data.pending_count}</span>
             </div>
             <div className="status-detail__row">
               <span className="status-detail__label">最近扫描</span>
               <span>{formatTime(statusResult.data.last_scan_at)}</span>
-            </div>
-            <div className="status-detail__row">
-              <span className="status-detail__label">最近推送</span>
-              <span>{formatTime(statusResult.data.last_push_at)}</span>
             </div>
             {statusResult.data.last_error && (
               <div className="status-detail__row status-detail__row--error">
@@ -121,9 +198,9 @@ export function WatchStatusPage() {
               </thead>
               <tbody>
                 {healthResult.data.map((source) => (
-                  <tr key={source.source_key}>
-                    <td>{source.name || source.source_key}</td>
-                    <td><SourceStatusBadge status={source.status} /></td>
+                  <tr key={source.key}>
+                    <td>{source.value || source.raw || source.key}</td>
+                    <td><SourceStatusBadge status={source.health_status} /></td>
                     <td className="td-nowrap">{formatTime(source.last_run_at)}</td>
                     <td className="td-muted">{source.last_error || '--'}</td>
                   </tr>

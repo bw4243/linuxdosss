@@ -62,17 +62,15 @@ export function HitsPage() {
               {data.map((hit) => (
                 <tr key={hit.id} onClick={() => navigate(`/hits/${hit.id}`)} className="tr-clickable">
                   <td className="td-bold td-title">{hit.title}</td>
-                  <td>{hit.source}</td>
+                  <td>{hit.source_key}</td>
                   <td>
                     <div className="badge-group">
-                      {hit.matched_rules.map((rule) => (
-                        <span key={rule} className="badge">{rule}</span>
-                      ))}
+                      <span className="badge">{hit.rule_name || '--'}</span>
                     </div>
                   </td>
                   <td>{hit.score}</td>
                   <td><JudgeStatusBadge status={hit.judge_status} /></td>
-                  <td className="td-nowrap">{formatTime(hit.created_at)}</td>
+                  <td className="td-nowrap">{formatTime(hit.last_seen_at)}</td>
                 </tr>
               ))}
             </tbody>

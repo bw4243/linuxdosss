@@ -1,6 +1,11 @@
+import { useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useFetch } from '../hooks/useFetch';
-import { api } from '../api/client';
+import { api, ApiRequestError } from '../api/client';
+import { useAuth } from '../auth/AuthProvider';
+import { isOperator } from '../auth/roles';
+import { useToast } from '../components/Toast';
+import { ConfirmDialog } from '../components/ConfirmDialog';
 import type { HitDetail } from '../types/hits';
 
 function formatTime(dateStr: string | null | undefined): string {
@@ -11,13 +16,64 @@ function formatTime(dateStr: string | null | undefined): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 }
 
+function safeExternalUrl(value: string): string | null {
+  try {
+    const url = new URL(value);
+    return url.protocol === 'http:' || url.protocol === 'https:' ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+
 export function HitDetailPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const { user } = useAuth();
+  const { showToast } = useToast();
+  const canOperate = user ? isOperator(user.role) : false;
 
   const { data, loading, error, refetch } = useFetch<HitDetail>(
     () => api.get<HitDetail>(`/watch/hits/${id}`),
   );
+  const detailUrl = data ? safeExternalUrl(data.url) : null;
+
+  const [confirmAction, setConfirmAction] = useState<'skip' | 'repush' | null>(null);
+  const [actionLoading, setActionLoading] = useState(false);
+
+  const handleFeedback = async (label: 'good' | 'bad') => {
+    setActionLoading(true);
+    try {
+      await api.post(`/watch/hits/${id}/feedback`, { label });
+      showToast('success', `反馈已提交：${label === 'good' ? '👍 好' : '👎 差'}`);
+      refetch();
+    } catch (err) {
+      if (err instanceof ApiRequestError) {
+        showToast('error', err.message, { detail: err.detail, requestId: err.requestId });
+      } else {
+        showToast('error', '反馈提交失败');
+      }
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleAction = async (action: 'skip' | 'repush') => {
+    setActionLoading(true);
+    try {
+      await api.post(`/watch/hits/${id}/${action}`);
+      showToast('success', action === 'skip' ? '已跳过' : '已重新推送');
+      setConfirmAction(null);
+      refetch();
+    } catch (err) {
+      if (err instanceof ApiRequestError) {
+        showToast('error', err.message, { detail: err.detail, requestId: err.requestId });
+      } else {
+        showToast('error', '操作失败');
+      }
+    } finally {
+      setActionLoading(false);
+    }
+  };
 
   return (
     <div className="page detail-page">
@@ -41,18 +97,26 @@ export function HitDetailPage() {
           <div className="detail-meta">
             <div className="detail-meta__row">
               <span className="detail-meta__label">链接</span>
-              <a
-                href={data.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="detail-meta__link"
-              >
-                {data.url}
-              </a>
+              {detailUrl ? (
+                <a
+                  href={detailUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="detail-meta__link"
+                >
+                  {data.url}
+                </a>
+              ) : (
+                <span className="error-text">链接协议不安全，已禁用：{data.url}</span>
+              )}
             </div>
             <div className="detail-meta__row">
               <span className="detail-meta__label">来源</span>
-              <span>{data.source}</span>
+              <span>{data.source_key}</span>
+            </div>
+            <div className="detail-meta__row">
+              <span className="detail-meta__label">作者</span>
+              <span>{data.author || '--'}</span>
             </div>
             <div className="detail-meta__row">
               <span className="detail-meta__label">分数</span>
@@ -70,11 +134,19 @@ export function HitDetailPage() {
             </div>
             <div className="detail-meta__row">
               <span className="detail-meta__label">反馈</span>
-              <span>{data.feedback || '--'}</span>
+              <span>
+                {data.feedback.length > 0
+                  ? data.feedback.map((item) => `${item.user}: ${item.label}`).join('；')
+                  : '--'}
+              </span>
             </div>
             <div className="detail-meta__row">
-              <span className="detail-meta__label">创建时间</span>
-              <span>{formatTime(data.created_at)}</span>
+              <span className="detail-meta__label">首次命中</span>
+              <span>{formatTime(data.first_seen_at)}</span>
+            </div>
+            <div className="detail-meta__row">
+              <span className="detail-meta__label">最近命中</span>
+              <span>{formatTime(data.last_seen_at)}</span>
             </div>
           </div>
 
@@ -82,9 +154,7 @@ export function HitDetailPage() {
           <div className="detail-section">
             <h2>匹配规则</h2>
             <div className="badge-group">
-              {data.matched_rules.map((rule) => (
-                <span key={rule} className="badge">{rule}</span>
-              ))}
+              <span className="badge">{data.rule_name || data.rule_hash}</span>
             </div>
           </div>
 
@@ -113,10 +183,12 @@ export function HitDetailPage() {
                   <div key={idx} className="timeline__item">
                     <div className="timeline__dot" />
                     <div className="timeline__content">
-                      <span className="timeline__time">{formatTime(entry.pushed_at)}</span>
+                      <span className="timeline__time">{formatTime(entry.timestamp ?? entry.pushed_at)}</span>
                       <span className="timeline__channel">{entry.channel}</span>
                       <span className={`status-badge ${
-                        entry.status === 'success' ? 'status-badge--running' : 'status-badge--error'
+                        entry.status === 'delivered' || entry.status === 'success'
+                          ? 'status-badge--running'
+                          : 'status-badge--error'
                       }`}>
                         {entry.status}
                       </span>
@@ -127,8 +199,58 @@ export function HitDetailPage() {
               </div>
             )}
           </div>
+
+          {/* Operator actions */}
+          {canOperate && (
+            <div className="detail-section">
+              <h2>操作</h2>
+              <div className="btn-group">
+                <button
+                  className="btn btn--primary"
+                  onClick={() => handleFeedback('good')}
+                  disabled={actionLoading}
+                >
+                  👍 好
+                </button>
+                <button
+                  className="btn btn--warning"
+                  onClick={() => handleFeedback('bad')}
+                  disabled={actionLoading}
+                >
+                  👎 差
+                </button>
+                <button
+                  className="btn btn--secondary"
+                  onClick={() => setConfirmAction('skip')}
+                  disabled={actionLoading}
+                >
+                  跳过
+                </button>
+                <button
+                  className="btn btn--secondary"
+                  onClick={() => setConfirmAction('repush')}
+                  disabled={actionLoading}
+                >
+                  重新推送
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       )}
+
+      <ConfirmDialog
+        open={confirmAction !== null}
+        title={confirmAction === 'skip' ? '确认跳过' : '确认重新推送'}
+        message={confirmAction === 'skip'
+          ? '跳过后此命中将不再被推送，确定吗？'
+          : '确定要重新推送此命中吗？'}
+        confirmLabel={confirmAction === 'skip' ? '跳过' : '重新推送'}
+        danger={confirmAction === 'skip'}
+        loading={actionLoading}
+        onConfirm={() => confirmAction && handleAction(confirmAction)}
+        onCancel={() => setConfirmAction(null)}
+      />
     </div>
   );
 }

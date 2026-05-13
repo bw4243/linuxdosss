@@ -4,33 +4,58 @@
 
 export interface HitSummary {
   id: number;
+  rule_name: string;
   topic_id: number;
+  source_key: string;
   title: string;
-  source: string;
-  matched_rules: string[];
+  first_seen_at: string;
+  last_seen_at: string;
+  status: string;
   score: number;
-  created_at: string;
   judge_status: string | null;
 }
 
 export interface HitDetail {
   id: number;
+  rule_name: string;
+  rule_hash: string;
   topic_id: number;
+  source_key: string;
   title: string;
   url: string;
-  source: string;
-  matched_rules: string[];
-  reasons: string[];
+  author: string;
+  excerpt: string;
+  first_seen_at: string;
+  last_seen_at: string;
+  status: string;
+  notified_at: string | null;
   score: number;
+  reasons: string[];
   judge_status: string | null;
-  feedback: string | null;
+  judge_confidence: number | null;
+  judge_reason: string | null;
+  item: Record<string, unknown>;
   push_history: PushHistoryEntry[];
-  created_at: string;
+  feedback: FeedbackEntry[];
 }
 
 export interface PushHistoryEntry {
+  id?: number;
+  timestamp?: string;
+  pushed_at?: string;
+  hit_id?: number | null;
   channel: string;
-  pushed_at: string;
   status: string;
-  error?: string;
+  attempts?: number;
+  error?: string | null;
+  payload_title?: string | null;
+  request_id?: string | null;
+}
+
+export interface FeedbackEntry {
+  hit_id: number;
+  user: string;
+  label: string;
+  note: string | null;
+  created_at?: string | null;
 }

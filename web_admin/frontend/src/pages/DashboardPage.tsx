@@ -78,7 +78,7 @@ export function DashboardPage() {
           <h3>今日命中</h3>
           {dashboard.loading && !dashboard.data ? <CardLoading /> :
            dashboard.error && !dashboard.data ? <CardError error={dashboard.error} onRetry={dashboard.refresh} /> :
-           <p className="card__value card__value--large">{dashboard.data?.hits_today ?? '--'}</p>}
+           <p className="card__value card__value--large">{dashboard.data?.hits.today ?? '--'}</p>}
         </div>
 
         {/* Pushes today */}
@@ -86,7 +86,7 @@ export function DashboardPage() {
           <h3>今日推送</h3>
           {dashboard.loading && !dashboard.data ? <CardLoading /> :
            dashboard.error && !dashboard.data ? <CardError error={dashboard.error} onRetry={dashboard.refresh} /> :
-           <p className="card__value card__value--large">{dashboard.data?.pushes_today ?? '--'}</p>}
+           <p className="card__value card__value--large">{dashboard.data?.pushes.today ?? '--'}</p>}
         </div>
 
         {/* Active rules */}
@@ -94,7 +94,7 @@ export function DashboardPage() {
           <h3>活跃规则</h3>
           {dashboard.loading && !dashboard.data ? <CardLoading /> :
            dashboard.error && !dashboard.data ? <CardError error={dashboard.error} onRetry={dashboard.refresh} /> :
-           <p className="card__value card__value--large">{dashboard.data?.rules_count ?? '--'}</p>}
+           <p className="card__value card__value--large">{dashboard.data?.rules.enabled ?? '--'}</p>}
         </div>
 
         {/* Sources */}
@@ -102,7 +102,9 @@ export function DashboardPage() {
           <h3>监控源</h3>
           {dashboard.loading && !dashboard.data ? <CardLoading /> :
            dashboard.error && !dashboard.data ? <CardError error={dashboard.error} onRetry={dashboard.refresh} /> :
-           <p className="card__value card__value--large">{dashboard.data?.sources_count ?? '--'}</p>}
+           <p className="card__value card__value--large">
+             {dashboard.data ? `${dashboard.data.sources.enabled}/${dashboard.data.sources.total}` : '--'}
+           </p>}
         </div>
       </div>
 
@@ -135,7 +137,7 @@ export function DashboardPage() {
                         {entry.level}
                       </span>
                     </td>
-                    <td className="td-muted">{entry.logger}</td>
+                    <td className="td-muted">{entry.logger ?? '--'}</td>
                     <td>{entry.message}</td>
                   </tr>
                 ))}

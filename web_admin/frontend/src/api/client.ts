@@ -129,8 +129,20 @@ export async function apiRequest<T = unknown>(
 
     try {
       const errorBody = await response.json();
-      message = errorBody.detail || errorBody.message || message;
-      detail = typeof errorBody.detail === 'string' ? errorBody.detail : JSON.stringify(errorBody);
+      const bodyDetail = errorBody.detail;
+      if (typeof bodyDetail === 'string') {
+        message = bodyDetail;
+        detail = bodyDetail;
+      } else if (bodyDetail && typeof bodyDetail === 'object') {
+        const nestedMessage = bodyDetail.last_error || bodyDetail.message || bodyDetail.state;
+        message = typeof nestedMessage === 'string' ? nestedMessage : JSON.stringify(bodyDetail);
+        detail = JSON.stringify(bodyDetail);
+      } else if (typeof errorBody.message === 'string') {
+        message = errorBody.message;
+        detail = errorBody.message;
+      } else {
+        detail = JSON.stringify(errorBody);
+      }
     } catch {
       // Response body is not JSON
     }
