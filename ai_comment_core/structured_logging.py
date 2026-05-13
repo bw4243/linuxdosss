@@ -70,6 +70,65 @@ class LoggerNameProcessor:
         return event_dict
 
 
+class KeywordSafeStdlibLogger:
+    """Small stdlib fallback that accepts structlog-style keyword fields.
+
+    Many modules call ``log.info("event", topic_id=..., component=...)``.
+    The standard ``logging.Logger`` rejects unknown keyword arguments, which
+    makes optional ``structlog`` absence a runtime hazard.  This adapter keeps
+    those call sites working by rendering unknown kwargs as compact key/value
+    suffixes while preserving stdlib kwargs such as ``exc_info``.
+    """
+
+    _STDLIB_KWARGS = {"exc_info", "stack_info", "stacklevel", "extra"}
+
+    def __init__(self, logger: logging.Logger):
+        self._logger = logger
+
+    def _render(self, event: Any, fields: Dict[str, Any]) -> str:
+        message = str(event)
+        if not fields:
+            return message
+        suffix = " ".join(f"{key}={value!r}" for key, value in fields.items())
+        return f"{message} {suffix}"
+
+    def _log(self, level: int, event: Any, *args: Any, **kwargs: Any) -> None:
+        if not self._logger.isEnabledFor(level):
+            return
+        stdlib_kwargs = {
+            key: value for key, value in kwargs.items() if key in self._STDLIB_KWARGS
+        }
+        fields = {
+            key: value for key, value in kwargs.items() if key not in self._STDLIB_KWARGS
+        }
+        self._logger.log(level, self._render(event, fields), *args, **stdlib_kwargs)
+
+    def debug(self, event: Any, *args: Any, **kwargs: Any) -> None:
+        self._log(logging.DEBUG, event, *args, **kwargs)
+
+    def info(self, event: Any, *args: Any, **kwargs: Any) -> None:
+        self._log(logging.INFO, event, *args, **kwargs)
+
+    def warning(self, event: Any, *args: Any, **kwargs: Any) -> None:
+        self._log(logging.WARNING, event, *args, **kwargs)
+
+    def warn(self, event: Any, *args: Any, **kwargs: Any) -> None:
+        self.warning(event, *args, **kwargs)
+
+    def error(self, event: Any, *args: Any, **kwargs: Any) -> None:
+        self._log(logging.ERROR, event, *args, **kwargs)
+
+    def exception(self, event: Any, *args: Any, **kwargs: Any) -> None:
+        kwargs.setdefault("exc_info", True)
+        self._log(logging.ERROR, event, *args, **kwargs)
+
+    def critical(self, event: Any, *args: Any, **kwargs: Any) -> None:
+        self._log(logging.CRITICAL, event, *args, **kwargs)
+
+    def bind(self, **_: Any) -> "KeywordSafeStdlibLogger":
+        return self
+
+
 def setup_structured_logging() -> None:
     """Setup structured logging with JSON output and console fallback."""
     log_level = os.getenv("LOG_LEVEL", "INFO").upper()
@@ -170,7 +229,7 @@ def get_logger(name: str) -> Any:
     if STRUCTLOG_AVAILABLE:
         return structlog.get_logger(name)
     else:
-        return logging.getLogger(name)
+        return KeywordSafeStdlibLogger(logging.getLogger(name))
 
 
 def log_operation_start(operation: str, **kwargs) -> str:
