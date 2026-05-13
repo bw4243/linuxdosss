@@ -1,6 +1,0 @@
-{"file":".trellis/tasks/05-13-ai-reply-review-fixes/prd.md","reason":"Verify implementation satisfies required AC1-AC12 and does not drift into deferred P3 scope."}
-{"file":".trellis/tasks/05-13-ai-reply-review-fixes/plan.md","reason":"Verify phase sequencing and quality gates were followed."}
-{"file":".trellis/spec/backend/quality-guidelines.md","reason":"Quality standards for verifying test coverage and code style."}
-{"file":".trellis/spec/backend/logging-guidelines.md","reason":"Verify trace redaction and logging behavior do not leak sensitive data by default."}
-{"file":".trellis/spec/backend/error-handling.md","reason":"Verify conservative fail-skip strategy is correctly implemented."}
-{"file":".trellis/spec/guides/cross-layer-thinking-guide.md","reason":"Verify GUI/backend integration preserves proper layer boundaries."}
