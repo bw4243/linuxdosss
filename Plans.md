@@ -1,9 +1,9 @@
 # Plans.md
 
-> **当前 active sprint：(none)**
+> **当前 active sprint：Web Admin UI（M12）**
 >
-> 上一个 sprint **GUI 原生内容监控（watch mode）** 已于 2026-05-05 完成并迁入
-> [`Plans.archive.md`](Plans.archive.md#watch-sprint--gui-原生内容监控2026-05-05-完)。
+> 需求基线：`.trellis/tasks/archive/2026-05/05-13-web-admin-ui-requirements/prd.md`；
+> 开发计划 umbrella：`.trellis/tasks/05-13-web-admin-ui-development-plan/`。
 
 ---
 
@@ -104,3 +104,12 @@ watch 子系统的特性约束（不要在后续工作中破坏）：
   - D1 `phase3-multi-user-workspace` — cc:TODO
   - D2 `phase3-multi-site-support` — cc:TODO
   - D3 `phase3-ha-deployment` — cc:TODO
+- **M12 (Web Admin UI) 🚧** — 2026-05-13 规划；
+  umbrella `.trellis/tasks/05-13-web-admin-ui-development-plan/`；基于 Vite + React + TypeScript
+  建设 Web Admin 管理后台，并从第一阶段纳入 PWA shell。
+  - UI-1 `web-admin-ui-foundation-auth-pwa` — cc:TODO；前端工程骨架、认证/RBAC、API client、PWA shell。
+  - UI-2 `web-admin-ui-readonly-dashboard` — cc:TODO；viewer 只读 Dashboard、Watch 状态、日志、规则与命中浏览。
+  - UI-3 `web-admin-ui-operator-workflows` — cc:TODO；operator 监控启停、规则、源、调度、命中处理。
+  - UI-4 `web-admin-ui-admin-intelligence` — cc:TODO；admin 配置、LLM、notifier、users、audit、autotune、recommendations、experiments。
+  - UI-5 `web-admin-ui-message-center` — cc:TODO；InApp 消息、`/me/messages/*`、SSE、未读 badge、Browser Notification。
+  - UI-6 `web-admin-ui-quality-release` — cc:TODO；前端测试、CI/build、发布与回归文档。
