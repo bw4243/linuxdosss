@@ -3,7 +3,7 @@
   "name": "web-admin-ui-operator-workflows",
   "title": "Web Admin UI-3 Operator 核心操作闭环",
   "description": "实现监控启停、规则 CRUD/模板/预览/版本、Sources、Schedule、Hits feedback/skip/repush。",
-  "status": "in_progress",
+  "status": "completed",
   "dev_type": null,
   "scope": "frontend:web_admin_ui:operator",
   "package": null,
