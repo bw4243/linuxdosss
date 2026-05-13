@@ -1,0 +1,100 @@
+import { useState, useEffect, useRef, useCallback } from 'react';
+
+interface UsePollingOptions {
+  enabled?: boolean;
+}
+
+interface UsePollingResult<T> {
+  data: T | null;
+  loading: boolean;
+  error: string | null;
+  refresh: () => void;
+}
+
+/**
+ * Polls a fetcher function at the given interval.
+ * Pauses when the document is hidden (tab inactive).
+ */
+export function usePolling<T>(
+  fetcher: () => Promise<T>,
+  intervalMs: number,
+  options?: UsePollingOptions,
+): UsePollingResult<T> {
+  const [data, setData] = useState<T | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const fetcherRef = useRef(fetcher);
+  const mountedRef = useRef(true);
+
+  fetcherRef.current = fetcher;
+
+  const enabled = options?.enabled !== false;
+
+  const doFetch = useCallback(async () => {
+    try {
+      const result = await fetcherRef.current();
+      if (mountedRef.current) {
+        setData(result);
+        setError(null);
+      }
+    } catch (err) {
+      if (mountedRef.current) {
+        setError(err instanceof Error ? err.message : '请求失败');
+      }
+    } finally {
+      if (mountedRef.current) {
+        setLoading(false);
+      }
+    }
+  }, []);
+
+  const startPolling = useCallback(() => {
+    if (timerRef.current) return;
+    timerRef.current = setInterval(doFetch, intervalMs);
+  }, [doFetch, intervalMs]);
+
+  const stopPolling = useCallback(() => {
+    if (timerRef.current) {
+      clearInterval(timerRef.current);
+      timerRef.current = null;
+    }
+  }, []);
+
+  // Initial fetch + start polling
+  useEffect(() => {
+    mountedRef.current = true;
+
+    if (!enabled) {
+      setLoading(false);
+      return;
+    }
+
+    doFetch();
+    startPolling();
+
+    const handleVisibility = () => {
+      if (document.hidden) {
+        stopPolling();
+      } else {
+        doFetch();
+        startPolling();
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    return () => {
+      mountedRef.current = false;
+      stopPolling();
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [enabled, doFetch, startPolling, stopPolling]);
+
+  const refresh = useCallback(() => {
+    setLoading(true);
+    doFetch();
+  }, [doFetch]);
+
+  return { data, loading, error, refresh };
+}

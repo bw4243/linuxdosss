@@ -4,6 +4,10 @@ import { PermissionGuard } from './auth/PermissionGuard';
 import { LoginPage } from './auth/LoginPage';
 import { AppLayout } from './layout/AppLayout';
 import { DashboardPage } from './pages/DashboardPage';
+import { WatchStatusPage } from './pages/WatchStatusPage';
+import { RulesPage } from './pages/RulesPage';
+import { HitsPage } from './pages/HitsPage';
+import { HitDetailPage } from './pages/HitDetailPage';
 import { NotFoundPage } from './pages/NotFoundPage';
 
 export function App() {
@@ -29,9 +33,10 @@ export function App() {
               <Routes>
                 <Route path="/" element={<Navigate to="/dashboard" replace />} />
                 <Route path="/dashboard" element={<DashboardPage />} />
-                <Route path="/watch" element={<PlaceholderPage title="Watch" />} />
-                <Route path="/rules" element={<PlaceholderPage title="Rules" />} />
-                <Route path="/hits" element={<PlaceholderPage title="Hits" />} />
+                <Route path="/watch" element={<WatchStatusPage />} />
+                <Route path="/rules" element={<RulesPage />} />
+                <Route path="/hits" element={<HitsPage />} />
+                <Route path="/hits/:id" element={<HitDetailPage />} />
                 <Route path="/sources" element={<PlaceholderPage title="Sources" />} />
                 <Route path="/schedule" element={<PlaceholderPage title="Schedule" />} />
                 <Route
