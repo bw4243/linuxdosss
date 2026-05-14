@@ -54,10 +54,10 @@ def list_recommendations(
 ):
     """List rule recommendations."""
     if not _check_enabled(request):
-        return {"items": []}
+        return {"items": [], "enabled": False}
     svc = _get_recommender(request)
     items = svc.list_recommendations(status=status, limit=limit, offset=offset)
-    return {"items": items}
+    return {"items": items, "enabled": True}
 
 
 @router.post("/refresh")

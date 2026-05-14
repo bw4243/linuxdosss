@@ -16,7 +16,11 @@ from fastapi.responses import StreamingResponse
 
 from ..auth.dependencies import get_current_user
 from ..auth.models import User
-from ..auth.tokens import decode_token
+from ..auth.tokens import (
+    create_message_stream_token,
+    decode_message_stream_token,
+    decode_token,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -43,6 +47,19 @@ def unread_count(request: Request, user: User = Depends(get_current_user)):
     svc = request.app.state.messages
     count = svc.unread_count(user.username)
     return {"count": count}
+
+
+@router.post("/stream-token")
+def create_stream_token(request: Request, user: User = Depends(get_current_user)):
+    """Issue a short-lived, scoped token for EventSource connections."""
+    config = request.app.state.config
+    token = create_message_stream_token(
+        user.username,
+        user.role.value,
+        config.secret_key,
+        expire_seconds=60,
+    )
+    return {"token": token, "expires_in": 60}
 
 
 @router.post("/{message_id}/read")
@@ -77,8 +94,8 @@ def _authenticate_sse(request: Request) -> Optional[str]:
     """Authenticate SSE connection via Authorization header, cookie, or query param.
 
     EventSource cannot set custom headers, so we support:
-    1. Authorization: Bearer <token> (for custom EventSource wrappers)
-    2. ?token=<jwt> query parameter
+    1. Authorization: Bearer <access-token> (for custom EventSource wrappers)
+    2. ?token=<short-lived-stream-token> query parameter
     3. access_token cookie (if set by frontend)
     """
     config = request.app.state.config
@@ -95,7 +112,7 @@ def _authenticate_sse(request: Request) -> Optional[str]:
     # Try query param
     token = request.query_params.get("token")
     if token:
-        payload = decode_token(token, secret)
+        payload = decode_message_stream_token(token, secret)
         if payload:
             return payload["sub"]
 
@@ -113,7 +130,7 @@ def _authenticate_sse(request: Request) -> Optional[str]:
 async def message_stream(request: Request):
     """SSE endpoint for real-time message notifications.
 
-    Authenticates via query param ?token=<jwt> or cookie.
+    Authenticates via Authorization header, short-lived query token, or cookie.
     Sends 'message' events for new messages and 'ping' keepalives every 30s.
     """
     username = _authenticate_sse(request)

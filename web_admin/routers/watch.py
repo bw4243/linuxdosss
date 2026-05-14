@@ -129,13 +129,16 @@ class SourceResponse(BaseModel):
 
 
 class HitResponse(BaseModel):
+    id: int
     rule_name: str
     topic_id: int
+    source_key: str
     title: str
     first_seen_at: str
     last_seen_at: str
     status: str
     score: float
+    judge_status: Optional[str] = None
 
 
 class RunResponse(BaseModel):
@@ -1306,4 +1309,3 @@ def import_rules(body: ImportRequest, request: Request, user: User = Depends(_wr
     for rule in parsed:
         store.upsert_rule(rule)
     return {"imported": len(parsed)}
-

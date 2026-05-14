@@ -10,6 +10,7 @@ from datetime import datetime, timedelta, timezone
 import jwt
 
 _ALGORITHM = "HS256"
+_MESSAGE_STREAM_TOKEN_TYPE = "messages_stream"
 
 
 def create_access_token(
@@ -59,6 +60,38 @@ def decode_token(token: str, secret_key: str) -> dict | None:
         return payload
     except (jwt.ExpiredSignatureError, jwt.InvalidTokenError):
         return None
+
+
+def create_message_stream_token(
+    username: str,
+    role: str,
+    secret_key: str,
+    expire_seconds: int = 60,
+) -> str:
+    """Create a short-lived JWT for EventSource message streams.
+
+    Access tokens must not be placed in EventSource URLs because query strings
+    can be persisted by access logs and browser history. The stream token is
+    intentionally scoped and short-lived; it is only used to establish the SSE
+    connection.
+    """
+    now = datetime.now(timezone.utc)
+    payload = {
+        "sub": username,
+        "role": role,
+        "typ": _MESSAGE_STREAM_TOKEN_TYPE,
+        "iat": int(now.timestamp()),
+        "exp": now + timedelta(seconds=expire_seconds),
+    }
+    return jwt.encode(payload, secret_key, algorithm=_ALGORITHM)
+
+
+def decode_message_stream_token(token: str, secret_key: str) -> dict | None:
+    """Decode a scoped message-stream token."""
+    payload = decode_token(token, secret_key)
+    if payload is None or payload.get("typ") != _MESSAGE_STREAM_TOKEN_TYPE:
+        return None
+    return payload
 
 
 def create_refresh_token_raw() -> tuple[str, str]:

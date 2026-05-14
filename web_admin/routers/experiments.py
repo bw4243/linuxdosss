@@ -58,10 +58,10 @@ def list_summaries(
     user: User = Depends(_viewer_dep),
 ):
     if not _check_enabled(request):
-        return {"items": []}
+        return {"items": [], "enabled": False}
     service = _get_service(request)
     items = service.list_summaries(status=status, rule_name=rule_name)
-    return {"items": [_summary_dict(s) for s in items]}
+    return {"items": [_summary_dict(s) for s in items], "enabled": True}
 
 
 @router.get("/{exp_id}/summary")
@@ -115,10 +115,10 @@ def list_experiments(
     user: User = Depends(_viewer_dep),
 ):
     if not _check_enabled(request):
-        return {"items": []}
+        return {"items": [], "enabled": False}
     service = _get_service(request)
     items = service.list(status=status, rule_name=rule_name)
-    return {"items": [_record_dict(r) for r in items]}
+    return {"items": [_record_dict(r) for r in items], "enabled": True}
 
 
 @router.get("/{exp_id}")

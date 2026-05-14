@@ -33,6 +33,24 @@ from .services.runtime_settings import build_runtime_settings
 from .services.settings import SettingsService
 
 
+class InAppNotifyChannel:
+    """Notifier channel that marks Web Admin in-app delivery as successful.
+
+    The actual DB write/SSE broadcast happens in ``push_log_hook`` after
+    ``PushStrategy`` has paired the notifier outcome with concrete hit IDs.
+    Keeping this channel no-op avoids coupling ``content_watch`` to Web Admin
+    while still allowing in-app notifications to work without webhook/email/IM.
+    """
+
+    name = "inapp"
+
+    def is_available(self) -> bool:
+        return True
+
+    def send(self, payload) -> None:  # noqa: ANN001 - matches NotifyChannel protocol
+        return None
+
+
 def create_app(config: WebAdminConfig | None = None) -> FastAPI:
     """Create and configure the FastAPI application."""
     if config is None:
@@ -84,6 +102,7 @@ def create_app(config: WebAdminConfig | None = None) -> FastAPI:
             push_log_hook=lambda **kw: _push_log_and_message(
                 push_log, messages_service, sse_broadcaster, **kw
             ),
+            extra_notify_channels_factory=lambda: [InAppNotifyChannel()],
             audit_hook=lambda **kw: audit_log.record(
                 user=kw.pop("user", None),
                 role=kw.pop("role", None),
@@ -131,36 +150,23 @@ def _push_log_and_message(
     **kw,
 ) -> None:
     """Record push log AND create an in-app message on successful delivery."""
-    import asyncio as _asyncio
-
     push_log.record(**kw)
     # Only create in-app message for delivered hits (not test pushes or failures)
     if kw.get("status") == "delivered" and kw.get("hit_id") is not None:
         title = kw.get("payload_title") or "新命中"
         hit_id = kw.get("hit_id")
         link = f"/hits/{hit_id}" if hit_id else None
-        msg_id = messages_service.create_message(
+        if link and messages_service.has_message_for_link(link):
+            return
+        body = f"命中已推送 (channel: {kw.get('channel', 'unknown')})"
+        messages = messages_service.create_broadcast_messages(
             title=title,
-            body=f"命中已推送 (channel: {kw.get('channel', 'unknown')})",
+            body=body,
             category="hit",
             link=link,
-            user=None,  # broadcast to all users
         )
-        if msg_id:
-            data = {
-                "id": msg_id,
-                "title": title,
-                "body": f"命中已推送 (channel: {kw.get('channel', 'unknown')})",
-                "category": "hit",
-                "link": link,
-            }
-            # Best-effort async broadcast — fire and forget
-            try:
-                loop = _asyncio.get_running_loop()
-                loop.create_task(sse_broadcaster.broadcast(None, data))
-            except RuntimeError:
-                # No running event loop (e.g. in sync context) — skip SSE
-                pass
+        for username, data in messages.items():
+            sse_broadcaster.publish(username, data)
 
 
 # Paths that are handled by backend routers and must NOT be served as SPA.

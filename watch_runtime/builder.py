@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime, timedelta, timezone
-from typing import Any, Callable, Optional, TypedDict
+from typing import Any, Callable, Optional, Sequence, TypedDict
 
 from content_watch.store import WatchStore
 
@@ -68,6 +68,7 @@ def build_watch_runtime(
     telemetry_hook: Optional[Callable[..., None]] = None,
     push_log_hook: Optional[Callable[..., None]] = None,
     audit_hook: Optional[Callable[..., None]] = None,
+    extra_notify_channels: Sequence[Any] = (),
 ) -> dict:
     """Build the full watch runtime component dict.
 
@@ -138,7 +139,10 @@ def build_watch_runtime(
         )
 
     dedup = Deduplicator(watch_settings)
-    notifier = Notifier(build_channels_from_settings(settings.publisher))
+    notifier = Notifier([
+        *build_channels_from_settings(settings.publisher),
+        *extra_notify_channels,
+    ])
 
     semantic_judge = None
     if enable_semantic_judge:

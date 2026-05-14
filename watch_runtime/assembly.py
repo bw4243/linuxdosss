@@ -65,6 +65,9 @@ class WatchRuntimeConfig:
         enable_semantic_judge: Set to ``False`` in minimal environments
             (e.g. unit tests, trimmed-down Web Admin containers) to
             skip LLM judge wiring.
+        extra_notify_channels_factory: Optional factory for caller-owned
+            notification channels. Web Admin uses this to add an in-app
+            channel without making ``content_watch`` depend on Web Admin.
     """
 
     db_path: str
@@ -80,6 +83,7 @@ class WatchRuntimeConfig:
     telemetry_hook: Optional[Callable[..., None]] = None
     push_log_hook: Optional[Callable[..., None]] = None
     audit_hook: Optional[Callable[..., None]] = None
+    extra_notify_channels_factory: Optional[Callable[[], list[Any]]] = None
     judge_system_prompt: Optional[str] = None
     judge_user_prompt_template: Optional[str] = None
 
@@ -192,6 +196,7 @@ class WatchRuntimeAssembly:
                 telemetry_hook=self._config.telemetry_hook,
                 push_log_hook=self._config.push_log_hook,
                 audit_hook=self._config.audit_hook,
+                extra_notify_channels=self._extra_notify_channels(),
             )
         except Exception as exc:  # noqa: BLE001
             self._last_error = f"内容监控运行时初始化失败：{exc}"
@@ -437,7 +442,10 @@ class WatchRuntimeAssembly:
         if callable(updater):
             updater(watch_settings)
 
-        channels = self._build_notifier_channels(settings)
+        channels = [
+            *self._build_notifier_channels(settings),
+            *self._extra_notify_channels(),
+        ]
         notifier = runtime.get("notifier")
         channel_updater = getattr(notifier, "update_channels", None)
         if callable(channel_updater):
@@ -460,6 +468,12 @@ class WatchRuntimeAssembly:
         from content_watch.notifier import build_channels_from_settings
 
         return build_channels_from_settings(settings.publisher)
+
+    def _extra_notify_channels(self) -> list[Any]:
+        factory = self._config.extra_notify_channels_factory
+        if factory is None:
+            return []
+        return list(factory())
 
     def _update_semantic_judge(self, runtime: dict, settings: Any) -> None:
         if not self._config.enable_semantic_judge:

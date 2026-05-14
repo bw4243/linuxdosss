@@ -1381,13 +1381,16 @@ class WatchStore:
         with self._lock:
             rows = self._conn.execute(
                 """
-                SELECT r.name AS rule_name,
+                SELECT h.id AS id,
+                       r.name AS rule_name,
                        i.topic_id,
+                       i.source_key,
                        i.title,
                        h.first_seen_at,
                        h.last_seen_at,
                        h.status,
-                       h.score
+                       h.score,
+                       h.judge_status
                   FROM watch_hits h
                   JOIN watch_items i ON i.id = h.item_id
                   JOIN watch_rules r ON r.rule_hash = h.rule_id
@@ -1399,12 +1402,15 @@ class WatchStore:
         return [
             {
                 "rule_name": row["rule_name"],
+                "id": int(row["id"]),
                 "topic_id": int(row["topic_id"]),
+                "source_key": str(row["source_key"]),
                 "title": str(row["title"]),
                 "first_seen_at": str(row["first_seen_at"]),
                 "last_seen_at": str(row["last_seen_at"]),
                 "status": str(row["status"]),
                 "score": float(row["score"]) if row["score"] is not None else 0.0,
+                "judge_status": None if row["judge_status"] is None else str(row["judge_status"]),
             }
             for row in rows
         ]

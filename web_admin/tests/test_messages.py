@@ -1,0 +1,163 @@
+"""Tests for UI-5 in-app messages and SSE auth."""
+
+from __future__ import annotations
+
+import os
+import sqlite3
+
+import pytest
+from fastapi.testclient import TestClient
+
+from web_admin.app import _push_log_and_message, create_app
+from web_admin.auth.models import Role
+from web_admin.auth.service import create_user
+from web_admin.auth.tokens import decode_message_stream_token
+from web_admin.config import WebAdminConfig
+from web_admin.services.messages import InAppMessageService, SSEBroadcaster
+from web_admin.services.push_log import PushLog
+from content_watch.notifier import NotifyPayload
+
+
+@pytest.fixture
+def client(tmp_path):
+    config = WebAdminConfig(
+        db_path=str(tmp_path / "test.db"),
+        secret_key="test-secret-key-for-messages-32",
+        dev_mode=True,
+        migrations_dir=str(
+            os.path.join(os.path.dirname(__file__), "..", "..", "ai_comment_core", "migrations")
+        ),
+        watch_profile_path=str(tmp_path / "watch_profile.json"),
+        watch_sources_path=str(tmp_path / "watch_sources.json"),
+    )
+    app = create_app(config)
+    with TestClient(app) as c:
+        yield c
+
+
+def _login(client: TestClient, username: str, password: str = "pass123") -> str:
+    resp = client.post("/auth/login", json={"username": username, "password": password})
+    assert resp.status_code == 200
+    return resp.json()["access_token"]
+
+
+def _auth(token: str) -> dict[str, str]:
+    return {"Authorization": f"Bearer {token}"}
+
+
+def test_broadcast_messages_have_per_user_read_and_delete_state(client):
+    config = client.app.state.config
+    create_user(config.db_path, "op1", "pass123", Role.operator)
+    create_user(config.db_path, "op2", "pass123", Role.operator)
+    token1 = _login(client, "op1")
+    token2 = _login(client, "op2")
+
+    created = client.app.state.messages.create_broadcast_messages(
+        title="命中 A",
+        body="body",
+        category="hit",
+        link="/hits/1",
+    )
+
+    assert {"admin", "op1", "op2"}.issubset(created)
+
+    op1_messages = client.get("/me/messages", headers=_auth(token1)).json()
+    op2_messages = client.get("/me/messages", headers=_auth(token2)).json()
+    assert len(op1_messages) == 1
+    assert len(op2_messages) == 1
+    assert op1_messages[0]["id"] != op2_messages[0]["id"]
+
+    resp = client.post(f"/me/messages/{op1_messages[0]['id']}/read", headers=_auth(token1))
+    assert resp.status_code == 200
+    assert client.get("/me/messages/unread-count", headers=_auth(token1)).json()["count"] == 0
+    assert client.get("/me/messages/unread-count", headers=_auth(token2)).json()["count"] == 1
+
+    resp = client.delete(f"/me/messages/{op1_messages[0]['id']}", headers=_auth(token1))
+    assert resp.status_code == 200
+    assert client.get("/me/messages", headers=_auth(token1)).json() == []
+    assert len(client.get("/me/messages", headers=_auth(token2)).json()) == 1
+
+
+def test_legacy_null_user_broadcast_is_materialized_before_mutation(client):
+    config = client.app.state.config
+    create_user(config.db_path, "op1", "pass123", Role.operator)
+    create_user(config.db_path, "op2", "pass123", Role.operator)
+    token1 = _login(client, "op1")
+    token2 = _login(client, "op2")
+
+    message_id = client.app.state.messages.create_message(
+        title="legacy",
+        body="legacy body",
+        category="system",
+        user=None,
+    )
+
+    resp = client.post(f"/me/messages/{message_id}/read", headers=_auth(token1))
+    assert resp.status_code == 200
+
+    op1_messages = client.get("/me/messages", headers=_auth(token1)).json()
+    op2_messages = client.get("/me/messages", headers=_auth(token2)).json()
+    assert op1_messages[0]["is_read"] is True
+    assert op2_messages[0]["is_read"] is False
+    assert op2_messages[0]["id"] != message_id
+
+
+def test_push_hook_deduplicates_inapp_message_per_hit(client):
+    config = client.app.state.config
+    create_user(config.db_path, "op1", "pass123", Role.operator)
+    messages = InAppMessageService(config.db_path)
+    push_log = PushLog(config.db_path)
+    broadcaster = SSEBroadcaster()
+
+    for channel in ("webhook", "email"):
+        _push_log_and_message(
+            push_log,
+            messages,
+            broadcaster,
+            hit_id=42,
+            channel=channel,
+            status="delivered",
+            attempts=1,
+            error=None,
+            payload_title="same hit",
+        )
+
+    conn = sqlite3.connect(config.db_path)
+    try:
+        message_count = conn.execute(
+            "SELECT COUNT(*) FROM web_admin_inapp_messages WHERE link = '/hits/42'"
+        ).fetchone()[0]
+        push_count = conn.execute("SELECT COUNT(*) FROM web_admin_push_log").fetchone()[0]
+    finally:
+        conn.close()
+
+    assert message_count == 2  # seeded admin + op1, not duplicated per channel
+    assert push_count == 2
+
+
+def test_web_admin_runtime_has_inapp_channel_without_external_notifier(client):
+    runtime = client.app.state.watch_assembly.runtime()
+    notifier = runtime["notifier"]
+
+    result = notifier.notify(
+        NotifyPayload(title="in-app only", body="body"),
+        channel_filter={"inapp"},
+    )
+
+    assert result.delivered_count == 1
+
+
+def test_stream_token_is_short_lived_and_access_token_query_is_rejected(client):
+    access_token = _login(client, "admin", "admin123")
+
+    resp = client.post("/me/messages/stream-token", headers=_auth(access_token))
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["expires_in"] == 60
+    payload = decode_message_stream_token(body["token"], client.app.state.config.secret_key)
+    assert payload is not None
+    assert payload["sub"] == "admin"
+
+    # EventSource URLs must not carry the normal access token.
+    rejected = client.get(f"/me/messages/stream?token={access_token}")
+    assert rejected.status_code == 401

@@ -39,9 +39,9 @@ def list_suggestions(
     service = _get_service(request)
     enabled = service._get_setting("WATCH_AUTOTUNE_ENABLED")
     if not enabled:
-        return {"items": []}
+        return {"items": [], "enabled": False}
     items = service.list_suggestions(rule_name=rule, status=status)
-    return {"items": [_suggestion_dict(s) for s in items]}
+    return {"items": [_suggestion_dict(s) for s in items], "enabled": True}
 
 
 @router.post("/generate")
@@ -54,12 +54,12 @@ def generate_suggestions(
     service = _get_service(request)
     enabled = service._get_setting("WATCH_AUTOTUNE_ENABLED")
     if not enabled:
-        return {"items": [], "count": 0}
+        return {"items": [], "count": 0, "enabled": False}
     try:
         items = service.generate_suggestions(rule_name=rule)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
-    return {"items": [_suggestion_dict(s) for s in items], "count": len(items)}
+    return {"items": [_suggestion_dict(s) for s in items], "count": len(items), "enabled": True}
 
 
 @router.post("/suggestions/{suggestion_id}/apply")

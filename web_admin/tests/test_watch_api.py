@@ -349,13 +349,16 @@ class TestHitHistory:
     def test_list_hits(self, client, viewer_token, mock_assembly):
         mock_assembly.store().list_recent_hits_with_details.return_value = [
             {
+                "id": 7,
                 "rule_name": "my-rule",
                 "topic_id": 42,
+                "source_key": "latest",
                 "title": "Test Topic",
                 "first_seen_at": "2026-01-01T10:00:00+00:00",
                 "last_seen_at": "2026-01-01T11:00:00+00:00",
                 "status": "notified",
                 "score": 3.5,
+                "judge_status": "approved",
             }
         ]
 
@@ -364,9 +367,12 @@ class TestHitHistory:
         data = resp.json()
         assert len(data) == 1
         assert data[0]["rule_name"] == "my-rule"
+        assert data[0]["id"] == 7
         assert data[0]["topic_id"] == 42
+        assert data[0]["source_key"] == "latest"
         assert data[0]["title"] == "Test Topic"
         assert data[0]["score"] == 3.5
+        assert data[0]["judge_status"] == "approved"
 
     def test_list_hits_unauthenticated(self, client):
         resp = client.get("/watch/hits")
