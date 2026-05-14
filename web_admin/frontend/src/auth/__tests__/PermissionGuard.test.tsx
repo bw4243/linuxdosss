@@ -12,7 +12,7 @@ vi.mock('../AuthProvider', () => ({
 // Helper to render PermissionGuard within a router
 function renderGuard(minRole?: 'viewer' | 'operator' | 'admin') {
   return render(
-    <MemoryRouter initialEntries={['/protected']}>
+    <MemoryRouter initialEntries={['/protected']} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
       <PermissionGuard minRole={minRole}>
         <div data-testid="protected-content">Secret Content</div>
       </PermissionGuard>

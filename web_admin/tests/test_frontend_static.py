@@ -66,7 +66,7 @@ def test_frontend_serves_pwa_root_assets(frontend_client):
 
 def test_frontend_spa_fallback_keeps_exact_watch_and_admin_pages(frontend_client):
     """Exact SPA pages are allowed even though /watch/* and /admin/* are APIs."""
-    for path in ("/", "/dashboard", "/watch", "/admin"):
+    for path in ("/", "/dashboard", "/watch", "/admin", "/admin/settings"):
         resp = frontend_client.get(path, headers={"accept": "text/html"})
         assert resp.status_code == 200
         assert "<div id=\"root\">" in resp.text
@@ -74,6 +74,13 @@ def test_frontend_spa_fallback_keeps_exact_watch_and_admin_pages(frontend_client
 
 def test_frontend_spa_fallback_does_not_mask_backend_paths(frontend_client):
     """Backend API paths must not fall back to index.html."""
+    admin_settings = frontend_client.get(
+        "/admin/settings",
+        headers={"accept": "application/json"},
+    )
+    assert admin_settings.status_code == 401
+    assert "<div id=\"root\">" not in admin_settings.text
+
     watch_status = frontend_client.get("/watch/status", headers={"accept": "text/html"})
     assert watch_status.status_code == 401
     assert "<div id=\"root\">" not in watch_status.text

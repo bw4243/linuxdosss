@@ -184,6 +184,15 @@ _BACKEND_PATH_PREFIXES = (
     "/me/",
 )
 _BACKEND_EXACT_PATHS = {"/auth", "/health", "/metrics"}
+_ADMIN_SPA_PATHS = {
+    "/admin/settings",
+    "/admin/notifier",
+    "/admin/llm",
+    "/admin/audit",
+    "/admin/autotune",
+    "/admin/recommendations",
+    "/admin/experiments",
+}
 
 
 def _frontend_dist_path() -> Path:
@@ -242,6 +251,22 @@ def _mount_frontend(app: FastAPI) -> None:
     icons_dir = frontend_dist / "icons"
     if icons_dir.is_dir():
         app.mount("/icons", StaticFiles(directory=str(icons_dir)), name="frontend-icons")
+
+    @app.middleware("http")
+    async def _spa_navigation_for_admin_pages(request: Request, call_next):
+        """Serve the SPA for browser navigations to admin UI paths.
+
+        Some admin UI routes intentionally share path names with backend API
+        endpoints (for example ``/admin/settings``). A direct browser
+        navigation sends an HTML Accept header and must bootstrap React instead
+        of hitting the JSON API route; fetch/XHR calls keep using the API.
+        """
+        if request.method == "GET" and request.url.path in _ADMIN_SPA_PATHS:
+            accept = request.headers.get("accept", "")
+            accepts_html = "text/html" in accept or "application/xhtml+xml" in accept
+            if index_html.is_file() and accepts_html:
+                return FileResponse(index_html, media_type="text/html")
+        return await call_next(request)
 
     # SPA history fallback via 404 exception handler.
     # This ensures dynamically-added routes (e.g. in tests) are not shadowed.

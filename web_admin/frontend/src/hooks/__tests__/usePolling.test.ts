@@ -1,12 +1,8 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
 import { renderHook, waitFor, act } from '@testing-library/react';
 import { usePolling } from '../usePolling';
 
 describe('usePolling', () => {
-  beforeEach(() => {
-    vi.useFakeTimers();
-  });
-
   afterEach(() => {
     vi.useRealTimers();
     vi.restoreAllMocks();
@@ -15,9 +11,10 @@ describe('usePolling', () => {
   it('calls fetcher on mount', async () => {
     const fetcher = vi.fn().mockResolvedValue({ count: 42 });
 
-    renderHook(() => usePolling(fetcher, 5000));
+    const { result } = renderHook(() => usePolling(fetcher, 5000));
 
     expect(fetcher).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(result.current.loading).toBe(false));
   });
 
   it('sets data from fetcher result', async () => {
@@ -45,29 +42,27 @@ describe('usePolling', () => {
   });
 
   it('polls at the specified interval', async () => {
+    vi.useFakeTimers();
     const fetcher = vi.fn().mockResolvedValue('data');
 
     renderHook(() => usePolling(fetcher, 3000));
-
-    // Initial call
     expect(fetcher).toHaveBeenCalledTimes(1);
 
-    // Advance past one interval
     await act(async () => {
       vi.advanceTimersByTime(3000);
+      await Promise.resolve();
     });
-
     expect(fetcher).toHaveBeenCalledTimes(2);
 
-    // Advance past another interval
     await act(async () => {
       vi.advanceTimersByTime(3000);
+      await Promise.resolve();
     });
-
     expect(fetcher).toHaveBeenCalledTimes(3);
   });
 
   it('does not poll when enabled is false', async () => {
+    vi.useFakeTimers();
     const fetcher = vi.fn().mockResolvedValue('data');
 
     const { result } = renderHook(() =>
@@ -80,14 +75,12 @@ describe('usePolling', () => {
     await act(async () => {
       vi.advanceTimersByTime(10000);
     });
-
     expect(fetcher).not.toHaveBeenCalled();
   });
 
-  it('pauses polling when document is hidden', async () => {
+  it('uses the hidden interval when document is hidden', async () => {
+    vi.useFakeTimers();
     const fetcher = vi.fn().mockResolvedValue('data');
-
-    // Start with document visible
     Object.defineProperty(document, 'hidden', {
       value: false,
       writable: true,
@@ -95,32 +88,26 @@ describe('usePolling', () => {
     });
 
     renderHook(() => usePolling(fetcher, 5000));
-
-    // Initial call
     expect(fetcher).toHaveBeenCalledTimes(1);
 
-    // Simulate tab becoming hidden
     Object.defineProperty(document, 'hidden', { value: true, configurable: true });
-    document.dispatchEvent(new Event('visibilitychange'));
+    act(() => document.dispatchEvent(new Event('visibilitychange')));
 
-    // The visibility handler restarts polling with hiddenInterval
-    // but does NOT call doFetch when hidden
-    const callsAfterHide = fetcher.mock.calls.length;
-
-    // Advance by normal interval — should NOT trigger at normal rate
     await act(async () => {
       vi.advanceTimersByTime(5000);
+      await Promise.resolve();
     });
+    expect(fetcher).toHaveBeenCalledTimes(1);
 
-    // When hidden, interval is hiddenIntervalMs (max(5000*6, 60000) = 60000)
-    // So after 5s, no new call should happen from the hidden interval
-    // (the visibility handler itself may have triggered one fetch when going visible)
-    expect(fetcher.mock.calls.length).toBeLessThanOrEqual(callsAfterHide + 1);
+    await act(async () => {
+      vi.advanceTimersByTime(55000);
+      await Promise.resolve();
+    });
+    expect(fetcher).toHaveBeenCalledTimes(2);
   });
 
   it('resumes polling when document becomes visible again', async () => {
     const fetcher = vi.fn().mockResolvedValue('data');
-
     Object.defineProperty(document, 'hidden', {
       value: false,
       writable: true,
@@ -128,19 +115,14 @@ describe('usePolling', () => {
     });
 
     renderHook(() => usePolling(fetcher, 5000));
-
     expect(fetcher).toHaveBeenCalledTimes(1);
 
-    // Go hidden
     Object.defineProperty(document, 'hidden', { value: true, configurable: true });
-    document.dispatchEvent(new Event('visibilitychange'));
-
-    // Come back visible — should trigger immediate fetch
+    act(() => document.dispatchEvent(new Event('visibilitychange')));
     Object.defineProperty(document, 'hidden', { value: false, configurable: true });
-    document.dispatchEvent(new Event('visibilitychange'));
+    act(() => document.dispatchEvent(new Event('visibilitychange')));
 
     await waitFor(() => {
-      // At least one additional fetch after becoming visible
       expect(fetcher.mock.calls.length).toBeGreaterThanOrEqual(2);
     });
   });
@@ -149,17 +131,14 @@ describe('usePolling', () => {
     const fetcher = vi.fn().mockResolvedValue('data');
 
     const { result } = renderHook(() => usePolling(fetcher, 5000));
-
-    await waitFor(() => {
-      expect(result.current.loading).toBe(false);
-    });
+    await waitFor(() => expect(result.current.loading).toBe(false));
 
     const callsBefore = fetcher.mock.calls.length;
-
     act(() => {
       result.current.refresh();
     });
 
     expect(fetcher.mock.calls.length).toBe(callsBefore + 1);
+    await waitFor(() => expect(result.current.loading).toBe(false));
   });
 });

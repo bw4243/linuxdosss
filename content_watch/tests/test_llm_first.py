@@ -139,7 +139,7 @@ class TestSemanticJudgeLLMFirst:
         content = self._make_content()
         score = ItemScore(total_score=0.0, matched_rules=(), reasons=(), blocked_by=None)
 
-        result = asyncio.get_event_loop().run_until_complete(
+        result = asyncio.run(
             judge.batch_judge(
                 [(item, content, score)],
                 fail_closed=True,
@@ -159,7 +159,7 @@ class TestSemanticJudgeLLMFirst:
         content = self._make_content()
         score = ItemScore(total_score=0.0, matched_rules=(), reasons=(), blocked_by=None)
 
-        result = asyncio.get_event_loop().run_until_complete(
+        result = asyncio.run(
             judge.batch_judge([(item, content, score)])
         )
 
@@ -180,7 +180,7 @@ class TestSemanticJudgeLLMFirst:
             {"topic_id": 1, "is_relevant": True, "confidence": 0.9, "reason": "good deal"}
         ]
         with patch.object(judge, "_batch_request_json", return_value=(mock_response, MagicMock())) as mock_req:
-            result = asyncio.get_event_loop().run_until_complete(
+            result = asyncio.run(
                 judge.batch_judge(
                     [(item, content, score)],
                     prompt_override="Custom prompt: {count} items\n{items_text}",
@@ -197,7 +197,7 @@ class TestSemanticJudgeLLMFirst:
         item = self._make_item()
         score = ItemScore(total_score=0.0, matched_rules=(), reasons=(), blocked_by=None)
 
-        result = asyncio.get_event_loop().run_until_complete(
+        result = asyncio.run(
             judge.batch_judge(
                 [(item, None, score)],
                 fail_closed=True,
@@ -218,7 +218,7 @@ class TestSemanticJudgeLLMFirst:
         # Mock the internal method to return a dict (non-array)
         mock_response = {"error": "something went wrong"}
         with patch.object(judge, "_batch_request_json", return_value=(mock_response, MagicMock())) as mock_req:
-            result = asyncio.get_event_loop().run_until_complete(
+            result = asyncio.run(
                 judge.batch_judge(
                     [(item, content, score)],
                     fail_closed=True,

@@ -63,7 +63,7 @@ export function Sidebar({ collapsed, onToggle }: SidebarProps) {
   const visibleItems = navItems.filter((item) => hasMinRole(user.role, item.minRole));
 
   return (
-    <aside className={`sidebar ${collapsed ? 'sidebar--collapsed' : ''}`}>
+    <aside className={`sidebar ${collapsed ? 'sidebar--collapsed' : ''}`} data-testid="sidebar">
       <div className="sidebar__header">
         <button
           className="sidebar__toggle"
@@ -116,7 +116,7 @@ export function Sidebar({ collapsed, onToggle }: SidebarProps) {
             <span className="sidebar__role">{user.role}</span>
           </div>
         )}
-        <button className="sidebar__logout" onClick={logout} title="退出登录">
+        <button className="sidebar__logout" onClick={logout} title="退出登录" data-testid="logout-button">
           {collapsed ? '🚪' : '退出登录'}
         </button>
       </div>

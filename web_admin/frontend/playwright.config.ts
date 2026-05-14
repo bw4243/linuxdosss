@@ -6,9 +6,9 @@ export default defineConfig({
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 2 : 0,
   workers: process.env.CI ? 1 : undefined,
-  reporter: 'html',
+  reporter: process.env.CI ? 'list' : 'html',
   use: {
-    baseURL: 'http://localhost:8100',
+    baseURL: 'http://127.0.0.1:8100',
     trace: 'on-first-retry',
   },
   projects: [
@@ -17,10 +17,11 @@ export default defineConfig({
       use: { ...devices['Desktop Chrome'] },
     },
   ],
-  /* Start the FastAPI backend before running E2E tests */
-  // webServer: {
-  //   command: 'WEB_ADMIN_DEV_MODE=1 WEB_ADMIN_SECRET_KEY=dev-secret python -m web_admin.main',
-  //   url: 'http://localhost:8100/health',
-  //   reuseExistingServer: !process.env.CI,
-  // },
+  webServer: {
+    command:
+      'mkdir -p /tmp/linuxdosss-e2e && rm -f /tmp/linuxdosss-e2e/web_admin.db /tmp/linuxdosss-e2e/watch_profile.json /tmp/linuxdosss-e2e/watch_sources.json && cd ../.. && WEB_ADMIN_DEV_MODE=1 WEB_ADMIN_REFRESH_ENABLED=True WEB_ADMIN_SECRET_KEY=dev-secret-key-for-e2e-1234567890 WEB_ADMIN_DB_PATH=/tmp/linuxdosss-e2e/web_admin.db WEB_ADMIN_WATCH_PROFILE_PATH=/tmp/linuxdosss-e2e/watch_profile.json WEB_ADMIN_WATCH_SOURCES_PATH=/tmp/linuxdosss-e2e/watch_sources.json python3 -m web_admin.main',
+    url: 'http://127.0.0.1:8100/health',
+    reuseExistingServer: !process.env.CI,
+    timeout: 120_000,
+  },
 });

@@ -238,7 +238,7 @@ Web Admin 前端是一个 Vite + React + TypeScript SPA，位于 `web_admin/fron
 
 ```bash
 cd web_admin/frontend
-npm install
+npm ci
 npm run dev          # Vite dev server (port 5173, proxy → 8100)
 ```
 
@@ -265,7 +265,7 @@ FastAPI 在生产模式下直接挂载 `frontend/dist/` 为静态文件，无需
 ```bash
 cd web_admin/frontend
 npm run test         # Vitest 单元测试
-npm run test:e2e     # Playwright E2E（需后端运行）
+npm run test:e2e     # Playwright E2E（自动启动后端；需先 npm run build）
 ```
 
 ### 质量门禁
@@ -273,11 +273,11 @@ npm run test:e2e     # Playwright E2E（需后端运行）
 ```bash
 npm run typecheck    # TypeScript 严格模式
 npm run lint         # ESLint（零 warning）
-npm run test         # 单元测试
+npm run test         # 单元/组件测试
 npm run build        # 生产构建
 ```
 
-详细文档见 [`web_admin/frontend/README.md`](./frontend/README.md)。
+详细文档见 [`web_admin/frontend/README.md`](./frontend/README.md)，发布验收见 [`web_admin/frontend/RELEASE_CHECKLIST.md`](./frontend/RELEASE_CHECKLIST.md)。CI 工作流位于 `.github/workflows/web-admin-ui.yml`。
 
 ## 测试
 

@@ -24,7 +24,7 @@
 - [ ] `manifest.json` 可访问，包含正确的 name、icons、start_url
 - [ ] Service Worker 注册成功
 - [ ] 静态资源被 SW 缓存（shell assets）
-- [ ] API 路径不被缓存（/auth/*, /watch/*, /admin/*）
+- [ ] API 路径不被缓存（/api/*, /auth/*, /watch/*, /admin/*, /me/*, /health, /metrics）
 - [ ] 离线时显示 offline.html 页面
 - [ ] 应用可安装（浏览器显示安装提示）
 
@@ -61,11 +61,13 @@
 - [ ] `npm run build` — 无错误，产物生成到 dist/
 - [ ] `npm run lint` — 无 warning
 - [ ] `npm run typecheck` — 无类型错误
-- [ ] `npm run test` — 单元测试全部通过
-- [ ] 后端测试：`pytest web_admin/tests/ -q` 通过
+- [ ] `npm run test` — 单元/组件测试全部通过
+- [ ] `npm run test:e2e` — Playwright 登录/RBAC/PWA/operator/admin smoke 通过
+- [ ] 后端测试：`pytest watch_runtime/tests web_admin/tests content_watch/tests -q` 通过
 
 ## 部署验证
 
+- [ ] GitHub Actions `Web Admin UI Quality` 工作流通过
 - [ ] FastAPI 正确挂载 dist/ 静态文件
 - [ ] SPA fallback：刷新任意路由返回 index.html
 - [ ] 生产环境变量已配置（SECRET_KEY、ADMIN 凭据）

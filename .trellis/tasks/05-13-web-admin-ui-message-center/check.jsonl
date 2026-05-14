@@ -1,4 +1,0 @@
-{"file": ".trellis/tasks/archive/2026-05/05-13-web-admin-ui-requirements/prd.md", "reason": "Verify implementation matches approved UI requirements"}
-{"file": "web_admin/README.md", "reason": "Verify API paths, RBAC and docs remain consistent"}
-{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "Quality verification guidance"}
-{"file": ".trellis/tasks/05-11-phase3-pwa-notification-center/prd.md", "reason": "Verify message-center design compatibility"}

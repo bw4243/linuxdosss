@@ -32,6 +32,7 @@ export function LoginPage() {
           <label htmlFor="username">用户名</label>
           <input
             id="username"
+            name="username"
             type="text"
             value={username}
             onChange={(e) => setUsername(e.target.value)}
@@ -46,6 +47,7 @@ export function LoginPage() {
           <label htmlFor="password">密码</label>
           <input
             id="password"
+            name="password"
             type="password"
             value={password}
             onChange={(e) => setPassword(e.target.value)}

@@ -1,0 +1,73 @@
+name: Web Admin UI Quality
+
+on:
+  push:
+    paths:
+      - 'web_admin/**'
+      - 'watch_runtime/**'
+      - 'content_watch/**'
+      - 'ai_comment_core/**'
+      - 'requirements-web-admin.txt'
+      - '.github/workflows/web-admin-ui.yml'
+  pull_request:
+    paths:
+      - 'web_admin/**'
+      - 'watch_runtime/**'
+      - 'content_watch/**'
+      - 'ai_comment_core/**'
+      - 'requirements-web-admin.txt'
+      - '.github/workflows/web-admin-ui.yml'
+
+jobs:
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web_admin/frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: web_admin/frontend/.nvmrc
+          cache: npm
+          cache-dependency-path: web_admin/frontend/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm run test
+      - run: npm run build
+
+  backend-regression:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+      - run: python -m pip install --upgrade pip
+      - run: python -m pip install -r requirements-web-admin.txt
+      - run: python -m pytest watch_runtime/tests web_admin/tests content_watch/tests -q
+
+  e2e:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web_admin/frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: web_admin/frontend/.nvmrc
+          cache: npm
+          cache-dependency-path: web_admin/frontend/package-lock.json
+      - run: python -m pip install --upgrade pip
+        working-directory: .
+      - run: python -m pip install -r requirements-web-admin.txt
+        working-directory: .
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run build
+      - run: npm run test:e2e
