@@ -1,0 +1,4 @@
+{"file": ".trellis/tasks/archive/2026-05/05-13-web-admin-ui-requirements/prd.md", "reason": "Approved Web Admin UI requirements baseline"}
+{"file": "web_admin/README.md", "reason": "Current Web Admin API contract and runtime docs"}
+{"file": ".trellis/spec/backend/index.md", "reason": "Project backend guideline entry point"}
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "Project quality constraints and testing expectations"}

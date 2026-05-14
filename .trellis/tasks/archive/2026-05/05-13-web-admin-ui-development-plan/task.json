@@ -1,0 +1,33 @@
+{
+  "id": "web-admin-ui-development-plan",
+  "name": "web-admin-ui-development-plan",
+  "title": "Web Admin UI 开发计划",
+  "description": "基于已归档的 Web Admin UI 需求 PRD，拆解 Vite + React + TypeScript 管理后台、PWA shell、核心操作、admin 智能能力、消息中心与质量发布任务。",
+  "status": "completed",
+  "dev_type": null,
+  "scope": "plan:web_admin_ui",
+  "package": null,
+  "priority": "P1",
+  "creator": "bayer",
+  "assignee": "bayer",
+  "createdAt": "2026-05-13",
+  "completedAt": "2026-05-14",
+  "branch": null,
+  "base_branch": "main",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [
+    "05-13-web-admin-ui-foundation-auth-pwa",
+    "05-13-web-admin-ui-readonly-dashboard",
+    "05-13-web-admin-ui-operator-workflows",
+    "05-13-web-admin-ui-admin-intelligence",
+    "05-13-web-admin-ui-message-center",
+    "05-13-web-admin-ui-quality-release"
+  ],
+  "parent": null,
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {}
+}
