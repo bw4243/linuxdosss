@@ -1,7 +1,7 @@
 import { useState, useCallback } from 'react';
 import { api, ApiRequestError } from '../../api/client';
 import { useToast } from '../../components/Toast';
-import type { AuditEntry } from '../../types/admin';
+import type { AuditEntry, AuditLogResponse } from '../../types/admin';
 
 export function AuditPage() {
   const { showToast } = useToast();
@@ -30,8 +30,8 @@ export function AuditPage() {
       if (until) params.set('until', until);
       if (limit) params.set('limit', limit);
 
-      const data = await api.get<AuditEntry[]>(`/admin/audit-log?${params.toString()}`);
-      setEntries(data);
+      const data = await api.get<AuditLogResponse>(`/admin/audit-log?${params.toString()}`);
+      setEntries(data.entries);
     } catch (err) {
       if (err instanceof ApiRequestError) {
         showToast('error', err.message, { detail: err.detail, requestId: err.requestId });
@@ -146,15 +146,15 @@ export function AuditPage() {
                 {entries.map((entry) => (
                   <tr key={entry.id}>
                     <td className="td-nowrap">{new Date(entry.timestamp).toLocaleString('zh-CN')}</td>
-                    <td>{entry.user}</td>
-                    <td>{entry.action}</td>
-                    <td className="td-muted">{entry.target_kind}/{entry.target_id}</td>
+                    <td>{entry.user || '--'}</td>
+                    <td>{entry.action || `${entry.method} ${entry.path}`}</td>
+                    <td className="td-muted">{entry.target_kind || '--'}/{entry.target_id || '--'}</td>
                     <td>
                       <span className={`status-badge ${entry.status_code < 400 ? 'status-badge--running' : 'status-badge--error'}`}>
                         {entry.status_code}
                       </span>
                     </td>
-                    <td className="td-muted td-nowrap">{entry.request_id}</td>
+                    <td className="td-muted td-nowrap">{entry.request_id || '--'}</td>
                   </tr>
                 ))}
               </tbody>

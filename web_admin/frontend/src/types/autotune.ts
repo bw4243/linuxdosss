@@ -3,16 +3,21 @@
  */
 
 export interface AutotuneSuggestion {
-  id: string;
-  rule: string;
+  id: number;
+  rule_name: string;
+  action: string;
+  current_value: string;
+  suggested_value: string;
+  evidence_hit_ids: number[];
+  metrics: Record<string, unknown>;
   status: 'pending' | 'applied' | 'rejected';
-  description: string;
-  impact: string;
-  changes: Record<string, unknown>;
   created_at: string;
+  resolved_at?: string | null;
+  resolved_by?: string | null;
+  applied_rule_version_id?: number | null;
 }
 
 export interface AutotuneListResponse {
-  suggestions: AutotuneSuggestion[];
+  items: AutotuneSuggestion[];
   enabled: boolean;
 }

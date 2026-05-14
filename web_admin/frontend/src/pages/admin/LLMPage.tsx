@@ -2,6 +2,7 @@ import { useState, useCallback } from 'react';
 import { api, ApiRequestError } from '../../api/client';
 import { useToast } from '../../components/Toast';
 import { useFetch } from '../../hooks/useFetch';
+import type { LLMMetricsResponse, LLMRecentResponse } from '../../types/admin';
 
 const SENSITIVE_PATTERNS = /key|secret|password|token|webhook/i;
 
@@ -9,26 +10,13 @@ interface LLMConfig {
   backend: string;
   model: string;
   temperature: number;
-  timeout: number;
+  timeout_seconds: number;
+  relevance_threshold: number;
+  batch_size: number;
+  interest_prompt: string;
   api_key: string;
+  base_url?: string | null;
   [key: string]: unknown;
-}
-
-interface LLMMetrics {
-  total_tokens: number;
-  avg_latency_ms: number;
-  success_rate: number;
-  error_kinds: Record<string, number>;
-  period: string;
-}
-
-interface LLMTelemetryEntry {
-  timestamp: string;
-  model: string;
-  tokens: number;
-  latency_ms: number;
-  status: string;
-  error?: string;
 }
 
 export function LLMPage() {
@@ -38,10 +26,10 @@ export function LLMPage() {
     useFetch<LLMConfig>(() => api.get<LLMConfig>('/admin/llm-config'));
 
   const { data: metrics, loading: metricsLoading } =
-    useFetch<LLMMetrics>(() => api.get<LLMMetrics>('/watch/llm/metrics?granularity=day'));
+    useFetch<LLMMetricsResponse>(() => api.get<LLMMetricsResponse>('/watch/llm/metrics?granularity=day'));
 
   const { data: recent, loading: recentLoading } =
-    useFetch<LLMTelemetryEntry[]>(() => api.get<LLMTelemetryEntry[]>('/watch/llm/recent'));
+    useFetch<LLMRecentResponse>(() => api.get<LLMRecentResponse>('/watch/llm/recent'));
 
   const [editing, setEditing] = useState(false);
   const [form, setForm] = useState<Record<string, string>>({});
@@ -77,8 +65,10 @@ export function LLMPage() {
       for (const field of changedFields) {
         const val = form[field];
         // Try to parse numbers
-        if (field === 'temperature' || field === 'timeout') {
+        if (field === 'temperature' || field === 'timeout_seconds' || field === 'relevance_threshold') {
           body[field] = Number(val);
+        } else if (field === 'batch_size') {
+          body[field] = parseInt(val, 10);
         } else {
           body[field] = val;
         }
@@ -170,26 +160,53 @@ export function LLMPage() {
         <h2>用量指标（日）</h2>
         {metricsLoading ? (
           <div className="card-loading"><div className="loading-spinner" /></div>
-        ) : metrics ? (
+        ) : metrics && metrics.buckets.length > 0 ? (
           <div className="metrics-cards">
+            {(() => {
+              const totals = metrics.buckets.reduce(
+                (acc, bucket) => ({
+                  calls: acc.calls + bucket.calls,
+                  success: acc.success + bucket.success_count,
+                  fail: acc.fail + bucket.fail_count,
+                  tokens: acc.tokens + bucket.total_tokens,
+                  latencyWeighted: acc.latencyWeighted + bucket.avg_latency_ms * bucket.calls,
+                  judgeCount: acc.judgeCount + bucket.judge_count,
+                }),
+                { calls: 0, success: 0, fail: 0, tokens: 0, latencyWeighted: 0, judgeCount: 0 },
+              );
+              const avgLatency = totals.calls > 0 ? totals.latencyWeighted / totals.calls : 0;
+              const successRate = totals.calls > 0 ? totals.success / totals.calls : 0;
+              return (
+                <>
             <div className="metric-card">
               <span className="metric-card__label">总 Token</span>
-              <span className="metric-card__value">{metrics.total_tokens.toLocaleString()}</span>
+              <span className="metric-card__value">{totals.tokens.toLocaleString()}</span>
             </div>
             <div className="metric-card">
               <span className="metric-card__label">平均延迟</span>
-              <span className="metric-card__value">{metrics.avg_latency_ms.toFixed(0)} ms</span>
+              <span className="metric-card__value">{avgLatency.toFixed(0)} ms</span>
             </div>
             <div className="metric-card">
               <span className="metric-card__label">成功率</span>
-              <span className="metric-card__value">{(metrics.success_rate * 100).toFixed(1)}%</span>
+              <span className="metric-card__value">{(successRate * 100).toFixed(1)}%</span>
             </div>
-            {Object.entries(metrics.error_kinds).map(([kind, count]) => (
-              <div key={kind} className="metric-card">
-                <span className="metric-card__label">错误: {kind}</span>
-                <span className="metric-card__value">{count}</span>
+            <div className="metric-card">
+              <span className="metric-card__label">失败调用</span>
+              <span className="metric-card__value">{totals.fail}</span>
+            </div>
+            <div className="metric-card">
+              <span className="metric-card__label">判定条目</span>
+              <span className="metric-card__value">{totals.judgeCount}</span>
+            </div>
+            {metrics.budget_remaining != null && (
+              <div className="metric-card">
+                <span className="metric-card__label">剩余预算</span>
+                <span className="metric-card__value">{metrics.budget_remaining.toLocaleString()}</span>
               </div>
-            ))}
+            )}
+                </>
+              );
+            })()}
           </div>
         ) : (
           <div className="empty-state">暂无指标数据</div>
@@ -201,7 +218,7 @@ export function LLMPage() {
         <h2>最近调用</h2>
         {recentLoading ? (
           <div className="card-loading"><div className="loading-spinner" /></div>
-        ) : recent && recent.length > 0 ? (
+        ) : recent && recent.entries.length > 0 ? (
           <div className="table-wrapper">
             <table className="data-table">
               <thead>
@@ -215,18 +232,18 @@ export function LLMPage() {
                 </tr>
               </thead>
               <tbody>
-                {recent.map((entry, idx) => (
-                  <tr key={idx}>
+                {recent.entries.map((entry) => (
+                  <tr key={entry.id}>
                     <td className="td-nowrap">{new Date(entry.timestamp).toLocaleString('zh-CN')}</td>
                     <td>{entry.model}</td>
-                    <td>{entry.tokens}</td>
-                    <td>{entry.latency_ms}</td>
+                    <td>{entry.total_tokens ?? '--'}</td>
+                    <td>{entry.latency_ms ?? '--'}</td>
                     <td>
-                      <span className={`status-badge ${entry.status === 'ok' ? 'status-badge--running' : 'status-badge--error'}`}>
-                        {entry.status}
+                      <span className={`status-badge ${entry.success ? 'status-badge--running' : 'status-badge--error'}`}>
+                        {entry.success ? 'success' : 'failed'}
                       </span>
                     </td>
-                    <td className="td-muted">{entry.error || '--'}</td>
+                    <td className="td-muted">{entry.error_kind || '--'}</td>
                   </tr>
                 ))}
               </tbody>

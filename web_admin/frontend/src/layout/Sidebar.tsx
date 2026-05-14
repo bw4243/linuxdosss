@@ -2,6 +2,9 @@ import { NavLink } from 'react-router-dom';
 import { useAuth } from '../auth/AuthProvider';
 import { hasMinRole } from '../auth/roles';
 import { navItems } from './navigation';
+import { usePolling } from '../hooks/usePolling';
+import { api } from '../api/client';
+import type { UnreadCountResponse } from '../types/messages';
 
 interface SidebarProps {
   collapsed: boolean;
@@ -10,6 +13,14 @@ interface SidebarProps {
 
 export function Sidebar({ collapsed, onToggle }: SidebarProps) {
   const { user, logout } = useAuth();
+
+  const { data: unreadData } = usePolling<UnreadCountResponse>(
+    () => api.get<UnreadCountResponse>('/me/messages/unread-count'),
+    30000,
+    { enabled: !!user },
+  );
+
+  const unreadCount = unreadData?.count ?? 0;
 
   if (!user) return null;
 
@@ -46,7 +57,15 @@ export function Sidebar({ collapsed, onToggle }: SidebarProps) {
                     {item.readOnlyForViewer && user.role === 'viewer' && (
                       <span className="sidebar__readonly" title="只读">🔒</span>
                     )}
+                    {item.key === 'messages' && unreadCount > 0 && (
+                      <span className="sidebar__badge" aria-label={`${unreadCount} 条未读消息`}>
+                        {unreadCount > 99 ? '99+' : unreadCount}
+                      </span>
+                    )}
                   </span>
+                )}
+                {collapsed && item.key === 'messages' && unreadCount > 0 && (
+                  <span className="sidebar__badge sidebar__badge--dot" aria-label="有未读消息" />
                 )}
               </NavLink>
             </li>

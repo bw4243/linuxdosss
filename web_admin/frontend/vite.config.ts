@@ -20,6 +20,7 @@ export default defineConfig({
           /^\/watch\//,
           /^\/health(?:\/|$)/,
           /^\/metrics(?:\/|$)/,
+          /^\/me\//,
         ],
         runtimeCaching: [],
       },
@@ -45,6 +46,10 @@ export default defineConfig({
         changeOrigin: true,
       },
       '/metrics': {
+        target: 'http://127.0.0.1:8100',
+        changeOrigin: true,
+      },
+      '/me': {
         target: 'http://127.0.0.1:8100',
         changeOrigin: true,
       },

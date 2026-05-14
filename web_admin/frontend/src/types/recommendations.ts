@@ -3,17 +3,19 @@
  */
 
 export interface Recommendation {
-  id: string;
-  title: string;
-  description: string;
+  id: number;
+  suggested_name: string;
+  payload_json: string;
+  rationale: string;
   status: 'pending' | 'accepted' | 'dismissed';
-  category: string;
-  priority: string;
+  evidence_json: string;
   created_at: string;
+  resolved_at?: string | null;
+  resolved_by?: string | null;
+  accepted_rule_name?: string | null;
 }
 
 export interface RecommendationsListResponse {
-  recommendations: Recommendation[];
-  total: number;
+  items: Recommendation[];
   enabled: boolean;
 }

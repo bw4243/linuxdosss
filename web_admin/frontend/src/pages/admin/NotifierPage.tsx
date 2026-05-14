@@ -23,9 +23,9 @@ export function NotifierPage() {
   const [testing, setTesting] = useState<string | null>(null);
 
   const startEdit = (ch: NotifierChannel) => {
-    setEditChannel(ch.channel);
+    setEditChannel(ch.name);
     const cfg: Record<string, string> = {};
-    for (const [k, v] of Object.entries(ch.config)) {
+    for (const [k, v] of Object.entries(ch.config_summary)) {
       cfg[k] = isSensitiveField(k) ? '' : String(v ?? '');
     }
     setEditConfig(cfg);
@@ -129,27 +129,30 @@ export function NotifierPage() {
       ) : (
         <div className="section">
           {channels.map((ch) => (
-            <div key={ch.channel} className="card" style={{ marginBottom: '1rem' }}>
+            <div key={ch.name} className="card" style={{ marginBottom: '1rem' }}>
               <div className="card__header">
-                <h3>{ch.channel}</h3>
+                <h3>{ch.name}</h3>
                 <div className="btn-group">
                   <span className={`status-badge ${ch.enabled ? 'status-badge--running' : 'status-badge--stopped'}`}>
                     {ch.enabled ? '已启用' : '已禁用'}
                   </span>
+                  {!ch.available && (
+                    <span className="status-badge status-badge--unknown">未配置</span>
+                  )}
                   <button
                     className="btn btn--small btn--secondary"
-                    onClick={() => handleToggle(ch.channel, ch.enabled)}
+                    onClick={() => handleToggle(ch.name, ch.enabled)}
                   >
                     {ch.enabled ? '禁用' : '启用'}
                   </button>
                   <button
                     className="btn btn--small btn--secondary"
-                    onClick={() => handleTest(ch.channel)}
-                    disabled={testing === ch.channel || !ch.enabled}
+                    onClick={() => handleTest(ch.name)}
+                    disabled={testing === ch.name || !ch.enabled}
                   >
-                    {testing === ch.channel ? '发送中...' : '测试推送'}
+                    {testing === ch.name ? '发送中...' : '测试推送'}
                   </button>
-                  {editChannel !== ch.channel && (
+                  {editChannel !== ch.name && (
                     <button className="btn btn--small btn--primary" onClick={() => startEdit(ch)}>
                       配置
                     </button>
@@ -157,10 +160,10 @@ export function NotifierPage() {
                 </div>
               </div>
 
-              {editChannel === ch.channel && (
+              {editChannel === ch.name && (
                 <div className="card__body">
                   <div className="form-grid">
-                    {Object.keys(ch.config).map((field) => (
+                    {Object.keys(ch.config_summary).map((field) => (
                       <div key={field} className="form-group">
                         <label className="form-label">{field}</label>
                         <input

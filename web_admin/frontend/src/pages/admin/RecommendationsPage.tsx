@@ -6,6 +6,14 @@ import { isOperator, isAdmin } from '../../auth/roles';
 import { useFetch } from '../../hooks/useFetch';
 import type { RecommendationsListResponse } from '../../types/recommendations';
 
+function safeParseJson(raw: string): unknown {
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return raw;
+  }
+}
+
 function StatusBadge({ status }: { status: string }) {
   const classMap: Record<string, string> = {
     pending: 'status-badge--unknown',
@@ -114,7 +122,7 @@ export function RecommendationsPage() {
     );
   }
 
-  const recommendations = data?.recommendations ?? [];
+  const recommendations = data?.items ?? [];
 
   return (
     <div className="page">
@@ -136,9 +144,9 @@ export function RecommendationsPage() {
               <thead>
                 <tr>
                   <th>标题</th>
-                  <th>描述</th>
-                  <th>分类</th>
-                  <th>优先级</th>
+                  <th>理由</th>
+                  <th>配置</th>
+                  <th>证据</th>
                   <th>状态</th>
                   <th>创建时间</th>
                   {canOperate && <th>操作</th>}
@@ -147,10 +155,10 @@ export function RecommendationsPage() {
               <tbody>
                 {recommendations.map((r) => (
                   <tr key={r.id}>
-                    <td className="td-bold">{r.title}</td>
-                    <td>{r.description}</td>
-                    <td>{r.category}</td>
-                    <td>{r.priority}</td>
+                    <td className="td-bold">{r.suggested_name}</td>
+                    <td>{r.rationale}</td>
+                    <td className="td-muted">{JSON.stringify(safeParseJson(r.payload_json))}</td>
+                    <td className="td-muted">{JSON.stringify(safeParseJson(r.evidence_json))}</td>
                     <td><StatusBadge status={r.status} /></td>
                     <td className="td-nowrap">{new Date(r.created_at).toLocaleString('zh-CN')}</td>
                     {canOperate && (
@@ -159,13 +167,13 @@ export function RecommendationsPage() {
                           <div className="btn-group">
                             <button
                               className="btn btn--small btn--primary"
-                              onClick={() => handleAccept(r.id)}
+                              onClick={() => handleAccept(String(r.id))}
                             >
                               采纳
                             </button>
                             <button
                               className="btn btn--small btn--secondary"
-                              onClick={() => handleDismiss(r.id)}
+                              onClick={() => handleDismiss(String(r.id))}
                             >
                               忽略
                             </button>

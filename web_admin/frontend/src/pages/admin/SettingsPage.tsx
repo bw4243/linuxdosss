@@ -3,7 +3,7 @@ import { api, ApiRequestError } from '../../api/client';
 import { useToast } from '../../components/Toast';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { useFetch } from '../../hooks/useFetch';
-import type { SettingItem } from '../../types/admin';
+import type { SettingItem, SettingsListResponse } from '../../types/admin';
 
 const SENSITIVE_PATTERNS = /key|secret|password|token|webhook/i;
 
@@ -13,8 +13,8 @@ function isSensitiveKey(key: string): boolean {
 
 export function SettingsPage() {
   const { showToast } = useToast();
-  const { data: settings, loading, error, refetch } = useFetch<SettingItem[]>(
-    () => api.get<SettingItem[]>('/admin/settings'),
+  const { data, loading, error, refetch } = useFetch<SettingsListResponse>(
+    () => api.get<SettingsListResponse>('/admin/settings'),
   );
 
   const [editKey, setEditKey] = useState<string | null>(null);
@@ -25,7 +25,7 @@ export function SettingsPage() {
 
   const startEdit = (item: SettingItem) => {
     setEditKey(item.key);
-    setEditValue(item.sensitive ? '' : (item.value ?? ''));
+    setEditValue(item.sensitive ? '' : String(item.value ?? ''));
   };
 
   const cancelEdit = () => {
@@ -89,6 +89,8 @@ export function SettingsPage() {
     );
   }
 
+  const settings = data?.items ?? [];
+
   return (
     <div className="page">
       <div className="page-header">
@@ -102,13 +104,15 @@ export function SettingsPage() {
               <tr>
                 <th>Key</th>
                 <th>Value</th>
+                <th>类型</th>
+                <th>说明</th>
                 <th>来源</th>
                 <th>操作</th>
               </tr>
             </thead>
             <tbody>
               {(!settings || settings.length === 0) ? (
-                <tr><td colSpan={4} className="empty-state">暂无设置项</td></tr>
+                <tr><td colSpan={6} className="empty-state">暂无设置项</td></tr>
               ) : (
                 settings.map((item) => (
                   <tr key={item.key}>
@@ -137,10 +141,12 @@ export function SettingsPage() {
                         </div>
                       ) : (
                         <span className="td-muted">
-                          {item.sensitive ? '***' : (item.value ?? '--')}
+                          {item.sensitive ? '***' : String(item.value ?? '--')}
                         </span>
                       )}
                     </td>
+                    <td className="td-muted">{item.value_type}</td>
+                    <td className="td-muted">{item.description || '--'}</td>
                     <td>
                       <span className={`source-badge source-badge--${item.source}`}>
                         {item.source}

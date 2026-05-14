@@ -121,7 +121,7 @@ export function AutotunePage() {
     );
   }
 
-  const suggestions = data?.suggestions ?? [];
+  const suggestions = data?.items ?? [];
 
   return (
     <div className="page">
@@ -153,9 +153,11 @@ export function AutotunePage() {
               <tbody>
                 {suggestions.map((s) => (
                   <tr key={s.id}>
-                    <td className="td-bold">{s.rule}</td>
-                    <td>{s.description}</td>
-                    <td className="td-muted">{s.impact}</td>
+                    <td className="td-bold">{s.rule_name}</td>
+                    <td>{s.action}: {s.current_value} → {s.suggested_value}</td>
+                    <td className="td-muted">
+                      precision={String(s.metrics.precision ?? '--')}, support={String(s.metrics.support ?? '--')}
+                    </td>
                     <td><StatusBadge status={s.status} /></td>
                     <td className="td-nowrap">{new Date(s.created_at).toLocaleString('zh-CN')}</td>
                     {canOperate && (
@@ -170,7 +172,7 @@ export function AutotunePage() {
                             </button>
                             <button
                               className="btn btn--small btn--danger"
-                              onClick={() => handleReject(s.id)}
+                              onClick={() => handleReject(String(s.id))}
                             >
                               拒绝
                             </button>
@@ -189,7 +191,7 @@ export function AutotunePage() {
       <ConfirmDialog
         open={applyTarget !== null}
         title="应用调优建议"
-        message={applyTarget ? `确定应用此建议？\n\n规则: ${applyTarget.rule}\n影响: ${applyTarget.impact}\n\n变更内容: ${JSON.stringify(applyTarget.changes, null, 2)}` : ''}
+        message={applyTarget ? `确定应用此建议？\n\n规则: ${applyTarget.rule_name}\n动作: ${applyTarget.action}\n当前值: ${applyTarget.current_value}\n建议值: ${applyTarget.suggested_value}\n\n指标: ${JSON.stringify(applyTarget.metrics, null, 2)}` : ''}
         confirmLabel="应用"
         loading={applying}
         onConfirm={handleApply}

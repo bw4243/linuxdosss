@@ -11,6 +11,7 @@ import { HitsPage } from './pages/HitsPage';
 import { HitDetailPage } from './pages/HitDetailPage';
 import { SourcesPage } from './pages/SourcesPage';
 import { SchedulePage } from './pages/SchedulePage';
+import { MessagesPage } from './pages/MessagesPage';
 import { NotFoundPage } from './pages/NotFoundPage';
 import { ToastProvider } from './components/Toast';
 import { AdminPage } from './pages/admin/AdminPage';
@@ -130,7 +131,7 @@ export function App() {
                     path="/messages"
                     element={
                       <PermissionGuard minRole="operator">
-                        <PlaceholderPage title="Messages" />
+                        <MessagesPage />
                       </PermissionGuard>
                     }
                   />
@@ -142,14 +143,5 @@ export function App() {
         />
       </Routes>
     </ToastProvider>
-  );
-}
-
-function PlaceholderPage({ title }: { title: string }) {
-  return (
-    <div className="placeholder-page">
-      <h1>{title}</h1>
-      <p>此页面正在开发中。</p>
-    </div>
   );
 }

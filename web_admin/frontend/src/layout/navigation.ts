@@ -62,16 +62,16 @@ export const navItems: NavItem[] = [
   {
     key: 'notifier',
     label: 'Notifier',
-    path: '/notifier',
+    path: '/admin/notifier',
     icon: '🔔',
-    minRole: 'operator',
+    minRole: 'admin',
   },
   {
     key: 'llm',
     label: 'LLM',
-    path: '/llm',
+    path: '/admin/llm',
     icon: '🤖',
-    minRole: 'operator',
+    minRole: 'admin',
   },
   {
     key: 'admin',
@@ -82,7 +82,7 @@ export const navItems: NavItem[] = [
   },
   {
     key: 'messages',
-    label: 'Messages',
+    label: '消息',
     path: '/messages',
     icon: '💬',
     minRole: 'operator',

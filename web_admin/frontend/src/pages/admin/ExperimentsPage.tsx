@@ -17,14 +17,16 @@ function StatusBadge({ status }: { status: string }) {
     draft: 'status-badge--unknown',
     running: 'status-badge--running',
     stopped: 'status-badge--stopped',
-    adopted: 'status-badge--running',
+    adopted_a: 'status-badge--running',
+    adopted_b: 'status-badge--running',
     discarded: 'status-badge--error',
   };
   const labelMap: Record<string, string> = {
     draft: '草稿',
     running: '运行中',
     stopped: '已停止',
-    adopted: '已采纳',
+    adopted_a: '已采纳 A',
+    adopted_b: '已采纳 B',
     discarded: '已丢弃',
   };
   return (
@@ -44,20 +46,20 @@ export function ExperimentsPage() {
     () => api.get<ExperimentsListResponse>('/admin/experiments'),
   );
 
-  const [detailId, setDetailId] = useState<string | null>(null);
+  const [detailId, setDetailId] = useState<number | null>(null);
   const [summary, setSummary] = useState<ExperimentSummary | null>(null);
   const [summaryLoading, setSummaryLoading] = useState(false);
 
   // Adopt flow
-  const [adoptTarget, setAdoptTarget] = useState<{ id: string; variant: 'a' | 'b' } | null>(null);
+  const [adoptTarget, setAdoptTarget] = useState<{ id: number; variant: 'a' | 'b' } | null>(null);
   const [adoptPreview, setAdoptPreview] = useState<AdoptPreview | null>(null);
   const [adoptLoading, setAdoptLoading] = useState(false);
 
   // Discard flow
-  const [discardTarget, setDiscardTarget] = useState<string | null>(null);
+  const [discardTarget, setDiscardTarget] = useState<number | null>(null);
   const [discardLoading, setDiscardLoading] = useState(false);
 
-  const loadDetail = useCallback(async (id: string) => {
+  const loadDetail = useCallback(async (id: number) => {
     setDetailId(id);
     setSummaryLoading(true);
     setSummary(null);
@@ -78,7 +80,7 @@ export function ExperimentsPage() {
     setSummary(null);
   };
 
-  const handleStart = useCallback(async (id: string) => {
+  const handleStart = useCallback(async (id: number) => {
     try {
       await api.post(`/admin/experiments/${id}/start`);
       showToast('success', '实验已启动');
@@ -93,7 +95,7 @@ export function ExperimentsPage() {
     }
   }, [showToast, refetch, detailId, loadDetail]);
 
-  const handleStop = useCallback(async (id: string) => {
+  const handleStop = useCallback(async (id: number) => {
     try {
       await api.post(`/admin/experiments/${id}/stop`);
       showToast('success', '实验已停止');
@@ -108,7 +110,7 @@ export function ExperimentsPage() {
     }
   }, [showToast, refetch, detailId, loadDetail]);
 
-  const startAdopt = useCallback(async (id: string, variant: 'a' | 'b') => {
+  const startAdopt = useCallback(async (id: number, variant: 'a' | 'b') => {
     setAdoptLoading(true);
     try {
       const preview = await api.get<AdoptPreview>(
@@ -201,7 +203,7 @@ export function ExperimentsPage() {
     );
   }
 
-  const experiments = data?.experiments ?? [];
+  const experiments = data?.items ?? [];
 
   return (
     <div className="page">
@@ -239,8 +241,8 @@ export function ExperimentsPage() {
                     <th>名称</th>
                     <th>规则</th>
                     <th>状态</th>
-                    <th>变体 A</th>
-                    <th>变体 B</th>
+                    <th>流量 A</th>
+                    <th>变体配置</th>
                     <th>创建时间</th>
                     <th>操作</th>
                   </tr>
@@ -255,8 +257,12 @@ export function ExperimentsPage() {
                       </td>
                       <td className="td-muted">{exp.rule_name}</td>
                       <td><StatusBadge status={exp.status} /></td>
-                      <td>{exp.variant_a_label}</td>
-                      <td>{exp.variant_b_label}</td>
+                      <td>{(exp.traffic_split * 100).toFixed(0)}%</td>
+                      <td className="td-muted">
+                        A: {exp.variant_a_payload.slice(0, 48)}
+                        <br />
+                        B: {exp.variant_b_payload.slice(0, 48)}
+                      </td>
                       <td className="td-nowrap">{new Date(exp.created_at).toLocaleString('zh-CN')}</td>
                       <td>
                         <ExperimentActions
@@ -314,10 +320,10 @@ interface ExperimentActionsProps {
   exp: Experiment;
   canOperate: boolean;
   canAdmin: boolean;
-  onStart: (id: string) => void;
-  onStop: (id: string) => void;
-  onAdopt: (id: string, variant: 'a' | 'b') => void;
-  onDiscard: (id: string) => void;
+  onStart: (id: number) => void;
+  onStop: (id: number) => void;
+  onAdopt: (id: number, variant: 'a' | 'b') => void;
+  onDiscard: (id: number) => void;
 }
 
 function ExperimentActions({ exp, canOperate, canAdmin, onStart, onStop, onAdopt, onDiscard }: ExperimentActionsProps) {
@@ -341,16 +347,16 @@ function ExperimentActions({ exp, canOperate, canAdmin, onStart, onStop, onAdopt
 }
 
 interface ExperimentDetailProps {
-  detailId: string;
+  detailId: number;
   summary: ExperimentSummary | null;
   summaryLoading: boolean;
   canOperate: boolean;
   canAdmin: boolean;
   onClose: () => void;
-  onStart: (id: string) => void;
-  onStop: (id: string) => void;
-  onAdopt: (id: string, variant: 'a' | 'b') => void;
-  onDiscard: (id: string) => void;
+  onStart: (id: number) => void;
+  onStop: (id: number) => void;
+  onAdopt: (id: number, variant: 'a' | 'b') => void;
+  onDiscard: (id: number) => void;
   adoptLoading: boolean;
 }
 
@@ -409,51 +415,54 @@ function ExperimentDetail({
       <p>
         <StatusBadge status={summary.status} />
         {summary.winner && <span style={{ marginLeft: '0.5rem' }}>胜出: 变体 {summary.winner.toUpperCase()}</span>}
-        {summary.confidence > 0 && <span className="td-muted" style={{ marginLeft: '0.5rem' }}>置信度: {(summary.confidence * 100).toFixed(1)}%</span>}
+        {summary.leading_variant && <span className="td-muted" style={{ marginLeft: '0.5rem' }}>领先: {summary.leading_variant.toUpperCase()}（{summary.lead_reason}）</span>}
       </p>
-      <p className="td-muted">运行时长: {summary.duration_hours.toFixed(1)} 小时</p>
+      <p className="td-muted">
+        规则: {summary.rule_name} · 样本充足: {summary.sample_size_sufficient ? '是' : '否'}
+        {summary.warnings.length > 0 ? ` · 警告: ${summary.warnings.join(', ')}` : ''}
+      </p>
 
       {/* Metrics comparison */}
       <div className="metrics-cards" style={{ marginTop: '1rem' }}>
         <div className="metric-card">
           <span className="metric-card__label">变体 A - 命中数</span>
-          <span className="metric-card__value">{summary.metrics.variant_a.hits}</span>
+          <span className="metric-card__value">{summary.variant_a.hits}</span>
         </div>
         <div className="metric-card">
           <span className="metric-card__label">变体 B - 命中数</span>
-          <span className="metric-card__value">{summary.metrics.variant_b.hits}</span>
+          <span className="metric-card__value">{summary.variant_b.hits}</span>
         </div>
         <div className="metric-card">
           <span className="metric-card__label">变体 A - 精确率</span>
-          <span className="metric-card__value">{(summary.metrics.variant_a.precision * 100).toFixed(1)}%</span>
+          <span className="metric-card__value">{(summary.variant_a.precision * 100).toFixed(1)}%</span>
         </div>
         <div className="metric-card">
           <span className="metric-card__label">变体 B - 精确率</span>
-          <span className="metric-card__value">{(summary.metrics.variant_b.precision * 100).toFixed(1)}%</span>
+          <span className="metric-card__value">{(summary.variant_b.precision * 100).toFixed(1)}%</span>
         </div>
         <div className="metric-card">
-          <span className="metric-card__label">变体 A - 召回率</span>
-          <span className="metric-card__value">{(summary.metrics.variant_a.recall * 100).toFixed(1)}%</span>
+          <span className="metric-card__label">变体 A - 曝光</span>
+          <span className="metric-card__value">{summary.variant_a.exposures}</span>
         </div>
         <div className="metric-card">
-          <span className="metric-card__label">变体 B - 召回率</span>
-          <span className="metric-card__value">{(summary.metrics.variant_b.recall * 100).toFixed(1)}%</span>
+          <span className="metric-card__label">变体 B - 曝光</span>
+          <span className="metric-card__value">{summary.variant_b.exposures}</span>
         </div>
         <div className="metric-card">
-          <span className="metric-card__label">变体 A - 平均延迟</span>
-          <span className="metric-card__value">{summary.metrics.variant_a.avg_latency_ms.toFixed(0)} ms</span>
+          <span className="metric-card__label">变体 A - 命中率</span>
+          <span className="metric-card__value">{(summary.variant_a.hit_rate * 100).toFixed(1)}%</span>
         </div>
         <div className="metric-card">
-          <span className="metric-card__label">变体 B - 平均延迟</span>
-          <span className="metric-card__value">{summary.metrics.variant_b.avg_latency_ms.toFixed(0)} ms</span>
+          <span className="metric-card__label">变体 B - 命中率</span>
+          <span className="metric-card__value">{(summary.variant_b.hit_rate * 100).toFixed(1)}%</span>
         </div>
         <div className="metric-card">
-          <span className="metric-card__label">变体 A - 错误率</span>
-          <span className="metric-card__value">{(summary.metrics.variant_a.error_rate * 100).toFixed(1)}%</span>
+          <span className="metric-card__label">精确率差值</span>
+          <span className="metric-card__value">{(summary.precision_delta * 100).toFixed(1)}%</span>
         </div>
         <div className="metric-card">
-          <span className="metric-card__label">变体 B - 错误率</span>
-          <span className="metric-card__value">{(summary.metrics.variant_b.error_rate * 100).toFixed(1)}%</span>
+          <span className="metric-card__label">命中率差值</span>
+          <span className="metric-card__value">{(summary.hit_rate_delta * 100).toFixed(1)}%</span>
         </div>
       </div>
     </div>

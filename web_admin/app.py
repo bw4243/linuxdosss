@@ -20,11 +20,13 @@ from .routers.auth import router as auth_router
 from .routers.autotune import router as autotune_router
 from .routers.experiments import router as experiments_router
 from .routers.health import router as health_router
+from .routers.messages import router as messages_router
 from .routers.metrics import router as metrics_router
 from .routers.recommendations import router as recommendations_router
 from .routers.watch import router as watch_router
 from .services.audit_log import AuditLog, AuditLogQueue
 from .services.llm_telemetry import LLMTelemetry, TelemetryRecord
+from .services.messages import InAppMessageService, SSEBroadcaster
 from .services.notifier_service import NotifierService
 from .services.push_log import PushLog
 from .services.runtime_settings import build_runtime_settings
@@ -60,6 +62,11 @@ def create_app(config: WebAdminConfig | None = None) -> FastAPI:
         # Audit log surface — middleware enqueues here for every
         # non-readonly request to /admin/* or /watch/*.
         app.state.audit_log = audit_log
+        # In-app message center + SSE broadcaster for real-time delivery.
+        messages_service = InAppMessageService(db_path=config.db_path)
+        sse_broadcaster = SSEBroadcaster()
+        app.state.messages = messages_service
+        app.state.sse_broadcaster = sse_broadcaster
         # Initialize watch runtime assembly with Web Admin's own profile path.
         # The watch_sources_path enables PUT /watch/sources to persist
         # across restarts; if the file exists, the assembly uses its
@@ -74,7 +81,9 @@ def create_app(config: WebAdminConfig | None = None) -> FastAPI:
             telemetry_hook=lambda **kw: app.state.llm_telemetry.record(
                 TelemetryRecord(**kw)
             ),
-            push_log_hook=lambda **kw: push_log.record(**kw),
+            push_log_hook=lambda **kw: _push_log_and_message(
+                push_log, messages_service, sse_broadcaster, **kw
+            ),
             audit_hook=lambda **kw: audit_log.record(
                 user=kw.pop("user", None),
                 role=kw.pop("role", None),
@@ -107,11 +116,51 @@ def create_app(config: WebAdminConfig | None = None) -> FastAPI:
     app.include_router(autotune_router)
     app.include_router(recommendations_router)
     app.include_router(experiments_router)
+    app.include_router(messages_router)
 
     # --- Frontend static files (production mode) ---
     _mount_frontend(app)
 
     return app
+
+
+def _push_log_and_message(
+    push_log: PushLog,
+    messages_service: "InAppMessageService",
+    sse_broadcaster: "SSEBroadcaster",
+    **kw,
+) -> None:
+    """Record push log AND create an in-app message on successful delivery."""
+    import asyncio as _asyncio
+
+    push_log.record(**kw)
+    # Only create in-app message for delivered hits (not test pushes or failures)
+    if kw.get("status") == "delivered" and kw.get("hit_id") is not None:
+        title = kw.get("payload_title") or "新命中"
+        hit_id = kw.get("hit_id")
+        link = f"/hits/{hit_id}" if hit_id else None
+        msg_id = messages_service.create_message(
+            title=title,
+            body=f"命中已推送 (channel: {kw.get('channel', 'unknown')})",
+            category="hit",
+            link=link,
+            user=None,  # broadcast to all users
+        )
+        if msg_id:
+            data = {
+                "id": msg_id,
+                "title": title,
+                "body": f"命中已推送 (channel: {kw.get('channel', 'unknown')})",
+                "category": "hit",
+                "link": link,
+            }
+            # Best-effort async broadcast — fire and forget
+            try:
+                loop = _asyncio.get_running_loop()
+                loop.create_task(sse_broadcaster.broadcast(None, data))
+            except RuntimeError:
+                # No running event loop (e.g. in sync context) — skip SSE
+                pass
 
 
 # Paths that are handled by backend routers and must NOT be served as SPA.
@@ -126,6 +175,7 @@ _BACKEND_PATH_PREFIXES = (
     "/health/",
     "/metrics/",
     "/api/",
+    "/me/",
 )
 _BACKEND_EXACT_PATHS = {"/auth", "/health", "/metrics"}
 
