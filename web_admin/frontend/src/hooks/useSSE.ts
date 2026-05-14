@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
-import { getAccessToken } from '../api/client';
+import { api } from '../api/client';
 
 interface UseSSEOptions {
   enabled?: boolean;
@@ -8,6 +8,11 @@ interface UseSSEOptions {
 
 interface UseSSEResult {
   connected: boolean;
+}
+
+interface StreamTokenResponse {
+  token: string;
+  expires_in: number;
 }
 
 /**
@@ -21,17 +26,41 @@ export function useSSE(url: string, options: UseSSEOptions = {}): UseSSEResult {
   const retriesRef = useRef(0);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const onMessageRef = useRef(onMessage);
+  const cancelledRef = useRef(false);
+  const connectRef = useRef<(() => Promise<void>) | null>(null);
   const maxRetries = 10;
 
   onMessageRef.current = onMessage;
 
-  const connect = useCallback(() => {
+  const scheduleReconnect = useCallback(() => {
+    if (!enabled || cancelledRef.current) return;
+    if (retriesRef.current < maxRetries) {
+      // Exponential backoff: 1s, 2s, 4s, 8s, 16s, max 30s
+      const delay = Math.min(1000 * Math.pow(2, retriesRef.current), 30000);
+      retriesRef.current++;
+      timerRef.current = setTimeout(() => {
+        void connectRef.current?.();
+      }, delay);
+    }
+    // After max retries, stop trying — caller should fall back to polling
+  }, [enabled]);
+
+  const connect = useCallback(async () => {
     if (!enabled) return;
 
-    // Append token as query param since EventSource can't set headers
-    const token = getAccessToken();
+    let token: string;
+    try {
+      const tokenResponse = await api.post<StreamTokenResponse>('/me/messages/stream-token');
+      token = tokenResponse.token;
+    } catch {
+      setConnected(false);
+      scheduleReconnect();
+      return;
+    }
+    if (cancelledRef.current) return;
+
     const separator = url.includes('?') ? '&' : '?';
-    const fullUrl = token ? `${url}${separator}token=${token}` : url;
+    const fullUrl = `${url}${separator}token=${encodeURIComponent(token)}`;
 
     const es = new EventSource(fullUrl);
     esRef.current = es;
@@ -54,21 +83,20 @@ export function useSSE(url: string, options: UseSSEOptions = {}): UseSSEResult {
       es.close();
       esRef.current = null;
       setConnected(false);
-
-      if (retriesRef.current < maxRetries) {
-        // Exponential backoff: 1s, 2s, 4s, 8s, 16s, max 30s
-        const delay = Math.min(1000 * Math.pow(2, retriesRef.current), 30000);
-        retriesRef.current++;
-        timerRef.current = setTimeout(connect, delay);
-      }
-      // After max retries, stop trying — caller should fall back to polling
+      scheduleReconnect();
     };
-  }, [url, enabled]);
+  }, [url, enabled, scheduleReconnect]);
+
+  connectRef.current = connect;
 
   useEffect(() => {
-    connect();
+    cancelledRef.current = !enabled;
+    if (enabled) {
+      void connect();
+    }
 
     return () => {
+      cancelledRef.current = true;
       if (timerRef.current) {
         clearTimeout(timerRef.current);
         timerRef.current = null;
@@ -79,7 +107,7 @@ export function useSSE(url: string, options: UseSSEOptions = {}): UseSSEResult {
       }
       setConnected(false);
     };
-  }, [connect]);
+  }, [connect, enabled]);
 
   return { connected };
 }

@@ -1,10 +1,13 @@
 import { NavLink } from 'react-router-dom';
+import { useCallback, useEffect, useState } from 'react';
 import { useAuth } from '../auth/AuthProvider';
 import { hasMinRole } from '../auth/roles';
 import { navItems } from './navigation';
 import { usePolling } from '../hooks/usePolling';
+import { useSSE } from '../hooks/useSSE';
 import { api } from '../api/client';
-import type { UnreadCountResponse } from '../types/messages';
+import { useToast } from '../components/Toast';
+import type { InAppMessage, UnreadCountResponse } from '../types/messages';
 
 interface SidebarProps {
   collapsed: boolean;
@@ -13,6 +16,8 @@ interface SidebarProps {
 
 export function Sidebar({ collapsed, onToggle }: SidebarProps) {
   const { user, logout } = useAuth();
+  const { showToast } = useToast();
+  const [unreadCount, setUnreadCount] = useState(0);
 
   const { data: unreadData } = usePolling<UnreadCountResponse>(
     () => api.get<UnreadCountResponse>('/me/messages/unread-count'),
@@ -20,7 +25,38 @@ export function Sidebar({ collapsed, onToggle }: SidebarProps) {
     { enabled: !!user },
   );
 
-  const unreadCount = unreadData?.count ?? 0;
+  useEffect(() => {
+    if (unreadData) {
+      setUnreadCount(unreadData.count);
+    }
+  }, [unreadData]);
+
+  const handleSSEMessage = useCallback((data: unknown) => {
+    const msg = data as InAppMessage;
+    setUnreadCount((count) => count + 1);
+    showToast('info', msg.title || '新消息');
+
+    if ('Notification' in window && Notification.permission === 'granted') {
+      try {
+        new Notification(msg.title || '新消息', { body: msg.body || '' });
+      } catch {
+        // Notification API may be blocked by browser policy.
+      }
+    }
+  }, [showToast]);
+
+  useSSE('/me/messages/stream', {
+    enabled: !!user,
+    onMessage: handleSSEMessage,
+  });
+
+  useEffect(() => {
+    if ('Notification' in window && Notification.permission === 'default') {
+      Notification.requestPermission().catch(() => {
+        // Permission prompts can be denied or blocked; in-app toast still works.
+      });
+    }
+  }, []);
 
   if (!user) return null;
 

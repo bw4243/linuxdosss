@@ -226,6 +226,59 @@ content_watch/      ← 监控核心（扫描、去重、推送、存储）
 - 开发模式（`WEB_ADMIN_DEV_MODE=1`）允许使用默认 admin/admin123，仅限本地开发。
 - 回滚方案：删除 `web_admin.db` 文件即可重置。
 
+## Frontend (SPA)
+
+Web Admin 前端是一个 Vite + React + TypeScript SPA，位于 `web_admin/frontend/`。
+
+### 环境要求
+
+- Node.js ≥ 20
+
+### 开发流程
+
+```bash
+cd web_admin/frontend
+npm install
+npm run dev          # Vite dev server (port 5173, proxy → 8100)
+```
+
+同时需要启动后端：
+```bash
+WEB_ADMIN_DEV_MODE=1 WEB_ADMIN_SECRET_KEY=dev-secret python -m web_admin.main
+```
+
+### 构建
+
+```bash
+cd web_admin/frontend
+npm run build        # 输出到 dist/
+```
+
+### 生产部署
+
+FastAPI 在生产模式下直接挂载 `frontend/dist/` 为静态文件，无需额外 Web 服务器。SPA fallback 由后端 catch-all 路由处理。
+
+推荐在前面加一层反向代理（nginx / caddy）做 HTTPS 终止。
+
+### 前端测试
+
+```bash
+cd web_admin/frontend
+npm run test         # Vitest 单元测试
+npm run test:e2e     # Playwright E2E（需后端运行）
+```
+
+### 质量门禁
+
+```bash
+npm run typecheck    # TypeScript 严格模式
+npm run lint         # ESLint（零 warning）
+npm run test         # 单元测试
+npm run build        # 生产构建
+```
+
+详细文档见 [`web_admin/frontend/README.md`](./frontend/README.md)。
+
 ## 测试
 
 ```bash

@@ -6,23 +6,14 @@ export default defineConfig({
   plugins: [
     react(),
     VitePWA({
+      strategies: 'injectManifest',
+      srcDir: 'src',
+      filename: 'sw.ts',
       registerType: 'autoUpdate',
       includeAssets: ['icons/icon-192.svg', 'icons/icon-512.svg'],
       manifest: false, // We use public/manifest.json directly
-      workbox: {
+      injectManifest: {
         globPatterns: ['**/*.{js,css,html,svg,png,ico,woff2}'],
-        navigateFallback: '/index.html',
-        navigateFallbackDenylist: [
-          /^\/api\//,
-          /^\/auth\//,
-          // Keep exact /admin and /watch available for SPA pages; deny API subpaths.
-          /^\/admin\//,
-          /^\/watch\//,
-          /^\/health(?:\/|$)/,
-          /^\/metrics(?:\/|$)/,
-          /^\/me\//,
-        ],
-        runtimeCaching: [],
       },
     }),
   ],

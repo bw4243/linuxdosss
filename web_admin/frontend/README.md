@@ -96,8 +96,92 @@ src/
 - API paths (`/auth/*`, `/watch/*`, `/admin/*`, `/health`, `/metrics`) are never cached
 - Offline fallback page at `public/offline.html`
 
-## Token Security
+## Testing
 
-- Access token: stored in JavaScript memory variable (cleared on page close)
-- Refresh token: HttpOnly cookie managed by the server (never accessible to JS)
-- No sensitive tokens in localStorage or sessionStorage
+### Unit / Component Tests (Vitest + React Testing Library)
+
+```bash
+# Run all unit tests once
+npm run test
+
+# Watch mode (re-runs on file change)
+npm run test:watch
+```
+
+Tests are located alongside source files in `__tests__/` directories:
+- `src/api/__tests__/client.test.ts` — API client (auth headers, refresh, error handling)
+- `src/auth/__tests__/roles.test.ts` — Role hierarchy utilities
+- `src/auth/__tests__/PermissionGuard.test.tsx` — Route protection component
+- `src/hooks/__tests__/usePolling.test.ts` — Polling hook behavior
+
+### E2E Tests (Playwright)
+
+```bash
+# Install Playwright browsers (first time only)
+npx playwright install chromium
+
+# Run E2E tests (requires backend running)
+npm run test:e2e
+```
+
+E2E tests live in `e2e/` and require the FastAPI backend to be running:
+- `e2e/login.spec.ts` — Login/logout flow
+- `e2e/viewer-readonly.spec.ts` — Viewer role restrictions
+- `e2e/pwa.spec.ts` — PWA manifest and service worker
+
+## CI / Quality Gates
+
+The following checks should pass before merging:
+
+```bash
+npm run typecheck   # TypeScript strict mode
+npm run lint        # ESLint (zero warnings)
+npm run test        # Vitest unit tests
+npm run build       # Production build (includes tsc)
+```
+
+Backend regression:
+```bash
+pytest web_admin/tests/ -q
+```
+
+## Production Deployment
+
+1. Build the frontend:
+   ```bash
+   cd web_admin/frontend
+   npm ci
+   npm run build
+   ```
+
+2. The `dist/` output is served by FastAPI's static file mount. No separate web server needed.
+
+3. Configure environment variables on the backend:
+   ```bash
+   WEB_ADMIN_SECRET_KEY=<strong-random-key>
+   WEB_ADMIN_ADMIN_USER=<admin-username>
+   WEB_ADMIN_ADMIN_PASSWORD=<strong-password>
+   ```
+
+4. Start the backend:
+   ```bash
+   python -m web_admin.main
+   ```
+
+5. (Recommended) Place behind a reverse proxy (nginx/caddy) for HTTPS termination.
+
+### SPA Routing
+
+FastAPI is configured with a catch-all fallback that serves `index.html` for any path not matching a static file or API route. This enables client-side routing.
+
+## Security Notes
+
+- **Token storage**: Access token is held in a JavaScript memory variable — never persisted to localStorage or sessionStorage. Cleared on page close.
+- **Refresh token**: HttpOnly cookie managed server-side. Not accessible to JavaScript.
+- **PWA cache**: Service Worker caches only static shell assets (JS, CSS, HTML). API paths (`/auth/*`, `/watch/*`, `/admin/*`, `/health`, `/metrics`) are explicitly excluded from caching.
+- **CSP**: Consider adding Content-Security-Policy headers via reverse proxy in production.
+- **HTTPS**: Required in production to protect tokens in transit.
+
+## Release Checklist
+
+See [RELEASE_CHECKLIST.md](./RELEASE_CHECKLIST.md) for the full manual acceptance checklist covering auth, RBAC, PWA, messages, operator workflows, admin pages, and build verification.

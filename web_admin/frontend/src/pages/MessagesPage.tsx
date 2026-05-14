@@ -38,17 +38,7 @@ export function MessagesPage() {
   const handleSSEMessage = useCallback((data: unknown) => {
     const msg = data as InAppMessage;
     setMessages((prev) => [{ ...msg, is_read: false, read_at: null, created_at: new Date().toISOString() }, ...prev]);
-    showToast('info', msg.title || '新消息');
-
-    // Browser notification
-    if (Notification.permission === 'granted') {
-      try {
-        new Notification(msg.title || '新消息', { body: msg.body || '' });
-      } catch {
-        // Notification API not available
-      }
-    }
-  }, [showToast]);
+  }, []);
 
   const { connected } = useSSE('/me/messages/stream', {
     onMessage: handleSSEMessage,
@@ -63,13 +53,6 @@ export function MessagesPage() {
     30000,
     { enabled: !connected },
   );
-
-  // Request notification permission on first visit
-  useEffect(() => {
-    if ('Notification' in window && Notification.permission === 'default') {
-      Notification.requestPermission();
-    }
-  }, []);
 
   const handleMarkRead = async (id: number) => {
     try {
