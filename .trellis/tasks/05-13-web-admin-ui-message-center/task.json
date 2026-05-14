@@ -3,7 +3,7 @@
   "name": "web-admin-ui-message-center",
   "title": "Web Admin UI-5 站内消息中心与实时提醒",
   "description": "实现 InApp 消息后端、/me/messages API、SSE、未读 badge、消息中心页面与浏览器通知。",
-  "status": "in_progress",
+  "status": "completed",
   "dev_type": null,
   "scope": "fullstack:web_admin_ui:message-center",
   "package": null,
