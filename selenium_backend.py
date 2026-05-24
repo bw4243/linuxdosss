@@ -84,7 +84,6 @@ class SeleniumPageAdapter:
         return self._page.driver.get_cookies()
 
     def add_cookies(self, cookies: List[Dict[str, Any]]) -> int:
-        from cookie_codec import selenium_cookie_to_playwright
         added = 0
         for cookie in cookies:
             # Convert if needed (Playwright format -> Selenium format)
