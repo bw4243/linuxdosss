@@ -552,7 +552,7 @@ class LinuxDoAPIClient:
             return self._browser_topic_page
 
         try:
-            from seleniumbase_uc import create_uc_page, load_cookies
+            from browser_factory import create_browser_page
         except Exception as e:
             log.warning(f"Browser fallback unavailable: {e}")
             return None
@@ -561,7 +561,7 @@ class LinuxDoAPIClient:
             log.info("Cloudflare browser fallback forces headed mode", component="api_scraper")
 
         try:
-            page = create_uc_page(
+            page = create_browser_page(
                 headless=False,
                 proxy=cfg.proxy_server,
                 user_data_dir=cfg.user_data_dir,
@@ -579,11 +579,28 @@ class LinuxDoAPIClient:
         domain = urlparse(self.base_url).netloc or "linux.do"
         if cookies_path.exists():
             try:
-                self._browser_topic_page_cookie_ready = load_cookies(
-                    page.driver,
-                    cookies_path=cookies_path,
-                    domain=domain,
-                )
+                _raw = json.loads(cookies_path.read_text(encoding="utf-8"))
+                if isinstance(_raw, dict):
+                    _cookies = [
+                        {"name": n, "value": v, "domain": domain, "path": "/"}
+                        for n, v in _raw.items()
+                        if v is not None and v != ""
+                    ]
+                elif isinstance(_raw, list):
+                    _cookies = _raw
+                else:
+                    _cookies = []
+                _blocked = {"email", "destination_url", "sso_destination_url"}
+                _cookies = [c for c in _cookies if c.get("name") not in _blocked]
+                if _cookies:
+                    page.get(f"https://{domain}")
+                    time.sleep(2)
+                    page.add_cookies(_cookies)
+                    page.get(f"https://{domain}")
+                    time.sleep(3)
+                    self._browser_topic_page_cookie_ready = True
+                else:
+                    self._browser_topic_page_cookie_ready = False
             except Exception as e:
                 log.warning(f"Failed to load browser fallback cookies: {e}")
         else:
@@ -1256,7 +1273,10 @@ class LinuxDoAPIClient:
                         log.debug(f"HTML endpoint returned no topics: {candidate.url}")
                         
             except Exception as e:
-                log.debug(f"Failed to fetch from {candidate.url}: {e}")
+                if "challenge" in str(e).lower() or "cloudflare" in str(e).lower():
+                    log.warning(f"Cloudflare challenge blocked fetch from {candidate.url}: {e}")
+                else:
+                    log.debug(f"Failed to fetch from {candidate.url}: {e}")
                 continue
         
         # If all candidates failed
