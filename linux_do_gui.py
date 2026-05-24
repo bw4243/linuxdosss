@@ -261,12 +261,9 @@ else:
         pass
 
 try:
-    from seleniumbase_uc import (
-        DEFAULT_PROFILE_DIR,
-        create_uc_page,
-        load_cookies,
-        profile_has_browser_state,
-    )
+    from browser_factory import create_browser_page
+    from browser_paths import DEFAULT_PROFILE_DIR
+    from seleniumbase_uc import profile_has_browser_state
 except:
     print("pip install seleniumbase")
     sys.exit(1)
@@ -965,13 +962,35 @@ class Bot:
 
         s.lg(f"检测到 Cookie 文件，尝试优先复用: {s.cookies_path}")
         try:
-            loaded = load_cookies(
-                s.pg.driver,
-                Path(s.cookies_path),
-                domain=urlparse(s.cfg["base"]).netloc or "linux.do",
-            )
-            if not loaded:
+            import json
+            with open(s.cookies_path, "r", encoding="utf-8") as f:
+                raw_cookies = json.load(f)
+
+            domain = urlparse(s.cfg["base"]).netloc or "linux.do"
+
+            if isinstance(raw_cookies, dict):
+                cookies = [
+                    {"name": name, "value": value, "domain": domain, "path": "/"}
+                    for name, value in raw_cookies.items()
+                    if value is not None and value != ""
+                ]
+            elif isinstance(raw_cookies, list):
+                cookies = raw_cookies
+            else:
                 return False
+
+            blocked_names = {"email", "destination_url", "sso_destination_url"}
+            cookies = [c for c in cookies if c.get("name") not in blocked_names]
+
+            if not cookies:
+                return False
+
+            s.pg.get(f"https://{domain}")
+            time.sleep(2)
+            s.pg.add_cookies(cookies)
+            s.pg.get(f"https://{domain}")
+            time.sleep(3)
+
             user_ele = s.pg.ele("#current-user", timeout=3)
             if user_ele:
                 s.lg("已通过 cookies.json 复用登录态")
@@ -1029,11 +1048,11 @@ class Bot:
         }
         deleted = []
         try:
-            for cookie in s.pg.driver.get_cookies() or []:
+            for cookie in s.pg.cookies() or []:
                 name = (cookie or {}).get("name")
                 if name in stale_cookie_names:
                     try:
-                        s.pg.driver.delete_cookie(name)
+                        s.pg.delete_cookie(name)
                         deleted.append(name)
                     except Exception:
                         continue
@@ -1131,7 +1150,7 @@ class Bot:
                 # 设置窗口大小：宽度1200，高度为屏幕高度
                 s.lg(f"设置浏览器窗口大小: 1200x{screen_height}")
 
-                s.pg = create_uc_page(
+                s.pg = create_browser_page(
                     headless=headless,
                     proxy=s.cfg["proxy"],
                     user_data_dir=s.profile_dir,
@@ -1178,6 +1197,39 @@ class Bot:
                 s.lg(f"关闭浏览器时出错: {e}")
             s.pg = None  # 清空引用
 
+    def _sync_cookies_to_api_client(s):
+        """登录成功后，将浏览器 cookie 同步到 API 客户端的 cookies.json。
+
+        Web Admin 的 watch runtime 通过 LinuxDoAPIClient 发 HTTP 请求，
+        它从 {user_data_dir}/cookies.json 读取 cookie。GUI 用 Chrome profile
+        维持登录态，两者不共享。此方法在登录成功后自动桥接。
+        """
+        if not s.pg:
+            return
+        try:
+            browser_cookies = s.pg.cookies()
+            if not browser_cookies:
+                return
+            # 转为 {name: value} 格式，与 CookieManager.load_cookies 兼容
+            cookie_dict = {}
+            for c in browser_cookies:
+                name = c.get("name")
+                value = c.get("value")
+                if name and value:
+                    cookie_dict[name] = value
+
+            if not cookie_dict.get("cf_clearance") and not cookie_dict.get("_t"):
+                return  # 没有关键 cookie，跳过
+
+            import json
+            api_cookie_path = Path(os.environ.get("USER_DATA_DIR_PATH", "./dev_data/user_data")) / "cookies.json"
+            api_cookie_path.parent.mkdir(parents=True, exist_ok=True)
+            with open(api_cookie_path, "w", encoding="utf-8") as f:
+                json.dump(cookie_dict, f, ensure_ascii=False, indent=2)
+            s.lg(f"[Cookie 同步] 已同步 {len(cookie_dict)} 个 cookie 到 API 客户端: {api_cookie_path}")
+        except Exception as e:
+            s.lg(f"[Cookie 同步] 失败: {e}")
+
     def check_login(s, wait_for_login=True, max_wait=600, check_interval=15):
         """
         检查登录状态
@@ -1187,9 +1239,11 @@ class Bot:
         """
         s.lg("检查登录...")
         if s._reuse_existing_session(allow_latest_probe=False):
+            s._sync_cookies_to_api_client()
             return True
 
         if s._reuse_cookie_session():
+            s._sync_cookies_to_api_client()
             return True
 
         if wait_for_login:
@@ -1225,6 +1279,7 @@ class Bot:
                     except:
                         s.user_info = {"username": "用户"}
                     s.lg("已登录: " + s.user_info["username"])
+                    s._sync_cookies_to_api_client()
                     return True
             except Exception as e:
                 pass  # 未找到登录元素，继续等待
