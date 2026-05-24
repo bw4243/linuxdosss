@@ -25,7 +25,7 @@ from pathlib import Path
 if sys.platform == 'win32':
     sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')
 
-from seleniumbase_uc import create_uc_page
+from browser_factory import create_browser_page
 
 # ==================== 配置区域 ====================
 
@@ -85,7 +85,7 @@ class BrowserManager:
         """初始化浏览器"""
         log("正在初始化浏览器...")
 
-        self.page = create_uc_page(headless=Config.HEADLESS, proxy=Config.PROXY)
+        self.page = create_browser_page(headless=Config.HEADLESS, proxy=Config.PROXY)
         if Config.PROXY:
             log(f"已设置代理: {Config.PROXY}")
         if Config.HEADLESS:

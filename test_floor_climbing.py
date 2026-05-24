@@ -26,7 +26,7 @@ import sys
 import time
 import random
 
-from seleniumbase_uc import create_uc_page
+from browser_factory import create_browser_page
 
 # 配置
 PROXY = "127.0.0.1:7897"  # 代理地址，不需要则设为 None
@@ -60,7 +60,7 @@ def init_browser():
     user_data_dir = os.path.join(os.getcwd(), "browser_data")
     log(f"使用用户数据目录: {user_data_dir}")
 
-    page = create_uc_page(
+    page = create_browser_page(
         headless=HEADLESS,
         proxy=PROXY,
         user_data_dir=user_data_dir,

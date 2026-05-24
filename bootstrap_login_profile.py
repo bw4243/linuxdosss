@@ -12,18 +12,16 @@
 """
 
 import argparse
+import json
 import os
 import sys
 import time
 from datetime import datetime
 from pathlib import Path
 
-from seleniumbase_uc import (
-    DEFAULT_PROFILE_DIR,
-    create_uc_page,
-    profile_has_browser_state,
-    save_cookies,
-)
+from browser_factory import create_browser_page
+from browser_paths import DEFAULT_PROFILE_DIR
+from seleniumbase_uc import profile_has_browser_state
 
 
 def load_dotenv(env_path=".env"):
@@ -175,7 +173,7 @@ def main():
 
     page = None
     try:
-        page = create_uc_page(
+        page = create_browser_page(
             headless=False,
             proxy=args.proxy,
             user_data_dir=str(user_data_dir),
@@ -200,7 +198,9 @@ def main():
 
         if wait_for_manual_login(page, args.check_url, args.timeout, log):
             log.ok("登录成功，正在保存 Cookie...")
-            save_cookies(page.driver, Path("browser_data/cookies.json"))
+            cookies_path = Path("browser_data/cookies.json")
+            cookies_path.parent.mkdir(parents=True, exist_ok=True)
+            cookies_path.write_text(json.dumps(page.cookies(), indent=2, ensure_ascii=False))
             log.ok("Cookie 保存成功！主脚本将优先使用 Cookie 登录（更稳定）")
             log.ok(f"Profile 目录: {user_data_dir}")
             if args.keep_open:
