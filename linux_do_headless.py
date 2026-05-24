@@ -23,7 +23,8 @@ from urllib.parse import urljoin, urlparse
 
 import yaml
 
-from seleniumbase_uc import create_uc_page, load_cookies, profile_has_browser_state
+from browser_factory import create_browser_page
+from seleniumbase_uc import profile_has_browser_state
 
 
 def load_dotenv(env_path: str = ".env") -> None:
@@ -375,7 +376,34 @@ class LinuxDoHeadless:
 
         self.log.info(f"检测到 Cookie 文件，尝试优先复用: {self.cookies_path}")
         try:
-            loaded = load_cookies(self.page.driver, self.cookies_path, domain=self._get_cookie_domain())
+            import json as _json
+            _cp = self.cookies_path if isinstance(self.cookies_path, Path) else Path(self.cookies_path)
+            if _cp.exists():
+                _raw = _json.loads(_cp.read_text(encoding="utf-8"))
+                _domain = self._get_cookie_domain()
+                if isinstance(_raw, dict):
+                    _cookies = [
+                        {"name": n, "value": v, "domain": _domain, "path": "/"}
+                        for n, v in _raw.items()
+                        if v is not None and v != ""
+                    ]
+                elif isinstance(_raw, list):
+                    _cookies = _raw
+                else:
+                    _cookies = []
+                _blocked = {"email", "destination_url", "sso_destination_url"}
+                _cookies = [c for c in _cookies if c.get("name") not in _blocked]
+                if _cookies:
+                    self.page.get(f"https://{_domain}")
+                    time.sleep(2)
+                    self.page.add_cookies(_cookies)
+                    self.page.get(f"https://{_domain}")
+                    time.sleep(3)
+                    loaded = True
+                else:
+                    loaded = False
+            else:
+                loaded = False
             if not loaded:
                 self.log.warning("Cookie 注入失败")
                 return False
@@ -711,7 +739,7 @@ class LinuxDoHeadless:
         self.log.info("启动浏览器...")
         try:
             self.headless = bool(headless)
-            self.page = create_uc_page(
+            self.page = create_browser_page(
                 headless=headless,
                 proxy=proxy or self.proxy,
                 challenge_config={
