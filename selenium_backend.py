@@ -2,7 +2,6 @@
 """SeleniumBase backend adapter implementing BrowserPage protocol."""
 from __future__ import annotations
 
-import os
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -11,7 +10,6 @@ from seleniumbase_uc import (
     SBPage,
     SBElement,
     create_uc_page,
-    DEFAULT_PROFILE_DIR,
 )
 
 
@@ -86,7 +84,7 @@ class SeleniumPageAdapter:
     def add_cookies(self, cookies: List[Dict[str, Any]]) -> int:
         added = 0
         for cookie in cookies:
-            # Convert if needed (Playwright format -> Selenium format)
+            # Strip keys unsupported by Selenium's add_cookie
             selenium_cookie = cookie.copy()
             selenium_cookie.pop("sameSite", None)
             selenium_cookie.pop("expirationDate", None)
