@@ -146,6 +146,13 @@ def main():
     args = parse_args()
     log = Logger()
 
+    # Auto-migrate legacy cookies if using CloakBrowser
+    from browser_factory import BACKEND
+    if BACKEND == "cloakbrowser":
+        from legacy_state_migrator import migrate_legacy_cookies
+        from browser_paths import COOKIES_JSON, BROWSER_DATA_DIR
+        migrate_legacy_cookies(COOKIES_JSON, BROWSER_DATA_DIR)
+
     if not sys.stdin or not sys.stdin.isatty():
         log.err("初始化登录态脚本必须在本地交互式终端中运行")
         sys.exit(1)
