@@ -44,28 +44,21 @@ pip install seleniumbase pystray pillow
 pip install -r requirements.txt
 ```
 
-### CloakBrowser 后端（可选）
+### CloakBrowser 后端（默认）
 
-项目支持 CloakBrowser 作为浏览器后端，提供更强的反检测能力。
+项目默认使用 CloakBrowser 作为浏览器后端，提供更强的反检测能力。
 
 ```bash
 pip install cloakbrowser
-```
-
-设置环境变量切换后端：
-```bash
-BROWSER_BACKEND=cloakbrowser python linux_do_gui.py
-```
-
-Linux 系统依赖：
-```bash
 playwright install-deps chromium
 ```
 
-注意事项：
-- CloakBrowser 要求 Python >= 3.9
-- 首次运行会自动下载浏览器二进制（~200MB）
-- SeleniumBase 仍为默认后端，保持 Python 3.8 兼容性
+首次运行会自动下载浏览器二进制（~200MB）。
+
+如需回退到 SeleniumBase：
+```bash
+BROWSER_BACKEND=seleniumbase python linux_do_gui.py
+```
 
 ### 运行
 

@@ -2,7 +2,7 @@
 """Browser backend factory with environment-based selection."""
 import os
 
-BACKEND = os.environ.get("BROWSER_BACKEND", "seleniumbase")
+BACKEND = os.environ.get("BROWSER_BACKEND", "cloakbrowser")
 
 
 def create_browser_page(*, headless=False, proxy=None, user_data_dir=None,
@@ -11,8 +11,8 @@ def create_browser_page(*, headless=False, proxy=None, user_data_dir=None,
     """Create browser page using configured backend.
 
     Backend selection:
-    - BROWSER_BACKEND=cloakbrowser: Use CloakBrowser (requires Python 3.9+)
-    - BROWSER_BACKEND=seleniumbase (default): Use SeleniumBase UC
+    - BROWSER_BACKEND=cloakbrowser (default): Use CloakBrowser
+    - BROWSER_BACKEND=seleniumbase: Use SeleniumBase UC (legacy fallback)
     """
     if BACKEND == "cloakbrowser":
         from cloakbrowser_backend import create_cb_page
