@@ -457,3 +457,52 @@ class TestWatchTuningApi:
 
         assert resp.status_code == 200
         assert "items" in resp.json()
+
+
+class TestFixtureExport:
+    def test_export_watch_eval_fixture_groups_feedback(self, migrated_db, tmp_path):
+        from scripts.export_watch_eval_fixture import export_fixture
+
+        conn = sqlite3.connect(migrated_db)
+        relevant_id = _insert_eval_observation(
+            conn,
+            topic_id=30,
+            title="codex speed",
+            stage="enriched_hit",
+            disposition="hit",
+            label="relevant",
+        )
+        irrelevant_id = _insert_eval_observation(
+            conn,
+            topic_id=31,
+            title="life topic",
+            stage="unmatched_sample",
+            disposition="unmatched",
+            label="irrelevant",
+            rule_name=None,
+            rule_hash=None,
+        )
+        rejected_id = _insert_eval_observation(
+            conn,
+            topic_id=32,
+            title="gpt refund",
+            stage="llm_rejected",
+            disposition="skipped",
+            label="irrelevant",
+        )
+        conn.commit()
+        conn.close()
+
+        output_path = tmp_path / "fixture.json"
+        payload = export_fixture(migrated_db, "ai", output_path)
+
+        assert output_path.exists()
+        assert payload["samples"]["relevant"][0]["observation_id"] == relevant_id
+        assert (
+            payload["samples"]["irrelevant_no_keyword_match"][0]["observation_id"]
+            == irrelevant_id
+        )
+        assert (
+            payload["samples"]["llm_rejected_keyword_hits"][0]["observation_id"]
+            == rejected_id
+        )
