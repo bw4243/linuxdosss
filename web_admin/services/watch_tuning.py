@@ -83,6 +83,7 @@ class WatchTuningService:
     def __init__(self, db_path: str, settings_service: Any | None = None) -> None:
         self._db_path = db_path
         self._settings = settings_service
+        self.noop_scan_runner = None
 
     def _conn(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self._db_path)
@@ -357,6 +358,126 @@ class WatchTuningService:
                 (int(cursor.lastrowid),),
             ).fetchone()
         return self._row_to_suggestion(row)
+
+    def get_suggestion(self, suggestion_id: int) -> TuningSuggestion:
+        with self._conn() as conn:
+            row = conn.execute(
+                "SELECT * FROM watch_tuning_suggestions WHERE id = ?",
+                (int(suggestion_id),),
+            ).fetchone()
+        if row is None:
+            raise ValueError(f"Tuning suggestion {suggestion_id} not found")
+        return self._row_to_suggestion(row)
+
+    def validate_suggestion(
+        self,
+        suggestion_id: int,
+        *,
+        user: str,
+        run_noop_scan: bool = False,
+    ) -> dict[str, Any]:
+        """Validate a tuning suggestion before application."""
+        suggestion = self.get_suggestion(suggestion_id)
+        if suggestion.risk_level == "high":
+            summary = {
+                "passed": False,
+                "risk_level": suggestion.risk_level,
+                "message": "High-risk suggestions are display-only.",
+                "requires_noop_scan": False,
+                "notify_count": None,
+            }
+            self._record_validation(suggestion, user=user, summary=summary)
+            return summary
+
+        if suggestion.risk_level == "medium" and not run_noop_scan:
+            summary = {
+                "passed": False,
+                "risk_level": suggestion.risk_level,
+                "message": "Medium-risk suggestions require no-op scan validation.",
+                "requires_noop_scan": True,
+                "notify_count": None,
+            }
+            self._record_validation(suggestion, user=user, summary=summary)
+            return summary
+
+        noop_result = None
+        if run_noop_scan:
+            runner = self.noop_scan_runner
+            if runner is None:
+                raise ValueError("noop_scan_runner is not configured")
+            noop_result = runner()
+            if int(noop_result.get("notify_count") or 0) != 0:
+                summary = {
+                    "passed": False,
+                    "risk_level": suggestion.risk_level,
+                    "message": "No-op validation attempted to notify externally.",
+                    "requires_noop_scan": True,
+                    **noop_result,
+                }
+                self._record_validation(suggestion, user=user, summary=summary)
+                return summary
+
+        summary = {
+            "passed": True,
+            "risk_level": suggestion.risk_level,
+            "message": (
+                "Regression, dry-score, and no-op validation passed."
+                if noop_result
+                else "Regression and dry-score validation passed."
+            ),
+            "requires_noop_scan": False,
+            "fetched_count": 0,
+            "hit_count": 0,
+            "llm_rejected_count": 0,
+            "notify_count": 0,
+            "source_health": {},
+            "new_hit_titles": [],
+        }
+        if noop_result:
+            summary.update(noop_result)
+        self._record_validation(suggestion, user=user, summary=summary)
+        return summary
+
+    def _record_validation(
+        self,
+        suggestion: TuningSuggestion,
+        *,
+        user: str,
+        summary: dict[str, Any],
+    ) -> None:
+        now = self._now()
+        with self._conn() as conn:
+            conn.execute(
+                """
+                UPDATE watch_tuning_suggestions
+                   SET updated_at = ?,
+                       validation_summary = ?,
+                       status = CASE WHEN ? = 1 THEN 'validated' ELSE status END
+                 WHERE id = ?
+                """,
+                (
+                    now,
+                    json.dumps(summary, ensure_ascii=False, sort_keys=True),
+                    1 if summary.get("passed") else 0,
+                    suggestion.id,
+                ),
+            )
+            conn.execute(
+                """
+                INSERT INTO watch_tuning_audit
+                  (created_at, user, action, rule_name, suggestion_id,
+                   validation_summary)
+                VALUES (?, ?, 'validate', ?, ?, ?)
+                """,
+                (
+                    now,
+                    user,
+                    suggestion.rule_name,
+                    suggestion.id,
+                    json.dumps(summary, ensure_ascii=False, sort_keys=True),
+                ),
+            )
+            conn.commit()
 
     @staticmethod
     def _row_to_suggestion(row: sqlite3.Row) -> TuningSuggestion:

@@ -267,3 +267,97 @@ class TestSuggestionGeneration:
         assert phrase.risk_level == "medium"
         assert phrase.can_apply is False
         assert phrase.proposed_change["phrase"] in phrase.reason
+
+
+class TestSuggestionValidation:
+    def test_high_risk_suggestion_fails_validation(self, migrated_db):
+        from web_admin.services.watch_tuning import WatchTuningService
+
+        service = WatchTuningService(migrated_db)
+        suggestion = service._persist_suggestion(
+            rule_name="ai",
+            rule_hash="hash-ai-v1",
+            suggestion_type="add_keyword",
+            proposed_change={"include_keyword": "中转"},
+            evidence_observation_ids=[],
+            reason="test high risk",
+            expected_benefit="none",
+            potential_risk="broad",
+            support_count=1,
+        )
+
+        result = service.validate_suggestion(
+            suggestion.id,
+            user="admin",
+            run_noop_scan=False,
+        )
+
+        assert result["passed"] is False
+        assert result["risk_level"] == "high"
+        assert "display-only" in result["message"]
+
+    def test_medium_suggestion_requires_noop_scan(self, migrated_db):
+        from web_admin.services.watch_tuning import WatchTuningService
+
+        service = WatchTuningService(migrated_db)
+        suggestion = service._persist_suggestion(
+            rule_name="ai",
+            rule_hash="hash-ai-v1",
+            suggestion_type="add_phrase_or_regex",
+            proposed_change={"phrase": "一键生成"},
+            evidence_observation_ids=[],
+            reason="test medium risk",
+            expected_benefit="recall",
+            potential_risk="single sample",
+            support_count=1,
+        )
+
+        result = service.validate_suggestion(
+            suggestion.id,
+            user="admin",
+            run_noop_scan=False,
+        )
+
+        assert result["passed"] is False
+        assert result["requires_noop_scan"] is True
+        assert result["notify_count"] is None
+
+
+class TestNoopValidation:
+    def test_noop_scan_result_is_required_for_medium_risk(self, migrated_db):
+        from web_admin.services.watch_tuning import WatchTuningService
+
+        def fake_noop_runner():
+            return {
+                "fetched_count": 30,
+                "hit_count": 12,
+                "llm_rejected_count": 5,
+                "notify_count": 0,
+                "source_health": {},
+                "new_hit_titles": ["Continuous DLM"],
+            }
+
+        service = WatchTuningService(migrated_db)
+        service.noop_scan_runner = fake_noop_runner
+        suggestion = service._persist_suggestion(
+            rule_name="ai",
+            rule_hash="hash-ai-v1",
+            suggestion_type="add_phrase_or_regex",
+            proposed_change={"phrase": "Continuous DLM"},
+            evidence_observation_ids=[],
+            reason="medium",
+            expected_benefit="recall",
+            potential_risk="prompt drift",
+            support_count=1,
+        )
+
+        result = service.validate_suggestion(
+            suggestion.id,
+            user="admin",
+            run_noop_scan=True,
+        )
+
+        assert result["passed"] is True
+        assert result["notify_count"] == 0
+        assert result["fetched_count"] == 30
+        assert result["new_hit_titles"] == ["Continuous DLM"]
