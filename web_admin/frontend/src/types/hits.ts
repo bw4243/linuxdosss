@@ -59,3 +59,12 @@ export interface FeedbackEntry {
   note: string | null;
   created_at?: string | null;
 }
+
+export interface PaginatedResponse<T> {
+  items: T[];
+  total: number;
+  offset: number;
+  limit: number;
+}
+
+export type PaginatedHits = PaginatedResponse<HitSummary>;

@@ -105,7 +105,7 @@ def client(tmp_path, mock_assembly):
 
     config = WebAdminConfig(
         db_path=str(tmp_path / "test.db"),
-        secret_key="test-secret",
+        secret_key="test-secret-key-with-32-bytes-minimum",
         dev_mode=True,
         migrations_dir=str(
             os.path.join(os.path.dirname(__file__), "..", "..", "ai_comment_core", "migrations")
@@ -379,18 +379,64 @@ class TestHitHistory:
                 "judge_status": "approved",
             }
         ]
+        mock_assembly.store().count_hits.return_value = 1
 
         resp = client.get("/watch/hits", headers=_auth(viewer_token))
         assert resp.status_code == 200
         data = resp.json()
-        assert len(data) == 1
-        assert data[0]["rule_name"] == "my-rule"
-        assert data[0]["id"] == 7
-        assert data[0]["topic_id"] == 42
-        assert data[0]["source_key"] == "latest"
-        assert data[0]["title"] == "Test Topic"
-        assert data[0]["score"] == 3.5
-        assert data[0]["judge_status"] == "approved"
+        assert data["total"] == 1
+        assert data["offset"] == 0
+        assert data["limit"] == 50
+        assert len(data["items"]) == 1
+        assert data["items"][0]["rule_name"] == "my-rule"
+        assert data["items"][0]["id"] == 7
+        assert data["items"][0]["topic_id"] == 42
+        assert data["items"][0]["source_key"] == "latest"
+        assert data["items"][0]["title"] == "Test Topic"
+        assert data["items"][0]["score"] == 3.5
+        assert data["items"][0]["judge_status"] == "approved"
+
+    def test_list_hits_with_offset(self, client, viewer_token, mock_assembly):
+        mock_assembly.store().list_recent_hits_with_details.return_value = [
+            {
+                "id": 55,
+                "rule_name": "rule-b",
+                "topic_id": 100,
+                "source_key": "latest",
+                "title": "Offset Topic",
+                "first_seen_at": "2026-01-02T10:00:00+00:00",
+                "last_seen_at": "2026-01-02T11:00:00+00:00",
+                "status": "notified",
+                "score": 2.0,
+                "judge_status": None,
+            }
+        ]
+        mock_assembly.store().count_hits.return_value = 75
+
+        resp = client.get("/watch/hits?limit=50&offset=50", headers=_auth(viewer_token))
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["total"] == 75
+        assert data["offset"] == 50
+        assert data["limit"] == 50
+        assert len(data["items"]) == 1
+        mock_assembly.store().list_recent_hits_with_details.assert_called_with(limit=50, offset=50)
+
+    def test_list_hits_empty_offset(self, client, viewer_token, mock_assembly):
+        mock_assembly.store().list_recent_hits_with_details.return_value = []
+        mock_assembly.store().count_hits.return_value = 30
+
+        resp = client.get("/watch/hits?offset=100", headers=_auth(viewer_token))
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["total"] == 30
+        assert data["offset"] == 100
+        assert data["items"] == []
+
+    @pytest.mark.parametrize("query", ["?limit=0", "?limit=201", "?offset=-1"])
+    def test_list_hits_invalid_pagination(self, client, viewer_token, query):
+        resp = client.get(f"/watch/hits{query}", headers=_auth(viewer_token))
+        assert resp.status_code == 422
 
     def test_list_hits_unauthenticated(self, client):
         resp = client.get("/watch/hits")

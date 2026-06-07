@@ -534,6 +534,33 @@ class TestStoreHits(_StoreCase):
         self.assertEqual(pending[0][1].topic_id, 1)
         self.assertEqual(pending[1][1].topic_id, 2)
 
+    def test_list_recent_hits_with_details_supports_offset_and_total_count(self) -> None:
+        base_time = _utc(2026, 5, 4, 10, 0)
+
+        for topic_id in (1, 2, 3):
+            item = _make_item(topic_id=topic_id, title=f"topic {topic_id}")
+            item_id = self.store.upsert_item(item)
+            verdict = _make_verdict(
+                item,
+                self.rule,
+                DedupAction.NEW,
+                first_seen=base_time + timedelta(minutes=topic_id),
+                last_seen=base_time + timedelta(minutes=topic_id),
+            )
+            self.store.record_hit(
+                verdict,
+                item_id=item_id,
+                score=float(topic_id),
+                reasons=("title:foo",),
+            )
+
+        page = self.store.list_recent_hits_with_details(limit=2, offset=1)
+
+        self.assertEqual(self.store.count_hits(), 3)
+        self.assertEqual([hit["topic_id"] for hit in page], [2, 1])
+        self.assertEqual([hit["title"] for hit in page], ["topic 2", "topic 1"])
+        self.assertEqual([hit["rule_name"] for hit in page], ["rule-1", "rule-1"])
+
     def test_mark_hit_skipped_excludes_from_pending(self) -> None:
         verdict = _make_verdict(
             self.item, self.rule, DedupAction.NEW,

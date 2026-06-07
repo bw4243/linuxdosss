@@ -142,6 +142,13 @@ class HitResponse(BaseModel):
     judge_status: Optional[str] = None
 
 
+class PaginatedHitsResponse(BaseModel):
+    items: list[HitResponse]
+    total: int
+    offset: int
+    limit: int
+
+
 class EvalObservationResponse(BaseModel):
     id: int
     created_at: str
@@ -1125,16 +1132,24 @@ def list_runs(
     ]
 
 
-@router.get("/hits", response_model=list[HitResponse])
+@router.get("/hits", response_model=PaginatedHitsResponse)
 def list_hits(
     request: Request,
-    limit: int = 50,
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
     user: User = Depends(_read_dep),
 ):
-    """Return recent hit history with correct rule names (not pending-only)."""
+    """Return recent hit history with pagination support."""
     assembly = _get_assembly(request)
-    hits = assembly.store().list_recent_hits_with_details(limit=limit)
-    return [HitResponse(**h) for h in hits]
+    store = assembly.store()
+    hits = store.list_recent_hits_with_details(limit=limit, offset=offset)
+    total = store.count_hits()
+    return PaginatedHitsResponse(
+        items=[HitResponse(**h) for h in hits],
+        total=total,
+        offset=offset,
+        limit=limit,
+    )
 
 
 @router.get("/eval/observations", response_model=PaginatedEvalObservationsResponse)

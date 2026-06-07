@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useParams, useNavigate, useLocation } from 'react-router-dom';
 import { useFetch } from '../hooks/useFetch';
 import { api, ApiRequestError } from '../api/client';
 import { useAuth } from '../auth/AuthProvider';
@@ -28,6 +28,7 @@ function safeExternalUrl(value: string): string | null {
 export function HitDetailPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const location = useLocation();
   const { user } = useAuth();
   const { showToast } = useToast();
   const canOperate = user ? isOperator(user.role) : false;
@@ -103,7 +104,10 @@ export function HitDetailPage() {
 
   return (
     <div className="page detail-page">
-      <button className="btn-back" onClick={() => navigate('/hits')}>
+      <button
+        className="btn-back"
+        onClick={() => navigate({ pathname: '/hits', search: location.search })}
+      >
         ← 返回列表
       </button>
 

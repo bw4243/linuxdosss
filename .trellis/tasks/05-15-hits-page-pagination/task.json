@@ -1,0 +1,53 @@
+{
+  "id": "hits-page-pagination",
+  "name": "hits-page-pagination",
+  "title": "Web Admin 命中记录页面分页支持",
+  "description": "为 /watch/hits 后端端点和前端 HitsPage 添加 offset 分页，解决数据量增长后无法翻页浏览的问题。",
+  "status": "done",
+  "dev_type": "feature",
+  "scope": "frontend+backend",
+  "package": null,
+  "priority": "P1",
+  "creator": "bayer",
+  "assignee": "bayer",
+  "createdAt": "2026-05-15",
+  "completedAt": null,
+  "branch": null,
+  "base_branch": "main",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [
+    {
+      "id": "backend-pagination",
+      "title": "后端: store + API 端点支持 offset 分页",
+      "status": "done"
+    },
+    {
+      "id": "frontend-pagination-component",
+      "title": "前端: 创建通用 Pagination 组件",
+      "status": "done"
+    },
+    {
+      "id": "frontend-hits-page-integration",
+      "title": "前端: HitsPage 集成分页",
+      "status": "done"
+    },
+    {
+      "id": "tests",
+      "title": "后端 API 分页测试",
+      "status": "done"
+    }
+  ],
+  "children": [],
+  "parent": null,
+  "relatedFiles": [
+    "web_admin/routers/watch.py",
+    "web_admin/frontend/src/pages/HitsPage.tsx",
+    "web_admin/frontend/src/types/hits.ts",
+    "content_watch/store.py",
+    "web_admin/frontend/src/hooks/useFetch.ts"
+  ],
+  "notes": "",
+  "meta": {}
+}

@@ -1594,7 +1594,7 @@ class WatchStore:
         return [str(row["title"]) for row in rows if str(row["title"]).strip()]
 
     def list_recent_hits_with_details(
-        self, *, limit: int = 50
+        self, *, limit: int = 50, offset: int = 0
     ) -> List[dict]:
         """Return recent hits with rule name, item title, score, status."""
         with self._lock:
@@ -1614,9 +1614,9 @@ class WatchStore:
                   JOIN watch_items i ON i.id = h.item_id
                   JOIN watch_rules r ON r.rule_hash = h.rule_id
               ORDER BY h.last_seen_at DESC, h.id DESC
-                 LIMIT ?
+                 LIMIT ? OFFSET ?
                 """,
-                (int(limit),),
+                (int(limit), int(offset)),
             ).fetchall()
         return [
             {
@@ -1633,6 +1633,19 @@ class WatchStore:
             }
             for row in rows
         ]
+
+    def count_hits(self) -> int:
+        """Return total number of hits (for pagination)."""
+        with self._lock:
+            row = self._conn.execute(
+                """
+                SELECT COUNT(*) AS cnt
+                  FROM watch_hits h
+                  JOIN watch_items i ON i.id = h.item_id
+                  JOIN watch_rules r ON r.rule_hash = h.rule_id
+                """
+            ).fetchone()
+        return int(row["cnt"]) if row else 0
 
 
 # ---------------------------------------------------------------------------
