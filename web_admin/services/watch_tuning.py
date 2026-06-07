@@ -693,6 +693,7 @@ class WatchTuningService:
         store = WatchStore(self._db_path)
         current_rule = store.get_rule_by_name(rule_name)
         store.upsert_rule(previous_rule, event="rollback")
+        regression = self._regression_validation_for_rule(rule_name, previous_rule)
         now = self._now()
         with self._conn() as conn:
             conn.execute(
@@ -708,8 +709,9 @@ class WatchTuningService:
                 """
                 INSERT INTO watch_tuning_audit
                   (created_at, user, action, rule_name, suggestion_id,
-                   previous_rule_hash, new_rule_hash, previous_rule_payload)
-                VALUES (?, ?, 'rollback', ?, ?, ?, ?, ?)
+                   previous_rule_hash, new_rule_hash, validation_summary,
+                   previous_rule_payload)
+                VALUES (?, ?, 'rollback', ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     now,
@@ -718,6 +720,7 @@ class WatchTuningService:
                     suggestion.id,
                     compute_rule_hash(current_rule) if current_rule else None,
                     compute_rule_hash(previous_rule),
+                    json.dumps({"regression": regression}, ensure_ascii=False, sort_keys=True),
                     row["previous_rule_payload"],
                 ),
             )
@@ -726,6 +729,7 @@ class WatchTuningService:
             "status": "rolled_back",
             "suggestion_id": suggestion.id,
             "rule_name": rule_name,
+            "regression": regression,
         }
 
     def _validation_evidence(self, suggestion: TuningSuggestion) -> dict[str, Any]:
@@ -780,6 +784,23 @@ class WatchTuningService:
         if not rules:
             return {"passed": False, "false_positive_titles": [], "error": "fixture_has_no_rule"}
         candidate_rule = self._rule_with_change(rules[0], suggestion)
+        return self._regression_validation_for_rule(suggestion.rule_name, candidate_rule)
+
+    def _regression_validation_for_rule(
+        self,
+        rule_name: str,
+        candidate_rule: Any,
+    ) -> dict[str, Any]:
+        fixture_path = (
+            Path(__file__).resolve().parents[2]
+            / "content_watch"
+            / "tests"
+            / "fixtures"
+            / "ai_rule_regression.json"
+        )
+        if rule_name != "ai" or not fixture_path.exists():
+            return {"passed": True, "skipped": "no_fixture"}
+        payload = json.loads(fixture_path.read_text(encoding="utf-8"))
         false_positive_titles: list[str] = []
         for sample in payload["samples"].get("irrelevant_no_keyword_match", []):
             title = sample.get("title", "")

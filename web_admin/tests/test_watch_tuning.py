@@ -616,6 +616,7 @@ class TestApplyRollback:
         restored = WatchStore(migrated_db).get_rule_by_name("ai")
 
         assert rollback["status"] == "rolled_back"
+        assert rollback["regression"]["passed"] is True
         assert restored.include_keywords == ("gpt",)
 
     def test_apply_medium_phrase_after_noop_validation(self, migrated_db):
