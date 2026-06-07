@@ -24,6 +24,7 @@ from .routers.messages import router as messages_router
 from .routers.metrics import router as metrics_router
 from .routers.recommendations import router as recommendations_router
 from .routers.watch import router as watch_router
+from .routers.watch_tuning import router as watch_tuning_router
 from .services.audit_log import AuditLog, AuditLogQueue
 from .services.llm_telemetry import LLMTelemetry, TelemetryRecord
 from .services.messages import InAppMessageService, SSEBroadcaster
@@ -131,6 +132,7 @@ def create_app(config: WebAdminConfig | None = None) -> FastAPI:
     app.include_router(metrics_router)
     app.include_router(auth_router)
     app.include_router(watch_router)
+    app.include_router(watch_tuning_router)
     app.include_router(admin_router)
     app.include_router(autotune_router)
     app.include_router(recommendations_router)

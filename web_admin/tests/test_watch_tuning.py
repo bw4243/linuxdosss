@@ -7,6 +7,7 @@ import sqlite3
 from datetime import datetime, timezone
 
 import pytest
+from fastapi.testclient import TestClient
 
 
 def _migrations_dir() -> str:
@@ -17,6 +18,10 @@ def _migrations_dir() -> str:
         "ai_comment_core",
         "migrations",
     )
+
+
+def _auth(token: str) -> dict[str, str]:
+    return {"Authorization": f"Bearer {token}"}
 
 
 class TestMigration023:
@@ -405,3 +410,50 @@ class TestApplyRollback:
 
         assert rollback["status"] == "rolled_back"
         assert restored.include_keywords == ("gpt",)
+
+
+class TestWatchTuningApi:
+    def test_viewer_can_read_quality(self, tmp_path):
+        from web_admin.app import create_app
+        from web_admin.config import WebAdminConfig
+
+        config = WebAdminConfig(
+            db_path=str(tmp_path / "api.db"),
+            secret_key="test-secret",
+            dev_mode=True,
+            migrations_dir=_migrations_dir(),
+        )
+        app = create_app(config)
+        with TestClient(app) as client:
+            token = client.post(
+                "/auth/login",
+                json={"username": "admin", "password": "admin123"},
+            ).json()["access_token"]
+            resp = client.get("/watch/quality/rules?rule=ai", headers=_auth(token))
+
+        assert resp.status_code == 200
+        assert resp.json()["rule_name"] == "ai"
+
+    def test_operator_can_generate_suggestions(self, tmp_path):
+        from web_admin.app import create_app
+        from web_admin.config import WebAdminConfig
+
+        config = WebAdminConfig(
+            db_path=str(tmp_path / "api-generate.db"),
+            secret_key="test-secret",
+            dev_mode=True,
+            migrations_dir=_migrations_dir(),
+        )
+        app = create_app(config)
+        with TestClient(app) as client:
+            token = client.post(
+                "/auth/login",
+                json={"username": "admin", "password": "admin123"},
+            ).json()["access_token"]
+            resp = client.get(
+                "/watch/tuning/suggestions?rule=ai&generate=true",
+                headers=_auth(token),
+            )
+
+        assert resp.status_code == 200
+        assert "items" in resp.json()
