@@ -535,6 +535,12 @@ Completed on 2026-06-08:
   - rollback of latest applied tuning suggestion
 - Added default no-op validation scan support using a copied SQLite database
   and a no-op push strategy.
+- Expanded suggestion generation coverage for:
+  - repeated entity `add_keyword`
+  - irrelevant-hit `add_exclude_keyword`
+  - low-precision `adjust_threshold`
+- Added validation evidence for regression fixture checks and labeled feedback
+  dry-score summaries.
 - Added minimal API routes:
   - `GET /watch/quality/rules`
   - `GET /watch/tuning/suggestions`
@@ -549,7 +555,7 @@ Completed on 2026-06-08:
 Verification:
 
 - `pytest web_admin/tests/test_watch_tuning.py web_admin/tests/test_autotune.py web_admin/tests/test_watch_api.py content_watch/tests/test_ai_rule_regression.py content_watch/tests/test_rules.py watch_runtime/tests/test_ticks.py -q`
-  - `145 passed`
+  - `149 passed`
 - `pytest content_watch/tests/test_store_migration.py web_admin/tests/test_migration_015_016.py web_admin/tests/test_watch_tuning.py::TestMigration023 -q`
   - `24 passed`
 - Autonomous background rule mutation.
