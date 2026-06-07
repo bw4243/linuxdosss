@@ -569,6 +569,7 @@ class WatchTuningService:
             "notify_count": 0,
             "source_health": {},
             "new_hit_titles": [],
+            **self._validation_evidence(suggestion),
         }
         if noop_result:
             summary.update(noop_result)
@@ -726,6 +727,106 @@ class WatchTuningService:
             "suggestion_id": suggestion.id,
             "rule_name": rule_name,
         }
+
+    def _validation_evidence(self, suggestion: TuningSuggestion) -> dict[str, Any]:
+        return {
+            "regression": self._regression_validation(suggestion),
+            "dry_score": self._dry_score_validation(suggestion),
+        }
+
+    def _dry_score_validation(self, suggestion: TuningSuggestion) -> dict[str, Any]:
+        from content_watch.store import WatchStore
+
+        store = WatchStore(self._db_path)
+        rule = store.get_rule_by_name(suggestion.rule_name)
+        if rule is None:
+            return {
+                "evaluated": 0,
+                "relevant_matches": 0,
+                "irrelevant_matches": 0,
+                "skipped": "rule_not_found",
+            }
+        candidate_rule = self._rule_with_change(rule, suggestion)
+        rows = self._labeled_observations(suggestion.rule_name)
+        relevant_matches = 0
+        irrelevant_matches = 0
+        for row in rows:
+            matched = self._score_title(candidate_rule, row["title"])
+            if row["label"] == "relevant" and matched:
+                relevant_matches += 1
+            elif row["label"] == "irrelevant" and matched:
+                irrelevant_matches += 1
+        return {
+            "evaluated": len(rows),
+            "relevant_matches": relevant_matches,
+            "irrelevant_matches": irrelevant_matches,
+        }
+
+    def _regression_validation(self, suggestion: TuningSuggestion) -> dict[str, Any]:
+        fixture_path = (
+            Path(__file__).resolve().parents[2]
+            / "content_watch"
+            / "tests"
+            / "fixtures"
+            / "ai_rule_regression.json"
+        )
+        if suggestion.rule_name != "ai" or not fixture_path.exists():
+            return {"passed": True, "skipped": "no_fixture"}
+
+        from content_watch.rule_io import rules_from_export_payload
+
+        payload = json.loads(fixture_path.read_text(encoding="utf-8"))
+        rules = rules_from_export_payload(payload["rule_export"])
+        if not rules:
+            return {"passed": False, "false_positive_titles": [], "error": "fixture_has_no_rule"}
+        candidate_rule = self._rule_with_change(rules[0], suggestion)
+        false_positive_titles: list[str] = []
+        for sample in payload["samples"].get("irrelevant_no_keyword_match", []):
+            title = sample.get("title", "")
+            if self._score_title(candidate_rule, title):
+                false_positive_titles.append(title)
+        return {
+            "passed": not false_positive_titles,
+            "false_positive_titles": false_positive_titles,
+        }
+
+    def _score_title(self, rule: Any, title: str) -> bool:
+        from ai_comment_core.config import Config
+        from ai_comment_core.settings import build_settings_for_test
+        from content_watch.models import WatchItem
+        from content_watch.rules import score_item
+
+        item = WatchItem(
+            topic_id=999000,
+            source_key=rule.source_expr.split(",", 1)[0] or "latest",
+            title=title,
+            url="https://linux.do/t/watch-tuning-validation",
+            author="",
+            created_at=datetime.now(tz=timezone.utc),
+        )
+        settings = build_settings_for_test(Config.from_env()).watch
+        return bool(score_item([rule], item, settings).matched_rules)
+
+    def _rule_with_change(self, rule: Any, suggestion: TuningSuggestion) -> Any:
+        change = suggestion.proposed_change
+        if suggestion.suggestion_type == "add_keyword":
+            keyword = str(change["include_keyword"]).strip()
+            if keyword in rule.include_keywords:
+                return rule
+            return replace(rule, include_keywords=tuple([*rule.include_keywords, keyword]))
+        if suggestion.suggestion_type == "add_phrase_or_regex":
+            phrase = str(change["phrase"]).strip()
+            if phrase in rule.include_keywords:
+                return rule
+            return replace(rule, include_keywords=tuple([*rule.include_keywords, phrase]))
+        if suggestion.suggestion_type == "add_exclude_keyword":
+            keyword = str(change["exclude_keyword"]).strip()
+            if keyword in rule.exclude_keywords:
+                return rule
+            return replace(rule, exclude_keywords=tuple([*rule.exclude_keywords, keyword]))
+        if suggestion.suggestion_type == "adjust_threshold":
+            return replace(rule, threshold=float(change["threshold"]))
+        return rule
 
     def run_noop_validation_scan(self) -> dict[str, Any]:
         """Run one watch scan against a copied DB with no external notifications."""

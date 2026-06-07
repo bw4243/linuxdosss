@@ -428,6 +428,69 @@ class TestSuggestionValidation:
         assert result["requires_noop_scan"] is True
         assert result["notify_count"] is None
 
+    def test_validation_reports_regression_and_dry_score_results(self, migrated_db):
+        from content_watch.models import WatchRule
+        from content_watch.store import WatchStore
+        from web_admin.services.watch_tuning import WatchTuningService
+
+        WatchStore(migrated_db).upsert_rule(
+            WatchRule(
+                name="ai",
+                enabled=True,
+                source_expr="latest",
+                include_keywords=("gpt",),
+                threshold=1.0,
+            )
+        )
+        conn = sqlite3.connect(migrated_db)
+        _insert_eval_observation(
+            conn,
+            topic_id=18,
+            title="Anthropic releases model",
+            stage="unmatched_sample",
+            disposition="unmatched",
+            label="relevant",
+            rule_name=None,
+            rule_hash=None,
+        )
+        _insert_eval_observation(
+            conn,
+            topic_id=19,
+            title="life topic",
+            stage="unmatched_sample",
+            disposition="unmatched",
+            label="irrelevant",
+            rule_name=None,
+            rule_hash=None,
+        )
+        conn.commit()
+        conn.close()
+
+        service = WatchTuningService(migrated_db)
+        suggestion = service._persist_suggestion(
+            rule_name="ai",
+            rule_hash="hash-ai-v1",
+            suggestion_type="add_keyword",
+            proposed_change={"include_keyword": "anthropic"},
+            evidence_observation_ids=[],
+            reason="specific repeated entity",
+            expected_benefit="recall",
+            potential_risk="low",
+            support_count=2,
+        )
+
+        result = service.validate_suggestion(
+            suggestion.id,
+            user="admin",
+            run_noop_scan=False,
+        )
+
+        assert result["passed"] is True
+        assert result["regression"]["passed"] is True
+        assert result["dry_score"]["evaluated"] == 2
+        assert result["dry_score"]["relevant_matches"] == 1
+        assert result["dry_score"]["irrelevant_matches"] == 0
+
 
 class TestNoopValidation:
     def test_noop_scan_result_is_required_for_medium_risk(self, migrated_db):
