@@ -18,6 +18,15 @@ from content_watch.store import WatchStore
 
 logger = logging.getLogger(__name__)
 
+# Per-source consecutive failure counter. Tracks how many times in a row
+# a source returned fetched=0 or method="failed". Reset on success.
+# Module-level so it persists across tick invocations within one process.
+_source_consecutive_failures: dict[str, int] = {}
+
+# Default threshold before upgrading to WARNING. Can be overridden via
+# runtime["consecutive_fail_threshold"].
+_DEFAULT_CONSECUTIVE_FAIL_THRESHOLD = 3
+
 # Callable returning the current :class:`WatchService` (or ``None``
 # before start). Indirected so a listener added *after* the service is
 # constructed still sees telemetry updates.
@@ -130,6 +139,23 @@ async def run_scan_tick(
                 )
             except Exception:
                 logger.exception("watch scan: failed to record error run")
+            # Track consecutive failures for health monitoring
+            _source_consecutive_failures[source.key] = (
+                _source_consecutive_failures.get(source.key, 0) + 1
+            )
+            fail_count = _source_consecutive_failures[source.key]
+            threshold = int(
+                runtime.get("consecutive_fail_threshold", _DEFAULT_CONSECUTIVE_FAIL_THRESHOLD)
+            )
+            if fail_count >= threshold:
+                logger.warning(
+                    "watch scan: source %s has %d consecutive failures "
+                    "(threshold=%d) — possible cookie expiry or network issue: %s",
+                    source.key,
+                    fail_count,
+                    threshold,
+                    scan_result.error,
+                )
             errors.append(f"{source.key}: {scan_result.error}")
             continue
 
@@ -458,6 +484,26 @@ async def run_scan_tick(
                 notify_count,
                 summary.pending_count if summary is not None else -1,
             )
+            # Reset consecutive failure counter on successful fetch
+            if len(scan_result.fetched) > 0:
+                _source_consecutive_failures.pop(source.key, None)
+            else:
+                # fetched=0 without error is suspicious for "latest" source
+                _source_consecutive_failures[source.key] = (
+                    _source_consecutive_failures.get(source.key, 0) + 1
+                )
+                fail_count = _source_consecutive_failures[source.key]
+                threshold = int(
+                    runtime.get("consecutive_fail_threshold", _DEFAULT_CONSECUTIVE_FAIL_THRESHOLD)
+                )
+                if fail_count >= threshold:
+                    logger.warning(
+                        "watch scan: source %s returned 0 topics for %d consecutive scans "
+                        "(threshold=%d) — possible cookie expiry or source misconfiguration",
+                        source.key,
+                        fail_count,
+                        threshold,
+                    )
 
     if errors:
         raise RuntimeError("; ".join(errors))
@@ -466,6 +512,15 @@ async def run_scan_tick(
 def _auto_verdict(approved: bool, reason: str) -> SemanticVerdict:
     """Create a SemanticVerdict for marginal-band auto-decisions."""
     return SemanticVerdict(approved=approved, confidence=1.0, reason=reason)
+
+
+def get_source_health() -> dict[str, int]:
+    """Return a snapshot of per-source consecutive failure counts.
+
+    Used by the /watch/sources/health endpoint to expose runtime
+    health without requiring persistent storage.
+    """
+    return dict(_source_consecutive_failures)
 
 
 def _semantic_status(verdict: Any) -> str:

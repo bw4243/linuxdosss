@@ -230,6 +230,18 @@ class TestScanEdgeCases:
         assert result.fetched == ()
         assert result.candidates == ()
 
+    def test_failed_method_empty_response_surfaces_as_error_field(self, weights) -> None:
+        dispatcher = _dispatcher([], method="failed")
+        scanner = Scanner(dispatcher, weights)
+
+        result = _run(scanner.scan(SOURCE, [], now=NOW))
+
+        assert result.method == "failed"
+        assert result.error is not None
+        assert "possible cookie expiry" in result.error
+        assert result.fetched == ()
+        assert result.candidates == ()
+
     def test_dispatcher_exception_surfaces_as_error_field(self, weights) -> None:
         dispatcher = _dispatcher(
             [], raise_exc=RuntimeError("network gone")

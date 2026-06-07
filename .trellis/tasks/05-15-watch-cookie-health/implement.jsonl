@@ -1,0 +1,3 @@
+{"role":"user","content":"Task: watch-cookie-health — Cookie 失效检测与健康监控\n\nPRD: .trellis/tasks/05-15-watch-cookie-health/prd.md"}
+{"role":"user","content":"Key files:\n- ai_comment_core/api_scraper.py (fetch_source_topics, has_valid_auth_cookies, check_login_status)\n- content_watch/scanner.py (Scanner.scan, ScanResult)\n- content_watch/collectors/__init__.py (CollectorDispatcher.fetch_topics)\n- watch_runtime/builder.py (build_watch_runtime)\n- watch_runtime/ticks.py (run_scan_tick)\n- web_admin/routers/watch.py (/watch/sources/health endpoint)\n- web_admin/services/settings.py (SettingDescriptor registry)"}
+{"role":"user","content":"Spec references:\n- .trellis/spec/backend/error-handling.md\n- .trellis/spec/backend/logging-guidelines.md"}

@@ -161,6 +161,22 @@ def build_watch_runtime(
     )
 
     api_client = LinuxDoAPIClient()
+
+    # Startup cookie health check — warn early if cookies are missing/invalid
+    # so operators know watch scan will likely fail.
+    if not api_client.has_valid_auth_cookies():
+        cookie_summary = api_client.cookie_manager.get_cookie_summary()
+        logger.warning(
+            "watch runtime: cookie health check FAILED at startup — "
+            "missing or invalid auth cookies (has_auth=%s, total=%d, path=%s). "
+            "Watch scan will likely return fetched=0 until valid cookies are provided.",
+            cookie_summary.get("has_auth_cookies", False),
+            cookie_summary.get("total_cookies", 0),
+            cookie_summary.get("file_path", "unknown"),
+        )
+    else:
+        logger.info("watch runtime: cookie health check passed at startup")
+
     api_collector = ApiCollector(api_client)
     dispatcher = CollectorDispatcher(api_collector)
     watch_settings = settings.watch

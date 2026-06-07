@@ -126,6 +126,7 @@ class SourceResponse(BaseModel):
     last_run_at: Optional[str] = None
     last_error: Optional[str] = None
     health_status: str
+    consecutive_failures: int = 0
 
 
 class HitResponse(BaseModel):
@@ -899,6 +900,12 @@ def _sources_response(assembly, *, profile=None) -> SourcesResponse:
 
 
 def _source_rows(assembly, profile) -> list[SourceResponse]:
+    try:
+        from watch_runtime.ticks import get_source_health
+        health_counts = get_source_health()
+    except Exception:
+        health_counts = {}
+
     rows: list[SourceResponse] = []
     for entry in profile.sources:
         parsed = _parse_one_source(entry.raw)
@@ -906,12 +913,15 @@ def _source_rows(assembly, profile) -> list[SourceResponse]:
         latest = _latest_run(assembly, key)
         last_run_at = _dt_to_iso(getattr(latest, "run_at", None)) if latest else None
         last_error = None if latest is None else getattr(latest, "error", None)
+        consecutive = health_counts.get(key, 0)
         if not entry.enabled:
             health = "disabled"
         elif latest is None:
             health = "never_run"
         elif last_error:
             health = "error"
+        elif consecutive > 0:
+            health = "degraded"
         else:
             health = "ok"
         rows.append(
@@ -925,6 +935,7 @@ def _source_rows(assembly, profile) -> list[SourceResponse]:
                 last_run_at=last_run_at,
                 last_error=None if last_error is None else str(last_error),
                 health_status=health,
+                consecutive_failures=consecutive,
             )
         )
     return rows

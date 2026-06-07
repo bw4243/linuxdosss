@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 if _REPO_ROOT not in sys.path:
@@ -21,7 +21,7 @@ from watch_runtime.assembly import (  # noqa: E402
     WatchRuntimeConfig,
     WatchRuntimeError,
 )
-from watch_runtime.builder import normalize_watch_sources_raw  # noqa: E402
+from watch_runtime.builder import build_watch_runtime, normalize_watch_sources_raw  # noqa: E402
 from watch_runtime.sources_store import profile_from_sources  # noqa: E402
 
 
@@ -236,6 +236,36 @@ def _publisher(**overrides) -> PublisherSettings:
     )
     values.update(overrides)
     return PublisherSettings(**values)
+
+
+class TestBuildWatchRuntimeCookieHealth(unittest.TestCase):
+    def test_warns_when_auth_cookies_are_invalid(self) -> None:
+        store = MagicMock()
+        store.db_path = ":memory:"
+        store.list_dedup_state.return_value = []
+        settings = SimpleNamespace(
+            watch=_watch_settings(),
+            monitoring=SimpleNamespace(monitor_sources_raw="latest"),
+            ai_reply=SimpleNamespace(relevance_threshold=0.0),
+            publisher=_publisher(),
+        )
+        api_client = MagicMock()
+        api_client.has_valid_auth_cookies.return_value = False
+        api_client.cookie_manager.get_cookie_summary.return_value = {
+            "has_auth_cookies": False,
+            "total_cookies": 0,
+            "file_path": "/tmp/cookies.json",
+        }
+
+        with patch("ai_comment_core.api_scraper.LinuxDoAPIClient", return_value=api_client):
+            with self.assertLogs("watch_runtime.builder", level="WARNING") as logs:
+                build_watch_runtime(
+                    store,
+                    settings=settings,
+                    enable_semantic_judge=False,
+                )
+
+        self.assertIn("cookie health check FAILED", "\n".join(logs.output))
 
 
 class _SettingsAware:

@@ -165,6 +165,24 @@ class Scanner:
                 error=str(exc) or exc.__class__.__name__,
             )
 
+        # Detect silent fetch failure: dispatcher returned without raising
+        # but method=="failed" signals all endpoints were unreachable
+        # (e.g. Cloudflare challenge, cookie expiry, network error).
+        if method == "failed" and not items:
+            error_msg = (
+                f"source fetch failed for '{source.key}' "
+                "(possible cookie expiry or Cloudflare challenge)"
+            )
+            logger.warning("Scanner: %s", error_msg)
+            return ScanResult(
+                source_key=source.key,
+                collector_kind=kind,
+                method="failed",
+                fetched=(),
+                candidates=(),
+                error=error_msg,
+            )
+
         candidates: List[ScanCandidate] = []
         blocked = 0
         too_old = 0

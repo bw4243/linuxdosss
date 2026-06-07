@@ -603,6 +603,26 @@ class TestSources:
         assert data[0]["health_status"] == "error"
         assert data[0]["last_error"] == "boom"
 
+    def test_sources_health_reports_consecutive_failures(self, client, viewer_token, mock_assembly):
+        from watch_runtime.sources_store import profile_from_sources
+
+        mock_run = MagicMock()
+        mock_run.run_at = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        mock_run.error = None
+        mock_assembly.sources_profile.return_value = profile_from_sources(
+            [{"raw": "latest", "enabled": True, "interval_minutes": 5}]
+        )
+        mock_assembly.store().list_recent_runs.return_value = [mock_run]
+
+        with patch("watch_runtime.ticks.get_source_health", return_value={"latest": 2}):
+            resp = client.get("/watch/sources/health", headers=_auth(viewer_token))
+
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data[0]["key"] == "latest"
+        assert data[0]["health_status"] == "degraded"
+        assert data[0]["consecutive_failures"] == 2
+
 
 class TestLogs:
     def test_get_logs(self, client, viewer_token):

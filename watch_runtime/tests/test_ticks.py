@@ -6,6 +6,8 @@ import asyncio
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
+import pytest
+
 from content_watch.dedup import Deduplicator
 from content_watch.models import WatchItem, WatchRule, WatchRun
 from content_watch.rules import ItemScore, Reason
@@ -399,6 +401,50 @@ def test_scan_tick_records_unmatched_eval_sample():
     assert store.eval_observations
     assert store.eval_observations[0].stage == "unmatched_sample"
     assert store.eval_observations[0].topic_id == 700
+
+
+def test_run_scan_tick_warns_after_consecutive_source_failures(caplog):
+    import watch_runtime.ticks as ticks
+
+    ticks._source_consecutive_failures.clear()
+    settings = _settings()
+    rule = _rule()
+    item = _item()
+    store = _Store(rule)
+    runtime = _runtime(item, settings, semantic_judge=None, push_strategy=_PushStrategy())
+    runtime["consecutive_fail_threshold"] = 2
+
+    class _FailingScanner:
+        async def scan(self, source, rules):  # noqa: ARG002
+            return SimpleNamespace(
+                error="source fetch failed (possible cookie expiry)",
+                fetched=(),
+                candidates=(),
+                collector_kind="api",
+            )
+
+    runtime["scanner"] = _FailingScanner()
+
+    with pytest.raises(RuntimeError):
+        asyncio.run(
+            run_scan_tick(
+                runtime=runtime,
+                store=store,  # type: ignore[arg-type]
+                service_provider=lambda: None,
+            )
+        )
+    with pytest.raises(RuntimeError):
+        asyncio.run(
+            run_scan_tick(
+                runtime=runtime,
+                store=store,  # type: ignore[arg-type]
+                service_provider=lambda: None,
+            )
+        )
+
+    assert ticks.get_source_health()["latest"] == 2
+    assert "consecutive failures" in caplog.text
+    ticks._source_consecutive_failures.clear()
 
 
 def test_run_scan_tick_judge_status_write_failure_is_fail_open():
