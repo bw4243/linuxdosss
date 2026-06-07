@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
 from ..auth.dependencies import get_current_user, require_role
@@ -139,6 +139,46 @@ class HitResponse(BaseModel):
     status: str
     score: float
     judge_status: Optional[str] = None
+
+
+class EvalObservationResponse(BaseModel):
+    id: int
+    created_at: str
+    source_key: str
+    topic_id: int
+    url: str
+    title: str
+    excerpt: str = ""
+    stage: str
+    disposition: str
+    rule_name: Optional[str] = None
+    rule_hash: Optional[str] = None
+    first_pass_score: Optional[float] = None
+    second_pass_score: Optional[float] = None
+    matched_rules: list[str] = Field(default_factory=list)
+    reasons: list[str] = Field(default_factory=list)
+    semantic_status: Optional[str] = None
+    semantic_confidence: Optional[float] = None
+    semantic_reason: Optional[str] = None
+
+
+class PaginatedEvalObservationsResponse(BaseModel):
+    items: list[EvalObservationResponse]
+    offset: int
+    limit: int
+
+
+class EvalFeedbackRequest(BaseModel):
+    label: str
+    note: Optional[str] = None
+
+
+class EvalFeedbackResponse(BaseModel):
+    observation_id: int
+    user: str
+    label: str
+    note: Optional[str] = None
+    created_at: str
 
 
 class RunResponse(BaseModel):
@@ -1084,6 +1124,52 @@ def list_hits(
     assembly = _get_assembly(request)
     hits = assembly.store().list_recent_hits_with_details(limit=limit)
     return [HitResponse(**h) for h in hits]
+
+
+@router.get("/eval/observations", response_model=PaginatedEvalObservationsResponse)
+def list_eval_observations(
+    request: Request,
+    stage: Optional[str] = None,
+    source_key: Optional[str] = None,
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+    user: User = Depends(_read_dep),
+):
+    assembly = _get_assembly(request)
+    rows = assembly.store().list_eval_observations(
+        stage=stage,
+        source_key=source_key,
+        limit=limit,
+        offset=offset,
+    )
+    return PaginatedEvalObservationsResponse(
+        items=[EvalObservationResponse(**row) for row in rows],
+        offset=offset,
+        limit=limit,
+    )
+
+
+@router.post(
+    "/eval/observations/{observation_id}/feedback",
+    response_model=EvalFeedbackResponse,
+)
+def post_eval_observation_feedback(
+    observation_id: int,
+    body: EvalFeedbackRequest,
+    request: Request,
+    user: User = Depends(_write_dep),
+):
+    assembly = _get_assembly(request)
+    try:
+        row = assembly.store().upsert_eval_feedback(
+            observation_id=observation_id,
+            user=user.username,
+            label=body.label,
+            note=body.note,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return EvalFeedbackResponse(**row)
 
 
 # --- LLM telemetry read aliases (PRD path: /watch/llm/*) ---

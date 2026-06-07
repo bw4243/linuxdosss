@@ -397,6 +397,70 @@ class TestHitHistory:
         assert resp.status_code == 401
 
 
+def test_list_eval_observations_requires_viewer(client, viewer_token):
+    store = client.app.state.watch_assembly.store()
+    store.list_eval_observations.return_value = [
+        {
+            "id": 1,
+            "created_at": "2026-06-07T00:00:00+00:00",
+            "source_key": "latest",
+            "topic_id": 301,
+            "url": "https://linux.do/t/x/301",
+            "title": "Possible missed item",
+            "excerpt": "",
+            "stage": "unmatched_sample",
+            "disposition": "unmatched",
+            "rule_name": None,
+            "rule_hash": None,
+            "first_pass_score": None,
+            "second_pass_score": None,
+            "matched_rules": [],
+            "reasons": [],
+            "semantic_status": None,
+            "semantic_confidence": None,
+            "semantic_reason": None,
+        }
+    ]
+
+    resp = client.get("/watch/eval/observations", headers=_auth(viewer_token))
+
+    assert resp.status_code == 200
+    assert resp.json()["items"][0]["topic_id"] == 301
+    store.list_eval_observations.assert_called_with(
+        stage=None,
+        source_key=None,
+        limit=50,
+        offset=0,
+    )
+
+
+def test_post_eval_feedback(client, admin_token):
+    store = client.app.state.watch_assembly.store()
+    store.upsert_eval_feedback.return_value = {
+        "observation_id": 302,
+        "user": "admin",
+        "label": "relevant",
+        "note": "missed by giveaway rule",
+        "created_at": "2026-06-07T00:00:00+00:00",
+    }
+
+    resp = client.post(
+        "/watch/eval/observations/302/feedback",
+        json={"label": "relevant", "note": "missed by giveaway rule"},
+        headers=_auth(admin_token),
+    )
+
+    assert resp.status_code == 200
+    assert resp.json()["observation_id"] == 302
+    assert resp.json()["label"] == "relevant"
+    store.upsert_eval_feedback.assert_called_with(
+        observation_id=302,
+        user="admin",
+        label="relevant",
+        note="missed by giveaway rule",
+    )
+
+
 class TestSummary:
     def test_get_summary(self, client, viewer_token, mock_assembly):
         from datetime import datetime, timezone
