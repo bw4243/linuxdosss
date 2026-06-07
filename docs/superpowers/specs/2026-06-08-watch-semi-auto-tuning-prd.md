@@ -1,0 +1,538 @@
+# Watch Semi-Auto Tuning PRD And Two-Week Plan
+
+Date: 2026-06-08
+
+Status: PRD drafted from approved brainstorming direction.
+
+## Background
+
+The Web keyword watch pipeline has moved from ad hoc tuning into a measurable
+feedback loop. Recent work produced:
+
+- A tuned production `ai` rule with expanded AI/Codex/model coverage.
+- `57` labeled eval feedback rows in the runtime database:
+  - `relevant=28`
+  - `irrelevant=29`
+- A committed rule regression fixture and tests:
+  - `content_watch/tests/fixtures/ai_rule_regression.json`
+  - `content_watch/tests/test_ai_rule_regression.py`
+- A recent production observation run with:
+  - fetched `30`
+  - hits `7`
+  - pushed `6`
+  - `source_health={}`
+  - approved hits labeled `6/6` relevant
+  - one LLM false reject: `连续扩散语言模型（Continuous DLM）来了吗？站内没有讨论，想和大家讨论讨论。`
+  - two unmatched relevant samples:
+    - `嵌入式软件开发革命性时刻！硬件原理图PCB直接可以一键生成嵌入式开发程序！`
+    - `直观感受一下中转隐私泄漏风险吧`
+
+The current problem is no longer simply "missing keywords." Precision on
+approved hits is good in the latest run, while recall gaps remain in LLM
+false rejects and unmatched relevant samples. Continuing to add keywords
+manually risks overfitting and new false positives.
+
+## Goal
+
+Build a semi-automatic tuning loop for Web keyword monitoring over two weeks,
+from **2026-06-08** through **2026-06-21**.
+
+The system should generate tuning suggestions from feedback, validate them
+with regression and no-op scans, and allow low-risk suggestions to be applied
+with human approval and rollback.
+
+## Users And Use Cases
+
+### Operator
+
+The operator monitors Linux.do topics and wants high-signal notifications
+without repeatedly hand-editing keyword lists.
+
+Needs:
+
+- Understand whether a rule is precise or missing relevant topics.
+- See suggested fixes with evidence.
+- Validate a suggestion without triggering external notifications.
+- Apply low-risk suggestions quickly.
+- Roll back a bad rule edit.
+
+### Maintainer
+
+The maintainer wants rule quality changes to be testable and reviewable.
+
+Needs:
+
+- Regression fixtures for labeled samples.
+- Rule-version-specific quality metrics.
+- Audit records for suggestion application.
+- Clear guardrails against broad terms such as bare `ai`, `api`, or `中转`.
+
+## Scope
+
+This two-week scope covers:
+
+1. Rule quality metrics.
+2. Feedback-driven suggestion generation.
+3. Suggestion risk classification.
+4. Regression and no-op validation.
+5. Semi-automatic application for low/medium risk suggestions.
+6. Rollback to the previous rule payload.
+7. Minimal API or service entry points needed to operate the loop.
+8. Test and runbook updates.
+
+## Non-Goals
+
+- No unattended automatic rule changes.
+- No full Web Admin dashboard rewrite.
+- No new ML classifier or embedding pipeline.
+- No notification channel changes.
+- No authentication or RBAC redesign.
+- No multi-site or HA platform work.
+
+## Product Requirements
+
+### R1. Rule Quality Metrics
+
+The system must compute rule quality grouped by rule name and rule version or
+rule hash.
+
+At minimum, the `ai` rule quality output must include:
+
+- approved precision
+- LLM false reject count
+- unmatched relevant count
+- irrelevant keyword hit count
+- candidate-to-hit rate
+- LLM reject rate
+- source key
+- rule hash or version identity
+
+The metrics must not mix old and new rule behavior into one unexplained
+aggregate.
+
+### R2. Suggestion Generation
+
+The system must generate suggestions from labeled observations.
+
+Supported suggestion types:
+
+- `add_keyword`
+- `add_phrase_or_regex`
+- `adjust_llm_prompt`
+- `adjust_threshold`
+- `add_exclude_keyword`
+
+Each suggestion must include:
+
+- suggestion type
+- target rule
+- proposed change
+- source feedback sample IDs
+- reason
+- expected benefit
+- potential risk
+- risk level
+- whether it can be applied
+
+Examples from current feedback:
+
+- LLM prompt suggestion: model architecture topics such as Continuous DLM
+  should count as relevant AI/model content.
+- Recall suggestion: AI/code-generation themes should be tracked carefully,
+  but single-sample broad keywords should not be auto-applied.
+- Risk warning: bare `中转` is too broad and must not be directly applied as
+  a keyword without additional context.
+
+### R3. Risk Classification
+
+Every suggestion must be classified as `low`, `medium`, or `high`.
+
+Low risk:
+
+- Exact entity or product phrases seen in relevant samples.
+- Matches relevant fixture samples.
+- Does not match irrelevant no-keyword fixture samples.
+- Does not introduce broad Latin substring matches.
+
+Medium risk:
+
+- Single-sample phrase suggestions.
+- Regex suggestions with bounded scope.
+- Prompt changes that affect LLM approval behavior.
+- Suggestions requiring a no-op scan before application.
+
+High risk:
+
+- Bare generic tokens such as `ai`, `api`, `model`, `agent`, `中转`.
+- Matchers that significantly expand topic scope.
+- Any suggestion that matches known irrelevant fixture samples.
+- Suggestions without enough sample evidence and without a safe boundary.
+
+High-risk suggestions must be display-only and cannot be directly applied.
+
+### R4. Validation
+
+Before a suggestion can be applied:
+
+- Rule regression tests must pass.
+- Dry scoring must run against labeled feedback samples.
+- Medium-risk suggestions must pass a no-op scan.
+- The validation result must report:
+  - fetched count
+  - hit count
+  - LLM rejected count
+  - `notify_count`
+  - source health
+  - sample titles for new hits
+
+No-op validation must use a copied database and a no-op push strategy. It must
+not send WeCom, webhook, email, or other external notifications.
+
+### R5. Semi-Automatic Application
+
+Low-risk suggestions may be applied after regression validation.
+
+Medium-risk suggestions may be applied only after regression validation and
+no-op scan validation.
+
+High-risk suggestions must not be applied by the semi-auto flow.
+
+Application must:
+
+- Store the previous rule payload.
+- Create or preserve rule version history.
+- Record audit metadata:
+  - user
+  - suggestion ID
+  - validation summary
+  - timestamp
+  - previous rule hash
+  - new rule hash
+
+### R6. Rollback
+
+The operator must be able to roll back the most recent applied suggestion for
+a rule.
+
+Rollback must:
+
+- Restore the previous rule payload.
+- Record audit metadata.
+- Keep the rejected suggestion history.
+- Re-run regression validation after rollback.
+
+### R7. Regression Fixture Sync
+
+Feedback accumulated in the runtime database should be periodically synced
+into the committed regression fixture.
+
+The fixture must retain three groups:
+
+- relevant samples that should keyword-match
+- irrelevant samples that should not keyword-match
+- keyword hits that are expected to be rejected by the final LLM layer
+
+This sync should remain an explicit maintainer action, not an automatic
+background write to the repository.
+
+## Proposed Modules
+
+### Quality Metrics Service
+
+Inputs:
+
+- `watch_eval_observations`
+- `watch_eval_feedback`
+- `watch_hits`
+- rule version history
+
+Output:
+
+- Per-rule quality summary.
+- Per-source quality summary.
+- LLM false reject list.
+- Unmatched relevant list.
+- Irrelevant keyword hit list.
+
+### Suggestion Generator
+
+Inputs:
+
+- Quality metrics.
+- Labeled observations.
+- Existing rule payload.
+- Regression fixture.
+
+Output:
+
+- Typed suggestions with evidence.
+
+Heuristics:
+
+- Extract stable English entities from relevant misses.
+- Prefer exact phrases over single generic terms.
+- Prefer regex only when boundary behavior matters.
+- Suggest prompt changes when LLM rejects a human-relevant observation.
+- Suggest threshold or exclude changes only when approved precision degrades.
+
+### Risk Classifier
+
+Inputs:
+
+- Suggestion payload.
+- Regression dry-score result.
+- Known generic keyword set.
+- Number and type of supporting samples.
+
+Output:
+
+- `low`, `medium`, or `high`.
+- Human-readable risk reason.
+
+### Validation Runner
+
+Inputs:
+
+- Suggestion payload.
+- Current rule payload.
+- Regression fixture.
+- Runtime DB path.
+
+Output:
+
+- Regression result.
+- Dry-score result.
+- Optional no-op scan result.
+- Validation pass/fail status.
+
+### Apply And Rollback Service
+
+Inputs:
+
+- Validated suggestion.
+- Current rule payload.
+- Operator identity.
+
+Output:
+
+- Updated rule payload.
+- Rule version history.
+- Audit record.
+- Rollback handle.
+
+## Minimal API Shape
+
+The exact route paths may change during implementation, but the two-week MVP
+should expose these operations:
+
+- `GET /watch/quality/rules`
+  - List quality metrics by rule.
+- `GET /watch/tuning/suggestions`
+  - List current suggestions.
+- `POST /watch/tuning/suggestions/{id}/validate`
+  - Run regression/no-op validation for one suggestion.
+- `POST /watch/tuning/suggestions/{id}/apply`
+  - Apply a validated low/medium risk suggestion.
+- `POST /watch/rules/{name}/rollback`
+  - Restore the previous rule payload.
+
+## Data Flow
+
+1. Watch scan records fetched, candidate, enriched, and LLM rejected
+   observations.
+2. Operator labels observations as relevant or irrelevant.
+3. Quality Metrics Service computes per-rule quality grouped by rule version.
+4. Suggestion Generator proposes changes.
+5. Risk Classifier assigns risk.
+6. Validation Runner checks regression and no-op behavior.
+7. Operator applies low/medium risk suggestions.
+8. Apply service writes rule change, version history, and audit metadata.
+9. Future scans collect more observations.
+10. Maintainer syncs feedback into regression fixture.
+
+## Two-Week Plan
+
+### Week 1: Feedback Into Metrics And Suggestions
+
+#### Day 1-2: Quality Metrics
+
+Deliver:
+
+- Per-rule quality metrics service.
+- `ai` rule quality summary from the current feedback set.
+- Tests for approved precision, LLM false reject count, unmatched relevant
+  count, and irrelevant keyword hits.
+
+Acceptance:
+
+- The current `57` feedback rows produce a readable `ai` quality summary.
+- Metrics are grouped by rule version or rule hash.
+
+#### Day 3: Feedback Dataset Sync
+
+Deliver:
+
+- A repeatable command or service helper to export feedback into the regression
+  fixture shape.
+- Updated regression fixture when new feedback is intentionally accepted.
+
+Acceptance:
+
+- The fixture can represent all current feedback categories.
+- Existing regression tests pass.
+
+#### Day 4-5: Suggestion Generator MVP
+
+Deliver:
+
+- Suggestion generator for:
+  - keyword/phrase candidates
+  - regex candidates
+  - LLM prompt adjustment candidates
+  - threshold/exclude candidates
+- Evidence attached to each suggestion.
+
+Acceptance:
+
+- The generator can explain why Continuous DLM is an LLM false reject.
+- The generator can identify unmatched relevant samples without automatically
+  applying broad keywords.
+
+### Week 2: Risk, Validation, Application, Rollback
+
+#### Day 6-7: Risk Classifier And Validation
+
+Deliver:
+
+- Risk classifier.
+- Regression validation.
+- Dry-score validation.
+- No-op scan validation for medium-risk suggestions.
+
+Acceptance:
+
+- Bare `ai`, `api`, and `中转` are high risk.
+- Medium-risk suggestions require no-op validation before application.
+- No-op validation reports `notify_count=0`.
+
+#### Day 8-9: Apply And Rollback
+
+Deliver:
+
+- Apply service for validated low/medium risk suggestions.
+- Rollback service for the latest applied suggestion.
+- Audit metadata for apply and rollback.
+
+Acceptance:
+
+- One low-risk suggestion can be applied and rolled back.
+- Regression tests pass before and after rollback.
+
+#### Day 10: Minimal API And Runbook
+
+Deliver:
+
+- Minimal API endpoints.
+- Runbook section for:
+  - reading metrics
+  - validating suggestions
+  - applying suggestions
+  - rollback
+  - syncing feedback fixture
+
+Acceptance:
+
+- Operator can complete: metrics -> suggestions -> validate -> apply ->
+  rollback using API calls and documented commands.
+
+## Testing Plan
+
+Add tests for:
+
+- Metric aggregation by rule hash.
+- LLM false reject counting.
+- Unmatched relevant counting.
+- Irrelevant keyword hit counting.
+- Suggestion generation from unmatched relevant samples.
+- Suggestion generation from LLM false rejects.
+- Generic keyword risk classification.
+- Regression validation pass/fail.
+- No-op validation uses a copied DB and no-op push strategy.
+- Apply writes a new rule version.
+- Rollback restores the previous rule payload.
+
+Keep existing tests:
+
+- `content_watch/tests/test_ai_rule_regression.py`
+- `content_watch/tests/test_rules.py`
+- watch scan tick eval observation tests
+
+## Risk And Rollback
+
+### Overfitting
+
+Single-sample suggestions must not become low risk unless the matcher is a
+high-specificity entity or exact phrase.
+
+### Broad Matchers
+
+Broad terms must remain high risk. Examples:
+
+- `ai`
+- `api`
+- `model`
+- `agent`
+- `中转`
+
+These can be represented by bounded regex or phrase suggestions only when
+validation proves they do not hit irrelevant samples.
+
+### LLM Prompt Drift
+
+Prompt suggestions should be validated by replaying labeled samples. Prompt
+changes should not be applied if they convert known irrelevant samples into
+approved hits.
+
+### Notification Pollution
+
+Validation scans must use no-op push. Real push is only for normal production
+watch runs or explicit operator-approved runs.
+
+### Rule Drift
+
+Every applied suggestion must store the previous rule payload so rollback does
+not depend on reconstructing old state from memory.
+
+## Acceptance Criteria
+
+- Quality metrics for the `ai` rule are available from current feedback.
+- Suggestion generator produces explainable suggestions from feedback.
+- Suggestions are risk-classified.
+- Low-risk suggestions can be applied after regression validation.
+- Medium-risk suggestions require no-op validation before application.
+- High-risk suggestions cannot be applied through the semi-auto flow.
+- Rollback restores the previous rule payload.
+- Regression fixture sync remains explicit and test-covered.
+- No-op validation never emits external notifications.
+
+## Out Of Scope For These Two Weeks
+
+- Full UI dashboard.
+- Autonomous background rule mutation.
+- Embedding-based semantic dedup.
+- Multi-user workspace scoping.
+- Postgres/HA migration.
+- Multi-site collector support.
+
+## Implementation Decisions
+
+1. Suggestions should be persisted. A persisted suggestion ID is required for
+   validation, application, audit, dismissal, and repeatability.
+2. No-op validation should be implemented as a reusable service method first.
+   Operator commands and API routes should call the same service instead of
+   duplicating scan setup logic.
+3. Apply and rollback should reuse existing rule version history and add a
+   dedicated tuning audit table. Rule history preserves payload changes;
+   tuning audit explains why a semi-auto action happened.
+
+The implementation plan should use these decisions as fixed scope boundaries.
