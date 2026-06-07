@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import asyncio
-import hashlib
-import json
-import sqlite3
-import tempfile
+from collections import Counter, defaultdict
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
+import hashlib
+import json
+import re
+import sqlite3
+import tempfile
 from pathlib import Path
 from typing import Any, Optional
 
@@ -21,6 +23,9 @@ _GENERIC_TERMS = {
     "中转",
     "模型",
 }
+
+_EXCLUDE_TERMS = ("refund", "退款", "gift", "礼品卡")
+_ENTITY_RE = re.compile(r"[A-Za-z][A-Za-z0-9-]{3,}")
 
 
 def _phrase_from_title(title: str) -> str:
@@ -224,6 +229,7 @@ class WatchTuningService:
             proposed_change.get("include_keyword")
             or proposed_change.get("phrase")
             or proposed_change.get("regex")
+            or proposed_change.get("exclude_keyword")
             or ""
         ).strip().lower()
 
@@ -243,8 +249,9 @@ class WatchTuningService:
 
     def generate_suggestions(self, rule_name: str) -> list[TuningSuggestion]:
         """Generate and persist tuning suggestions from labeled observations."""
+        rows = self._labeled_observations(rule_name)
         suggestions: list[TuningSuggestion] = []
-        for row in self._labeled_observations(rule_name):
+        for row in rows:
             if row["label"] != "relevant":
                 continue
             if row["stage"] == "llm_rejected":
@@ -295,7 +302,116 @@ class WatchTuningService:
                         support_count=1,
                     )
                 )
+        suggestions.extend(self._keyword_suggestions(rule_name, rows))
+        suggestions.extend(self._exclude_keyword_suggestions(rule_name, rows))
+        threshold = self._threshold_suggestion(rule_name, rows)
+        if threshold is not None:
+            suggestions.append(threshold)
         return suggestions
+
+    def _keyword_suggestions(
+        self,
+        rule_name: str,
+        rows: list[sqlite3.Row],
+    ) -> list[TuningSuggestion]:
+        evidence: dict[str, list[int]] = defaultdict(list)
+        counts: Counter[str] = Counter()
+        for row in rows:
+            if row["label"] != "relevant" or row["stage"] != "unmatched_sample":
+                continue
+            seen_in_title: set[str] = set()
+            for match in _ENTITY_RE.findall(row["title"] or ""):
+                token = match.lower()
+                if token in _GENERIC_TERMS or token in seen_in_title:
+                    continue
+                seen_in_title.add(token)
+                counts[token] += 1
+                evidence[token].append(int(row["id"]))
+
+        suggestions: list[TuningSuggestion] = []
+        for token, count in counts.items():
+            if count < 2:
+                continue
+            suggestions.append(
+                self._persist_suggestion(
+                    rule_name=rule_name,
+                    rule_hash=None,
+                    suggestion_type="add_keyword",
+                    proposed_change={"include_keyword": token},
+                    evidence_observation_ids=evidence[token],
+                    reason=f"Repeated relevant unmatched entity '{token}' appears in {count} samples.",
+                    expected_benefit="Improve recall for a specific repeated AI ecosystem entity.",
+                    potential_risk="Entity keyword may still match non-AI adjacent discussions.",
+                    support_count=count,
+                )
+            )
+        return suggestions
+
+    def _exclude_keyword_suggestions(
+        self,
+        rule_name: str,
+        rows: list[sqlite3.Row],
+    ) -> list[TuningSuggestion]:
+        suggestions: list[TuningSuggestion] = []
+        for row in rows:
+            if row["label"] != "irrelevant" or row["stage"] != "enriched_hit":
+                continue
+            title = str(row["title"] or "").lower()
+            exclude = next((term for term in _EXCLUDE_TERMS if term in title), None)
+            if not exclude:
+                continue
+            suggestions.append(
+                self._persist_suggestion(
+                    rule_name=rule_name,
+                    rule_hash=row["rule_hash"],
+                    suggestion_type="add_exclude_keyword",
+                    proposed_change={"exclude_keyword": exclude},
+                    evidence_observation_ids=[int(row["id"])],
+                    reason=f"Irrelevant keyword hit contains exclusion cue '{exclude}': {row['title']}",
+                    expected_benefit="Reduce false positives from account, refund, or payment support topics.",
+                    potential_risk="Exclude terms can suppress genuinely relevant marketplace posts.",
+                    support_count=1,
+                )
+            )
+        return suggestions
+
+    def _threshold_suggestion(
+        self,
+        rule_name: str,
+        rows: list[sqlite3.Row],
+    ) -> Optional[TuningSuggestion]:
+        approved = [row for row in rows if row["stage"] == "enriched_hit"]
+        relevant = [row for row in approved if row["label"] == "relevant"]
+        irrelevant = [row for row in approved if row["label"] == "irrelevant"]
+        total = len(relevant) + len(irrelevant)
+        if total < 3 or not irrelevant:
+            return None
+        precision = len(relevant) / total if total else 0.0
+        if precision >= 0.5:
+            return None
+        scores = [
+            float(row["second_pass_score"])
+            for row in irrelevant
+            if row["second_pass_score"] is not None
+        ]
+        if not scores:
+            return None
+        threshold = round(max(scores) + 0.1, 1)
+        evidence_ids = [int(row["id"]) for row in irrelevant]
+        return self._persist_suggestion(
+            rule_name=rule_name,
+            rule_hash=next((row["rule_hash"] for row in irrelevant if row["rule_hash"]), None),
+            suggestion_type="adjust_threshold",
+            proposed_change={"threshold": threshold},
+            evidence_observation_ids=evidence_ids,
+            reason=(
+                f"Approved precision is {precision:.2f}; raise threshold above "
+                "the strongest irrelevant scored hit."
+            ),
+            expected_benefit="Reduce approved false positives when keyword precision is low.",
+            potential_risk="Higher threshold may lower recall for weaker but relevant hits.",
+            support_count=len(irrelevant),
+        )
 
     def list_suggestions(
         self,

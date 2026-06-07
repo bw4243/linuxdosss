@@ -273,6 +273,107 @@ class TestSuggestionGeneration:
         assert phrase.can_apply is False
         assert phrase.proposed_change["phrase"] in phrase.reason
 
+    def test_generates_low_risk_keyword_for_repeated_unmatched_entity(self, migrated_db):
+        from web_admin.services.watch_tuning import WatchTuningService
+
+        conn = sqlite3.connect(migrated_db)
+        first_id = _insert_eval_observation(
+            conn,
+            topic_id=12,
+            title="Anthropic releases new model",
+            stage="unmatched_sample",
+            disposition="unmatched",
+            label="relevant",
+            rule_name=None,
+            rule_hash=None,
+        )
+        second_id = _insert_eval_observation(
+            conn,
+            topic_id=13,
+            title="Notion criticizes Anthropic pricing",
+            stage="unmatched_sample",
+            disposition="unmatched",
+            label="relevant",
+            rule_name=None,
+            rule_hash=None,
+        )
+        conn.commit()
+        conn.close()
+
+        suggestions = WatchTuningService(migrated_db).generate_suggestions("ai")
+        keyword = [s for s in suggestions if s.suggestion_type == "add_keyword"][0]
+
+        assert keyword.proposed_change == {"include_keyword": "anthropic"}
+        assert keyword.evidence_observation_ids == [first_id, second_id]
+        assert keyword.risk_level == "low"
+        assert keyword.can_apply is True
+
+    def test_generates_exclude_keyword_from_irrelevant_keyword_hits(self, migrated_db):
+        from web_admin.services.watch_tuning import WatchTuningService
+
+        conn = sqlite3.connect(migrated_db)
+        obs_id = _insert_eval_observation(
+            conn,
+            topic_id=14,
+            title="GPT refund request for Apple gift card",
+            stage="enriched_hit",
+            disposition="hit",
+            label="irrelevant",
+            second_pass_score=4.0,
+        )
+        conn.commit()
+        conn.close()
+
+        suggestions = WatchTuningService(migrated_db).generate_suggestions("ai")
+        exclude = [s for s in suggestions if s.suggestion_type == "add_exclude_keyword"][0]
+
+        assert exclude.proposed_change == {"exclude_keyword": "refund"}
+        assert exclude.evidence_observation_ids == [obs_id]
+        assert exclude.risk_level == "medium"
+
+    def test_generates_threshold_adjustment_when_approved_precision_is_low(self, migrated_db):
+        from web_admin.services.watch_tuning import WatchTuningService
+
+        conn = sqlite3.connect(migrated_db)
+        _insert_eval_observation(
+            conn,
+            topic_id=15,
+            title="codex relevant",
+            stage="enriched_hit",
+            disposition="hit",
+            label="relevant",
+            second_pass_score=3.0,
+        )
+        bad_ids = [
+            _insert_eval_observation(
+                conn,
+                topic_id=16,
+                title="gpt refund one",
+                stage="enriched_hit",
+                disposition="hit",
+                label="irrelevant",
+                second_pass_score=4.0,
+            ),
+            _insert_eval_observation(
+                conn,
+                topic_id=17,
+                title="gpt refund two",
+                stage="enriched_hit",
+                disposition="hit",
+                label="irrelevant",
+                second_pass_score=4.5,
+            ),
+        ]
+        conn.commit()
+        conn.close()
+
+        suggestions = WatchTuningService(migrated_db).generate_suggestions("ai")
+        threshold = [s for s in suggestions if s.suggestion_type == "adjust_threshold"][0]
+
+        assert threshold.proposed_change["threshold"] == 4.6
+        assert threshold.evidence_observation_ids == bad_ids
+        assert threshold.risk_level == "medium"
+
 
 class TestSuggestionValidation:
     def test_high_risk_suggestion_fails_validation(self, migrated_db):
