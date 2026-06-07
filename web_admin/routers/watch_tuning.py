@@ -40,7 +40,7 @@ def list_or_generate_suggestions(
     user: User = Depends(_read_dep),
 ):
     service = _service(request)
-    items = service.generate_suggestions(rule) if generate else []
+    items = service.generate_suggestions(rule) if generate else service.list_suggestions(rule_name=rule)
     return {"items": [asdict(item) for item in items]}
 
 

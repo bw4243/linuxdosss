@@ -367,6 +367,49 @@ class TestNoopValidation:
         assert result["fetched_count"] == 30
         assert result["new_hit_titles"] == ["Continuous DLM"]
 
+    def test_default_noop_validation_method_is_used_when_no_runner_injected(
+        self,
+        migrated_db,
+    ):
+        from web_admin.services.watch_tuning import WatchTuningService
+
+        service = WatchTuningService(migrated_db)
+        calls = []
+
+        def fake_default_noop():
+            calls.append("called")
+            return {
+                "fetched_count": 1,
+                "hit_count": 1,
+                "llm_rejected_count": 0,
+                "notify_count": 0,
+                "source_health": {},
+                "new_hit_titles": ["one"],
+            }
+
+        service.run_noop_validation_scan = fake_default_noop
+        suggestion = service._persist_suggestion(
+            rule_name="ai",
+            rule_hash="hash-ai-v1",
+            suggestion_type="add_phrase_or_regex",
+            proposed_change={"phrase": "Continuous DLM"},
+            evidence_observation_ids=[],
+            reason="medium",
+            expected_benefit="recall",
+            potential_risk="prompt drift",
+            support_count=1,
+        )
+
+        result = service.validate_suggestion(
+            suggestion.id,
+            user="admin",
+            run_noop_scan=True,
+        )
+
+        assert calls == ["called"]
+        assert result["passed"] is True
+        assert result["fetched_count"] == 1
+
 
 class TestApplyRollback:
     def test_apply_low_risk_keyword_and_rollback(self, migrated_db):
@@ -410,6 +453,49 @@ class TestApplyRollback:
 
         assert rollback["status"] == "rolled_back"
         assert restored.include_keywords == ("gpt",)
+
+    def test_apply_medium_phrase_after_noop_validation(self, migrated_db):
+        from content_watch.models import WatchRule
+        from content_watch.store import WatchStore
+        from web_admin.services.watch_tuning import WatchTuningService
+
+        WatchStore(migrated_db).upsert_rule(
+            WatchRule(
+                name="ai",
+                enabled=True,
+                source_expr="latest",
+                include_keywords=("gpt",),
+                threshold=1.0,
+            )
+        )
+
+        service = WatchTuningService(migrated_db)
+        service.noop_scan_runner = lambda: {
+            "fetched_count": 30,
+            "hit_count": 10,
+            "llm_rejected_count": 1,
+            "notify_count": 0,
+            "source_health": {},
+            "new_hit_titles": ["Continuous DLM"],
+        }
+        suggestion = service._persist_suggestion(
+            rule_name="ai",
+            rule_hash="hash-ai-v1",
+            suggestion_type="add_phrase_or_regex",
+            proposed_change={"phrase": "Continuous DLM"},
+            evidence_observation_ids=[],
+            reason="medium phrase",
+            expected_benefit="recall",
+            potential_risk="single sample",
+            support_count=1,
+        )
+
+        service.validate_suggestion(suggestion.id, user="admin", run_noop_scan=True)
+        applied = service.apply_suggestion(suggestion.id, user="admin")
+        rule = WatchStore(migrated_db).get_rule_by_name("ai")
+
+        assert applied.status == "applied"
+        assert "Continuous DLM" in rule.include_keywords
 
 
 class TestWatchTuningApi:
@@ -457,6 +543,41 @@ class TestWatchTuningApi:
 
         assert resp.status_code == 200
         assert "items" in resp.json()
+
+    def test_lists_persisted_suggestions_without_regenerating(self, tmp_path):
+        from web_admin.app import create_app
+        from web_admin.config import WebAdminConfig
+        from web_admin.services.watch_tuning import WatchTuningService
+
+        config = WebAdminConfig(
+            db_path=str(tmp_path / "api-list.db"),
+            secret_key="test-secret",
+            dev_mode=True,
+            migrations_dir=_migrations_dir(),
+        )
+        app = create_app(config)
+        with TestClient(app) as client:
+            token = client.post(
+                "/auth/login",
+                json={"username": "admin", "password": "admin123"},
+            ).json()["access_token"]
+            WatchTuningService(config.db_path)._persist_suggestion(
+                rule_name="ai",
+                rule_hash="hash-ai-v1",
+                suggestion_type="add_phrase_or_regex",
+                proposed_change={"phrase": "Continuous DLM"},
+                evidence_observation_ids=[],
+                reason="persisted",
+                expected_benefit="recall",
+                potential_risk="medium",
+                support_count=1,
+            )
+
+            resp = client.get("/watch/tuning/suggestions?rule=ai", headers=_auth(token))
+
+        assert resp.status_code == 200
+        assert len(resp.json()["items"]) == 1
+        assert resp.json()["items"][0]["reason"] == "persisted"
 
 
 class TestFixtureExport:

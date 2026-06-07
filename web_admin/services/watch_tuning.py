@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import sqlite3
+import tempfile
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Optional
 
 
@@ -294,6 +297,26 @@ class WatchTuningService:
                 )
         return suggestions
 
+    def list_suggestions(
+        self,
+        *,
+        rule_name: Optional[str] = None,
+        status: Optional[str] = None,
+    ) -> list[TuningSuggestion]:
+        """List persisted tuning suggestions."""
+        sql = "SELECT * FROM watch_tuning_suggestions WHERE 1=1"
+        params: list[Any] = []
+        if rule_name:
+            sql += " AND rule_name = ?"
+            params.append(rule_name)
+        if status:
+            sql += " AND status = ?"
+            params.append(status)
+        sql += " ORDER BY created_at DESC, id DESC"
+        with self._conn() as conn:
+            rows = conn.execute(sql, tuple(params)).fetchall()
+        return [self._row_to_suggestion(row) for row in rows]
+
     def _persist_suggestion(
         self,
         *,
@@ -402,9 +425,7 @@ class WatchTuningService:
 
         noop_result = None
         if run_noop_scan:
-            runner = self.noop_scan_runner
-            if runner is None:
-                raise ValueError("noop_scan_runner is not configured")
+            runner = self.noop_scan_runner or self.run_noop_validation_scan
             noop_result = runner()
             if int(noop_result.get("notify_count") or 0) != 0:
                 summary = {
@@ -590,6 +611,49 @@ class WatchTuningService:
             "rule_name": rule_name,
         }
 
+    def run_noop_validation_scan(self) -> dict[str, Any]:
+        """Run one watch scan against a copied DB with no external notifications."""
+        from content_watch.push import DispatchOutcome
+        from watch_runtime import WatchRuntimeAssembly, WatchRuntimeConfig
+        from watch_runtime.ticks import run_scan_tick
+
+        class _NoopPushStrategy:
+            def dispatch_one(self, **_kwargs: Any) -> DispatchOutcome:
+                return DispatchOutcome()
+
+            def dispatch_pending(self, **_kwargs: Any) -> DispatchOutcome:
+                return DispatchOutcome()
+
+        with tempfile.TemporaryDirectory(prefix="watch_tuning_noop_") as tmp:
+            temp_dir = Path(tmp)
+            temp_db = temp_dir / "watch_tuning_noop.db"
+            self._backup_database(temp_db)
+            before = self._noop_baseline(str(temp_db))
+
+            config = WatchRuntimeConfig(
+                db_path=str(temp_db),
+                watch_profile_path=temp_dir / "watch_profile.json",
+                watch_sources_path=temp_dir / "watch_sources.json",
+                sources_raw_override="latest",
+                settings_loader=self._runtime_settings_loader(),
+                enable_semantic_judge=True,
+            )
+            assembly = WatchRuntimeAssembly(config)
+            try:
+                runtime = assembly.runtime()
+                runtime["push_strategy"] = _NoopPushStrategy()
+                store = assembly.store()
+                asyncio.run(
+                    run_scan_tick(
+                        runtime=runtime,
+                        store=store,
+                        service_provider=lambda: None,
+                    )
+                )
+                return self._noop_summary(str(temp_db), before)
+            finally:
+                assembly.close()
+
     def _record_validation(
         self,
         suggestion: TuningSuggestion,
@@ -604,13 +668,17 @@ class WatchTuningService:
                 UPDATE watch_tuning_suggestions
                    SET updated_at = ?,
                        validation_summary = ?,
-                       status = CASE WHEN ? = 1 THEN 'validated' ELSE status END
+                       status = CASE WHEN ? = 1 THEN 'validated' ELSE status END,
+                       can_apply = CASE WHEN ? = 1 THEN 1 ELSE can_apply END
                  WHERE id = ?
                 """,
                 (
                     now,
                     json.dumps(summary, ensure_ascii=False, sort_keys=True),
                     1 if summary.get("passed") else 0,
+                    1
+                    if summary.get("passed") and suggestion.risk_level in ("low", "medium")
+                    else 0,
                     suggestion.id,
                 ),
             )
@@ -630,6 +698,98 @@ class WatchTuningService:
                 ),
             )
             conn.commit()
+
+    def _runtime_settings_loader(self):
+        if self._settings is None:
+            return None
+
+        def _load():
+            from .runtime_settings import build_runtime_settings
+
+            return build_runtime_settings(self._settings)
+
+        return _load
+
+    def _backup_database(self, output_path: Path) -> None:
+        source = sqlite3.connect(self._db_path)
+        dest = sqlite3.connect(str(output_path))
+        try:
+            source.backup(dest)
+        finally:
+            dest.close()
+            source.close()
+
+    @staticmethod
+    def _noop_baseline(db_path: str) -> dict[str, int]:
+        conn = sqlite3.connect(db_path)
+        try:
+            return {
+                "max_run_id": int(
+                    conn.execute("SELECT COALESCE(MAX(id), 0) FROM watch_runs").fetchone()[0]
+                ),
+                "max_hit_id": int(
+                    conn.execute("SELECT COALESCE(MAX(id), 0) FROM watch_hits").fetchone()[0]
+                ),
+                "max_observation_id": int(
+                    conn.execute(
+                        "SELECT COALESCE(MAX(id), 0) FROM watch_eval_observations"
+                    ).fetchone()[0]
+                ),
+            }
+        finally:
+            conn.close()
+
+    @staticmethod
+    def _noop_summary(db_path: str, baseline: dict[str, int]) -> dict[str, Any]:
+        conn = sqlite3.connect(db_path)
+        conn.row_factory = sqlite3.Row
+        try:
+            run = conn.execute(
+                """
+                SELECT
+                    COALESCE(SUM(fetched_count), 0) AS fetched_count,
+                    COALESCE(SUM(hit_count), 0) AS hit_count,
+                    COALESCE(SUM(notify_count), 0) AS notify_count
+                  FROM watch_runs
+                 WHERE id > ?
+                """,
+                (baseline["max_run_id"],),
+            ).fetchone()
+            llm_rejected_count = int(
+                conn.execute(
+                    """
+                    SELECT COUNT(*)
+                      FROM watch_eval_observations
+                     WHERE id > ?
+                       AND stage = 'llm_rejected'
+                    """,
+                    (baseline["max_observation_id"],),
+                ).fetchone()[0]
+            )
+            titles = [
+                row["title"]
+                for row in conn.execute(
+                    """
+                    SELECT i.title
+                      FROM watch_hits h
+                      JOIN watch_items i ON i.id = h.item_id
+                     WHERE h.id > ?
+                  ORDER BY h.id ASC
+                     LIMIT 10
+                    """,
+                    (baseline["max_hit_id"],),
+                ).fetchall()
+            ]
+            return {
+                "fetched_count": int(run["fetched_count"] or 0),
+                "hit_count": int(run["hit_count"] or 0),
+                "llm_rejected_count": llm_rejected_count,
+                "notify_count": int(run["notify_count"] or 0),
+                "source_health": {},
+                "new_hit_titles": titles,
+            }
+        finally:
+            conn.close()
 
     @staticmethod
     def _rule_payload(rule: Any) -> dict[str, Any]:
