@@ -8,16 +8,16 @@
 
 ```bash
 # 安装依赖
-pip install -r requirements-web-admin.txt
+pip3 install -r requirements-web-admin.txt
 
 # 开发模式启动（使用默认 admin/admin123）
-WEB_ADMIN_DEV_MODE=1 WEB_ADMIN_SECRET_KEY=dev-secret python -m web_admin.main
+WEB_ADMIN_DEV_MODE=1 WEB_ADMIN_SECRET_KEY=dev-secret python3 -m web_admin.main
 
 # 生产模式启动（必须配置 SECRET_KEY 和 ADMIN 凭据）
 WEB_ADMIN_SECRET_KEY=your-strong-secret-key \
 WEB_ADMIN_ADMIN_USER=myadmin \
 WEB_ADMIN_ADMIN_PASSWORD=strong-password \
-python -m web_admin.main
+python3 -m web_admin.main
 ```
 
 ### Windows (cmd / venv312)
@@ -554,3 +554,11 @@ web_admin_experiment_variant_feedback_total{variant="a|b",label="good|bad|skip"}
 ```
 
 注意：不使用 `experiment_id` / `rule_name` 作为 label，避免高基数。DB 异常时输出 0。
+
+
+快速验证步骤：
+
+- 访问 `GET /watch/hits?limit=50` 查看最新命中，关注 `status` / `judge_status`。
+- 访问 `GET /watch/eval/observations?stage=llm_rejected` 查看被 LLM 拒绝的观测样本。
+- 访问 `GET /watch/runs` 看扫描是否在正常执行。
+- 临时把 `RELEVANCE_THRESHOLD` 改为 `0` 后重启服务，观察是否开始有命中。
