@@ -560,6 +560,70 @@ class TestStoreHits(_StoreCase):
             )
 
 
+class TestEvalObservations(unittest.TestCase):
+    def setUp(self) -> None:
+        self.store = WatchStore(":memory:")
+
+    def tearDown(self) -> None:
+        self.store.close()
+
+    def test_record_and_list_eval_observations(self) -> None:
+        from content_watch.eval_models import WatchEvalObservation
+
+        obs = WatchEvalObservation(
+            source_key="latest",
+            topic_id=101,
+            url="https://linux.do/t/x/101",
+            title="VPS deal",
+            stage="unmatched_sample",
+            disposition="unmatched",
+            matched_rules=(),
+            reasons=(),
+        )
+
+        obs_id = self.store.record_eval_observation(obs)
+        rows = self.store.list_eval_observations(stage="unmatched_sample", limit=10)
+
+        self.assertEqual(rows[0]["id"], obs_id)
+        self.assertEqual(rows[0]["source_key"], "latest")
+        self.assertEqual(rows[0]["topic_id"], 101)
+        self.assertEqual(rows[0]["matched_rules"], [])
+        self.assertEqual(rows[0]["reasons"], [])
+
+    def test_upsert_eval_feedback(self) -> None:
+        from content_watch.eval_models import WatchEvalObservation
+
+        obs_id = self.store.record_eval_observation(
+            WatchEvalObservation(
+                source_key="latest",
+                topic_id=102,
+                url="https://linux.do/t/x/102",
+                title="Missed GPU giveaway",
+                stage="unmatched_sample",
+                disposition="unmatched",
+            )
+        )
+
+        row = self.store.upsert_eval_feedback(
+            observation_id=obs_id,
+            user="alice",
+            label="relevant",
+            note="should have matched giveaway rule",
+        )
+        again = self.store.upsert_eval_feedback(
+            observation_id=obs_id,
+            user="alice",
+            label="irrelevant",
+            note="corrected label",
+        )
+        feedback = self.store.list_eval_feedback(obs_id)
+
+        self.assertEqual(row["observation_id"], obs_id)
+        self.assertEqual(again["label"], "irrelevant")
+        self.assertEqual(len(feedback), 1)
+        self.assertEqual(feedback[0]["note"], "corrected label")
+
+
 class TestInMemoryStore(unittest.TestCase):
     """:memory: should bootstrap directly without going through the migrator."""
 

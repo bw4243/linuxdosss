@@ -49,6 +49,7 @@ from content_watch.dedup import (
     compute_rule_hash,
     normalize_url,
 )
+from content_watch.eval_models import WatchEvalObservation, validate_feedback_label
 from content_watch.models import (
     WatchCollectorKind,
     WatchHit,
@@ -171,6 +172,14 @@ def _rule_from_snapshot_json(snapshot: str) -> WatchRule:
         matching_mode=matching_mode,
         llm_prompt=llm_prompt,
         llm_must_match_keywords=bool(payload.get("llm_must_match_keywords", False)),
+    )
+
+
+def _observation_key(obs: WatchEvalObservation) -> str:
+    rule_hash = obs.rule_hash or ""
+    return (
+        f"{obs.source_key}::{obs.topic_id}::{normalize_url(obs.url)}::"
+        f"{obs.stage}::{rule_hash}"
     )
 
 
@@ -348,6 +357,64 @@ class WatchStore:
             );
             CREATE INDEX IF NOT EXISTS idx_watch_rule_versions_rule_name_created
               ON watch_rule_versions(rule_name, created_at DESC, id DESC);
+
+            CREATE TABLE IF NOT EXISTS watch_eval_observations (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              observation_key TEXT NOT NULL UNIQUE,
+              created_at TEXT NOT NULL,
+              source_key TEXT NOT NULL,
+              topic_id INTEGER NOT NULL,
+              url TEXT NOT NULL,
+              url_normalized TEXT NOT NULL,
+              title TEXT NOT NULL,
+              excerpt TEXT NOT NULL DEFAULT '',
+              stage TEXT NOT NULL CHECK (stage IN (
+                'fetched',
+                'first_pass_candidate',
+                'unmatched_sample',
+                'enriched_hit',
+                'llm_rejected',
+                'content_unavailable'
+              )),
+              disposition TEXT NOT NULL CHECK (disposition IN (
+                'unmatched',
+                'candidate',
+                'hit',
+                'notified',
+                'skipped',
+                'suppressed'
+              )),
+              rule_name TEXT,
+              rule_hash TEXT,
+              content_preview TEXT NOT NULL DEFAULT '',
+              content_hash TEXT,
+              first_pass_score REAL,
+              second_pass_score REAL,
+              matched_rules TEXT NOT NULL DEFAULT '[]',
+              reasons TEXT NOT NULL DEFAULT '[]',
+              semantic_status TEXT,
+              semantic_confidence REAL,
+              semantic_reason TEXT
+            );
+            CREATE INDEX IF NOT EXISTS idx_watch_eval_observations_created
+              ON watch_eval_observations(created_at DESC);
+            CREATE INDEX IF NOT EXISTS idx_watch_eval_observations_source_stage
+              ON watch_eval_observations(source_key, stage, created_at DESC);
+            CREATE INDEX IF NOT EXISTS idx_watch_eval_observations_rule
+              ON watch_eval_observations(rule_name, created_at DESC);
+
+            CREATE TABLE IF NOT EXISTS watch_eval_feedback (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              observation_id INTEGER NOT NULL,
+              user TEXT NOT NULL,
+              label TEXT NOT NULL CHECK (label IN ('relevant', 'irrelevant')),
+              note TEXT,
+              created_at TEXT NOT NULL,
+              UNIQUE (observation_id, user),
+              FOREIGN KEY (observation_id) REFERENCES watch_eval_observations(id) ON DELETE CASCADE
+            );
+            CREATE INDEX IF NOT EXISTS idx_watch_eval_feedback_observation
+              ON watch_eval_feedback(observation_id);
         """
         with self._lock:
             self._conn.executescript(ddl)
@@ -1196,6 +1263,158 @@ class WatchStore:
             }
             for r in rows
         ]
+
+    # ----- eval observations ------------------------------------------
+
+    def record_eval_observation(self, observation: WatchEvalObservation) -> int:
+        return self.bulk_record_eval_observations((observation,))[0]
+
+    def bulk_record_eval_observations(
+        self, observations: Iterable[WatchEvalObservation]
+    ) -> List[int]:
+        ids: List[int] = []
+        now = _iso(datetime.now(tz=timezone.utc))
+        with self._txn() as conn:
+            for obs in observations:
+                url_norm = normalize_url(obs.url)
+                key = _observation_key(obs)
+                conn.execute(
+                    """
+                    INSERT INTO watch_eval_observations
+                      (observation_key, created_at, source_key, topic_id, url,
+                       url_normalized, title, excerpt, stage, disposition,
+                       rule_name, rule_hash, content_preview, content_hash,
+                       first_pass_score, second_pass_score, matched_rules, reasons,
+                       semantic_status, semantic_confidence, semantic_reason)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(observation_key) DO UPDATE SET
+                        created_at=excluded.created_at,
+                        title=excluded.title,
+                        excerpt=excluded.excerpt,
+                        disposition=excluded.disposition,
+                        content_preview=excluded.content_preview,
+                        content_hash=excluded.content_hash,
+                        first_pass_score=excluded.first_pass_score,
+                        second_pass_score=excluded.second_pass_score,
+                        matched_rules=excluded.matched_rules,
+                        reasons=excluded.reasons,
+                        semantic_status=excluded.semantic_status,
+                        semantic_confidence=excluded.semantic_confidence,
+                        semantic_reason=excluded.semantic_reason
+                    """,
+                    (
+                        key,
+                        now,
+                        obs.source_key,
+                        obs.topic_id,
+                        obs.url,
+                        url_norm,
+                        obs.title,
+                        obs.excerpt,
+                        obs.stage,
+                        obs.disposition,
+                        obs.rule_name,
+                        obs.rule_hash,
+                        obs.content_preview,
+                        obs.content_hash,
+                        obs.first_pass_score,
+                        obs.second_pass_score,
+                        _json_list(obs.matched_rules),
+                        _json_list(obs.reasons),
+                        obs.semantic_status,
+                        obs.semantic_confidence,
+                        obs.semantic_reason,
+                    ),
+                )
+                row = conn.execute(
+                    "SELECT id FROM watch_eval_observations WHERE observation_key = ?",
+                    (key,),
+                ).fetchone()
+                if row is None:
+                    raise WatchStoreError("failed to resolve eval observation id")
+                ids.append(int(row[0]))
+        return ids
+
+    def list_eval_observations(
+        self,
+        *,
+        stage: Optional[str] = None,
+        source_key: Optional[str] = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> list[dict]:
+        clauses: list[str] = []
+        params: list = []
+        if stage:
+            clauses.append("stage = ?")
+            params.append(stage)
+        if source_key:
+            clauses.append("source_key = ?")
+            params.append(source_key)
+        where = " WHERE " + " AND ".join(clauses) if clauses else ""
+        sql = (
+            "SELECT * FROM watch_eval_observations"
+            + where
+            + " ORDER BY created_at DESC LIMIT ? OFFSET ?"
+        )
+        params.extend([int(limit), int(offset)])
+        with self._lock:
+            rows = self._conn.execute(sql, tuple(params)).fetchall()
+        return [self._row_to_eval_observation(row) for row in rows]
+
+    def upsert_eval_feedback(
+        self,
+        *,
+        observation_id: int,
+        user: str,
+        label: str,
+        note: Optional[str] = None,
+    ) -> dict:
+        clean_label = validate_feedback_label(label)
+        clean_user = str(user or "").strip()
+        if not clean_user:
+            raise ValueError("user is required")
+        now = _iso(datetime.now(tz=timezone.utc))
+        with self._txn() as conn:
+            existing = conn.execute(
+                "SELECT id FROM watch_eval_observations WHERE id = ?",
+                (int(observation_id),),
+            ).fetchone()
+            if existing is None:
+                raise ValueError(f"Eval observation {observation_id} not found")
+            conn.execute(
+                """
+                INSERT INTO watch_eval_feedback
+                  (observation_id, user, label, note, created_at)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(observation_id, user) DO UPDATE SET
+                    label=excluded.label,
+                    note=excluded.note,
+                    created_at=excluded.created_at
+                """,
+                (int(observation_id), clean_user, clean_label, note, now),
+            )
+        return self.list_eval_feedback(int(observation_id), user=clean_user)[0]
+
+    def list_eval_feedback(
+        self, observation_id: int, *, user: Optional[str] = None
+    ) -> list[dict]:
+        sql = "SELECT * FROM watch_eval_feedback WHERE observation_id = ?"
+        params: list = [int(observation_id)]
+        if user:
+            sql += " AND user = ?"
+            params.append(user)
+        sql += " ORDER BY created_at DESC"
+        with self._lock:
+            rows = self._conn.execute(sql, tuple(params)).fetchall()
+        return [dict(row) for row in rows]
+
+    @staticmethod
+    def _row_to_eval_observation(row: sqlite3.Row) -> dict:
+        data = dict(row)
+        data["matched_rules"] = list(_from_json_list(row["matched_rules"]))
+        data["reasons"] = list(_from_json_list(row["reasons"]))
+        return data
 
     def get_hit_by_dedup_key(self, dedup_key: str) -> Optional[WatchHit]:
         with self._lock:
