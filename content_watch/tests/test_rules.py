@@ -297,6 +297,32 @@ class TestRegex:
         assert verdict.reasons[0].matcher == "regex"
         assert verdict.reasons[0].matched_value == "USD$5"
 
+    def test_regex_scans_multiple_fields_without_reusing_loop_state(self, weights) -> None:
+        rule = WatchRule(
+            name="ai",
+            enabled=True,
+            source_expr="latest",
+            regex_patterns=(r"(?i)(?<![a-z0-9])ai(?![a-z0-9])",),
+            threshold=0.0,
+        )
+        content = _content(
+            title="AI API access",
+            body="Body also mentions AI in a second field.",
+        )
+
+        verdict = evaluate_rule(
+            rule,
+            _item(title="AI API access"),
+            weights,
+            content=content,
+        )
+
+        assert verdict.matched is True
+        assert verdict.score == pytest.approx(
+            weights.score_title_weight + weights.score_body_weight
+        )
+        assert [reason.target_field for reason in verdict.reasons] == ["title", "body"]
+
     def test_invalid_regex_is_logged_and_skipped(self, weights, caplog) -> None:
         rule = WatchRule(
             name="bad",

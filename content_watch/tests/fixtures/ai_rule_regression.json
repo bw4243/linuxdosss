@@ -1,0 +1,299 @@
+{
+  "version": 1,
+  "description": "Regression fixture for the tuned production ai watch rule and codex-labeled feedback samples.",
+  "rule_export": {
+    "version": 1,
+    "rules": [
+      {
+        "name": "ai",
+        "enabled": true,
+        "source_expr": "latest",
+        "include_keywords": [
+          "kiro",
+          "chagpt",
+          "gemini",
+          "any",
+          "grok",
+          "glm",
+          "mimo",
+          "cursor",
+          "gpt",
+          "chatgpt",
+          "claude",
+          "codex",
+          "anthropic",
+          "vibe coding",
+          "image-2",
+          "kimi",
+          "seedance",
+          "ai api",
+          "视频生成"
+        ],
+        "exclude_keywords": [],
+        "regex_patterns": [
+          "(?i)(?<![a-z0-9])ai(?![a-z0-9])",
+          "(大模型|语言模型|开源模型|闭源模型|模型服务)"
+        ],
+        "author_blacklist": [],
+        "threshold": 0.0,
+        "weight": 1.0
+      }
+    ]
+  },
+  "samples": {
+    "relevant": [
+      {
+        "observation_id": 6,
+        "title": "送个claude 20x账户，希望佬们蹬封号(已死)",
+        "stage": "unmatched_sample",
+        "disposition": "unmatched",
+        "reason": "标题包含 Claude 20x 账户，属于 AI/Claude 相关但未命中，提示规则缺少 claude。"
+      },
+      {
+        "observation_id": 21,
+        "title": "Grok最强搜索模型的疑问[待测评]",
+        "stage": "first_pass_candidate",
+        "disposition": "candidate",
+        "reason": "Grok 标题候选，首轮候选正确。"
+      },
+      {
+        "observation_id": 22,
+        "title": "Grok最强搜索模型的疑问[待测评]",
+        "stage": "enriched_hit",
+        "disposition": "hit",
+        "reason": "Grok 搜索模型讨论，命中 ai 规则正确。"
+      },
+      {
+        "observation_id": 32,
+        "title": "Notion点名批评Anthropic",
+        "stage": "unmatched_sample",
+        "disposition": "unmatched",
+        "reason": "real_scan_2026-06-07: Anthropic 属于 AI 公司/模型生态，应覆盖"
+      },
+      {
+        "observation_id": 33,
+        "title": "开源与闭源「抢钱大战」：价格差达40倍，开源模型正分流前沿巨头百亿营收",
+        "stage": "unmatched_sample",
+        "disposition": "unmatched",
+        "reason": "real_scan_2026-06-07: 开源模型/前沿巨头营收主题，应覆盖"
+      },
+      {
+        "observation_id": 34,
+        "title": "突然发觉自己根本不会vibe coding",
+        "stage": "unmatched_sample",
+        "disposition": "unmatched",
+        "reason": "real_scan_2026-06-07: vibe coding 属于 AI 编程主题，应覆盖"
+      },
+      {
+        "observation_id": 35,
+        "title": "[富可敌国] Krill 福利加倍送，持续送，回贴就送，反正就是送～纯pro号池低至0.13, image-2 免费用 , dp-v4-flash&kimi-k2.6免费用",
+        "stage": "unmatched_sample",
+        "disposition": "unmatched",
+        "reason": "real_scan_2026-06-07: image-2/dp/kimi 等模型服务主题，应覆盖"
+      },
+      {
+        "observation_id": 36,
+        "title": "沉浸式翻译推荐的AI API获取方式（推荐自用版本）",
+        "stage": "unmatched_sample",
+        "disposition": "unmatched",
+        "reason": "real_scan_2026-06-07: AI API 获取方式主题，应覆盖"
+      },
+      {
+        "observation_id": 38,
+        "title": "现在好像有傻瓜式的 seedance 2 视频生成教程",
+        "stage": "unmatched_sample",
+        "disposition": "unmatched",
+        "reason": "real_scan_2026-06-07: seedance 视频生成属于 AI 生成视频主题，应覆盖"
+      },
+      {
+        "observation_id": 41,
+        "title": "ai对创作到底是利好还是利空",
+        "stage": "unmatched_sample",
+        "disposition": "unmatched",
+        "reason": "real_scan_2026-06-07: AI 对创作影响主题，应覆盖"
+      },
+      {
+        "observation_id": 53,
+        "title": "team codex 无限蹬美国服务器 狂欢！",
+        "stage": "enriched_hit",
+        "disposition": "hit",
+        "reason": "real_scan_2026-06-07: Codex/Claude API 分享主题，命中合理"
+      },
+      {
+        "observation_id": 54,
+        "title": "[富可敌国]4Router 一家高可用的平价满血 Claude/GPT 中转站，Opus-4.8上线！新用户留id送5刀额度！",
+        "stage": "enriched_hit",
+        "disposition": "hit",
+        "reason": "real_scan_2026-06-07: Claude/GPT 中转服务主题，命中合理"
+      },
+      {
+        "observation_id": 55,
+        "title": "Codex 手机号验证教程｜临时+长期方案，登录猛蹬",
+        "stage": "enriched_hit",
+        "disposition": "hit",
+        "reason": "real_scan_2026-06-07: Codex 手机号验证教程，命中合理"
+      },
+      {
+        "observation_id": 56,
+        "title": "grok free现在还有用吗🫪",
+        "stage": "enriched_hit",
+        "disposition": "hit",
+        "reason": "real_scan_2026-06-07: Grok 使用体验主题，命中合理"
+      },
+      {
+        "observation_id": 58,
+        "title": "codex 除了x1.5倍速度，还能更快点吗？",
+        "stage": "enriched_hit",
+        "disposition": "hit",
+        "reason": "real_scan_2026-06-07: Codex 使用速度主题，命中合理"
+      },
+      {
+        "observation_id": 59,
+        "title": "安装codex提示windows版本过低，不方便升级有没有其他办法",
+        "stage": "enriched_hit",
+        "disposition": "hit",
+        "reason": "real_scan_2026-06-07: Codex 安装兼容问题，命中合理"
+      },
+      {
+        "observation_id": 61,
+        "title": "刚才发了一篇关于codex跳过验证的帖子，不知道为什么没任何提示 就没了。",
+        "stage": "enriched_hit",
+        "disposition": "hit",
+        "reason": "real_scan_2026-06-07: Codex 跳过验证主题，命中合理"
+      },
+      {
+        "observation_id": 62,
+        "title": "gemini ultra这个价格真的能扣款成功吗？",
+        "stage": "enriched_hit",
+        "disposition": "hit",
+        "reason": "real_scan_2026-06-07: Gemini Ultra 订阅/使用主题，命中合理"
+      },
+      {
+        "observation_id": 63,
+        "title": "gpt-5.5无限蹬",
+        "stage": "enriched_hit",
+        "disposition": "hit",
+        "reason": "real_scan_2026-06-07: GPT API/key 使用主题，命中合理"
+      }
+    ],
+    "irrelevant_no_keyword_match": [
+      {
+        "observation_id": 1,
+        "title": "社区拟优化账号注册机制",
+        "stage": "unmatched_sample",
+        "disposition": "unmatched",
+        "reason": "账号注册机制，和当前 ai 关键词规则无关。"
+      },
+      {
+        "observation_id": 3,
+        "title": "请不要把互联网上的戾气带来这里！",
+        "stage": "unmatched_sample",
+        "disposition": "unmatched",
+        "reason": "社区氛围讨论，和当前 ai 关键词规则无关。"
+      },
+      {
+        "observation_id": 9,
+        "title": "小米的大家电不要碰！！！",
+        "stage": "unmatched_sample",
+        "disposition": "unmatched",
+        "reason": "家电消费体验，和当前 ai 关键词规则无关。"
+      },
+      {
+        "observation_id": 12,
+        "title": "对于前女友，如何豁达一点",
+        "stage": "unmatched_sample",
+        "disposition": "unmatched",
+        "reason": "情感话题，和当前 ai 关键词规则无关。"
+      },
+      {
+        "observation_id": 26,
+        "title": "大三下,一手好牌被自己玩稀烂,不知道路该怎么走了",
+        "stage": "unmatched_sample",
+        "disposition": "unmatched",
+        "reason": "real_scan_2026-06-07: 非 AI/模型/工具主题"
+      },
+      {
+        "observation_id": 27,
+        "title": "【领益福利 ｜ 限时内测】新公益制度，所有充值限时 10 倍优惠，限时 3 天全场八折优惠券",
+        "stage": "unmatched_sample",
+        "disposition": "unmatched",
+        "reason": "real_scan_2026-06-07: 标题仅体现公益制度/充值优惠，未体现 AI 主题"
+      },
+      {
+        "observation_id": 28,
+        "title": "Oracle甲骨文云服务开通过程分享 - 终于开通了！天啦噜！",
+        "stage": "unmatched_sample",
+        "disposition": "unmatched",
+        "reason": "real_scan_2026-06-07: Oracle 云开通主题，非 AI 监控目标"
+      },
+      {
+        "observation_id": 29,
+        "title": "服务器已经紧急扩容了，现在公益站非常流畅，依然不限额度 不限并发跑到明早八点",
+        "stage": "unmatched_sample",
+        "disposition": "unmatched",
+        "reason": "real_scan_2026-06-07: 公益站容量通知，标题缺少明确 AI 信号"
+      },
+      {
+        "observation_id": 30,
+        "title": "人生的意义是什么（长文预警）",
+        "stage": "unmatched_sample",
+        "disposition": "unmatched",
+        "reason": "real_scan_2026-06-07: 人生话题，非 AI 主题"
+      },
+      {
+        "observation_id": 31,
+        "title": "我该怎么拯救我表弟高考后的电脑？？？:distorted_face:",
+        "stage": "unmatched_sample",
+        "disposition": "unmatched",
+        "reason": "real_scan_2026-06-07: 电脑求助主题，非 AI 主题"
+      },
+      {
+        "observation_id": 37,
+        "title": "【免费订阅节点】【活动长期有效】免费送科学上网季度包 包你不失联",
+        "stage": "unmatched_sample",
+        "disposition": "unmatched",
+        "reason": "real_scan_2026-06-07: 科学上网节点主题，非 AI 监控目标"
+      },
+      {
+        "observation_id": 39,
+        "title": "[仍存活]放几个免费的hotmail",
+        "stage": "unmatched_sample",
+        "disposition": "unmatched",
+        "reason": "real_scan_2026-06-07: hotmail 账号主题，非 AI 监控目标"
+      },
+      {
+        "observation_id": 40,
+        "title": "时间如白驹过隙~",
+        "stage": "unmatched_sample",
+        "disposition": "unmatched",
+        "reason": "real_scan_2026-06-07: 泛生活话题，非 AI 主题"
+      }
+    ],
+    "llm_rejected_keyword_hits": [
+      {
+        "observation_id": 8,
+        "title": "苹果ID，礼品卡，订阅 GPT Pro20x, 如何退款",
+        "stage": "unmatched_sample",
+        "disposition": "unmatched",
+        "reason": "reconciled_2026-06-07: GPT Pro refund/account topic; keyword should match but LLM/final label is irrelevant.",
+        "expected_final_label": "irrelevant"
+      },
+      {
+        "observation_id": 57,
+        "title": "苹果ID，礼品卡，订阅 GPT Pro20x, 如何退款",
+        "stage": "llm_rejected",
+        "disposition": "skipped",
+        "reason": "real_scan_2026-06-07: LLM 已拒绝：苹果 ID/GPT Pro 退款为主，AI 仅顺带",
+        "expected_final_label": "irrelevant"
+      },
+      {
+        "observation_id": 60,
+        "title": "送点gpt plus",
+        "stage": "llm_rejected",
+        "disposition": "skipped",
+        "reason": "real_scan_2026-06-07: LLM 已拒绝：GPT Plus 赠送，缺少深入 AI 主题",
+        "expected_final_label": "irrelevant"
+      }
+    ]
+  }
+}

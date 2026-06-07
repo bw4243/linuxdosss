@@ -339,10 +339,10 @@ def _gather_positive_reasons(
 ) -> List[Reason]:
     """Run include-keyword + regex matchers; return scored reasons."""
     reasons: List[Reason] = []
-    compiled = [
-        compiled
-        for compiled in (_compile_pattern(p) for p in rule.regex_patterns)
-        if compiled is not None
+    compiled_patterns = [
+        pattern
+        for pattern in (_compile_pattern(p) for p in rule.regex_patterns)
+        if pattern is not None
     ]
 
     for field, text in _iter_fields(item, content):
@@ -364,8 +364,8 @@ def _gather_positive_reasons(
                     )
                 )
 
-        for compiled in compiled:
-            match = compiled.search(text)
+        for pattern in compiled_patterns:
+            match = pattern.search(text)
             if match is not None:
                 reasons.append(
                     Reason(
