@@ -36,7 +36,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import List, Optional, Sequence, Tuple
 
-from ai_comment_core.monitor_source_parser import MonitorSource, parse_sources
+from ai_comment_core.monitor_source_parser import MonitorSource
 from ai_comment_core.settings import WatchSettings
 
 from content_watch.collectors import CollectorDispatcher, CollectorFetchError
@@ -46,6 +46,7 @@ from content_watch.models import (
     WatchRule,
 )
 from content_watch.rules import ItemScore, score_item
+from content_watch.source_scope import filter_rules_for_source, rule_applies_to_source
 
 logger = logging.getLogger(__name__)
 
@@ -170,8 +171,8 @@ class Scanner:
         cutoff = self._cutoff(now)
         active_rules = [
             rule
-            for rule in rules
-            if rule.enabled and self._rule_applies_to_source(rule, source)
+            for rule in filter_rules_for_source(rules, source)
+            if rule.enabled
         ]
 
         for item in items:
@@ -219,18 +220,7 @@ class Scanner:
 
     @staticmethod
     def _rule_applies_to_source(rule: WatchRule, source: MonitorSource) -> bool:
-        """Return True iff ``rule.source_expr`` includes ``source``.
-
-        ``WatchRule.source_expr`` reuses the same comma-separated
-        ``MonitorSource`` syntax as env config. The scanner is the first
-        boundary where that expression matters operationally, so this is
-        the right place to resolve it once per scan.
-        """
-        try:
-            allowed_sources = parse_sources(rule.source_expr)
-        except Exception:  # pragma: no cover - parser is already defensive
-            return False
-        return any(candidate.key == source.key for candidate in allowed_sources)
+        return rule_applies_to_source(rule, source)
 
     def _error_collector_kind(
         self,
