@@ -518,6 +518,40 @@ not depend on reconstructing old state from memory.
 ## Out Of Scope For These Two Weeks
 
 - Full UI dashboard.
+
+## Implementation Status
+
+Completed on 2026-06-08:
+
+- Added persistent tuning suggestions and audit tables:
+  - `ai_comment_core/migrations/023_add_watch_tuning.sql`
+  - `ai_comment_core/migrations/023_add_watch_tuning_rollback.sql`
+- Added `WatchTuningService` for:
+  - rule quality metrics from `watch_eval_observations` and `watch_eval_feedback`
+  - persisted suggestion generation
+  - risk classification
+  - validation and no-op validation summaries
+  - low/medium apply after validation
+  - rollback of latest applied tuning suggestion
+- Added default no-op validation scan support using a copied SQLite database
+  and a no-op push strategy.
+- Added minimal API routes:
+  - `GET /watch/quality/rules`
+  - `GET /watch/tuning/suggestions`
+  - `POST /watch/tuning/suggestions/{id}/validate`
+  - `POST /watch/tuning/suggestions/{id}/apply`
+  - `POST /watch/rules/{name}/rollback`
+- Added explicit fixture export helper:
+  - `scripts/export_watch_eval_fixture.py`
+- Added operator runbook:
+  - `docs/watch_tuning_runbook.md`
+
+Verification:
+
+- `pytest web_admin/tests/test_watch_tuning.py web_admin/tests/test_autotune.py web_admin/tests/test_watch_api.py content_watch/tests/test_ai_rule_regression.py content_watch/tests/test_rules.py watch_runtime/tests/test_ticks.py -q`
+  - `145 passed`
+- `pytest content_watch/tests/test_store_migration.py web_admin/tests/test_migration_015_016.py web_admin/tests/test_watch_tuning.py::TestMigration023 -q`
+  - `24 passed`
 - Autonomous background rule mutation.
 - Embedding-based semantic dedup.
 - Multi-user workspace scoping.

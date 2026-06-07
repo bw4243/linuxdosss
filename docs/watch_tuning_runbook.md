@@ -45,3 +45,13 @@ curl -X POST -H "Authorization: Bearer $TOKEN" \
 ## Fixture Sync
 
 Fixture sync is explicit maintainer work. Do not run it from a background job.
+
+```bash
+python3 scripts/export_watch_eval_fixture.py \
+  --db user_data/web_admin.db \
+  --rule ai \
+  --out /tmp/ai_rule_regression_export.json
+```
+
+Review the exported file before copying selected samples into
+`content_watch/tests/fixtures/ai_rule_regression.json`.
