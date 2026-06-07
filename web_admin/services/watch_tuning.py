@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from typing import Any, Optional
 
@@ -438,6 +438,158 @@ class WatchTuningService:
         self._record_validation(suggestion, user=user, summary=summary)
         return summary
 
+    def apply_suggestion(self, suggestion_id: int, *, user: str) -> TuningSuggestion:
+        """Apply a validated, directly applicable tuning suggestion."""
+        from content_watch.dedup import compute_rule_hash
+        from content_watch.store import WatchStore
+
+        suggestion = self.get_suggestion(suggestion_id)
+        if suggestion.status != "validated":
+            raise ValueError(f"Suggestion {suggestion_id} must be validated before apply")
+        if suggestion.risk_level == "high" or not suggestion.can_apply:
+            raise ValueError(f"Suggestion {suggestion_id} is not directly applicable")
+
+        store = WatchStore(self._db_path)
+        rule = store.get_rule_by_name(suggestion.rule_name)
+        if rule is None:
+            raise ValueError(f"Rule {suggestion.rule_name!r} not found")
+
+        previous_payload = self._rule_payload(rule)
+        change = suggestion.proposed_change
+        if suggestion.suggestion_type == "add_keyword":
+            keyword = str(change["include_keyword"]).strip()
+            keywords = tuple([*rule.include_keywords, keyword])
+            new_rule = replace(rule, include_keywords=keywords)
+        elif suggestion.suggestion_type == "add_phrase_or_regex":
+            phrase = str(change["phrase"]).strip()
+            keywords = tuple([*rule.include_keywords, phrase])
+            new_rule = replace(rule, include_keywords=keywords)
+        elif suggestion.suggestion_type == "add_exclude_keyword":
+            keyword = str(change["exclude_keyword"]).strip()
+            excludes = tuple([*rule.exclude_keywords, keyword])
+            new_rule = replace(rule, exclude_keywords=excludes)
+        elif suggestion.suggestion_type == "adjust_threshold":
+            new_rule = replace(rule, threshold=float(change["threshold"]))
+        else:
+            raise ValueError(
+                f"Suggestion type {suggestion.suggestion_type!r} cannot be applied directly"
+            )
+
+        store.upsert_rule(new_rule, event="save")
+        version = store.list_rule_versions(suggestion.rule_name, limit=1)[0]
+        new_payload = self._rule_payload(new_rule)
+        now = self._now()
+        with self._conn() as conn:
+            conn.execute(
+                """
+                UPDATE watch_tuning_suggestions
+                   SET updated_at = ?,
+                       status = 'applied',
+                       applied_rule_version_id = ?,
+                       previous_rule_payload = ?,
+                       new_rule_payload = ?,
+                       resolved_at = ?,
+                       resolved_by = ?
+                 WHERE id = ?
+                """,
+                (
+                    now,
+                    version.id,
+                    json.dumps(previous_payload, ensure_ascii=False, sort_keys=True),
+                    json.dumps(new_payload, ensure_ascii=False, sort_keys=True),
+                    now,
+                    user,
+                    suggestion.id,
+                ),
+            )
+            conn.execute(
+                """
+                INSERT INTO watch_tuning_audit
+                  (created_at, user, action, rule_name, suggestion_id,
+                   previous_rule_hash, new_rule_hash, validation_summary,
+                   previous_rule_payload, new_rule_payload)
+                VALUES (?, ?, 'apply', ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    now,
+                    user,
+                    suggestion.rule_name,
+                    suggestion.id,
+                    compute_rule_hash(rule),
+                    compute_rule_hash(new_rule),
+                    json.dumps(
+                        suggestion.validation_summary or {},
+                        ensure_ascii=False,
+                        sort_keys=True,
+                    ),
+                    json.dumps(previous_payload, ensure_ascii=False, sort_keys=True),
+                    json.dumps(new_payload, ensure_ascii=False, sort_keys=True),
+                ),
+            )
+            conn.commit()
+        return self.get_suggestion(suggestion_id)
+
+    def rollback_latest(self, rule_name: str, *, user: str) -> dict[str, Any]:
+        """Rollback the latest applied tuning suggestion for a rule."""
+        from content_watch.dedup import compute_rule_hash
+        from content_watch.store import WatchStore
+
+        with self._conn() as conn:
+            row = conn.execute(
+                """
+                SELECT * FROM watch_tuning_suggestions
+                 WHERE rule_name = ?
+                   AND status = 'applied'
+                   AND previous_rule_payload IS NOT NULL
+              ORDER BY resolved_at DESC, id DESC
+                 LIMIT 1
+                """,
+                (rule_name,),
+            ).fetchone()
+        if row is None:
+            raise ValueError(f"No applied tuning suggestion found for {rule_name!r}")
+
+        suggestion = self._row_to_suggestion(row)
+        previous_payload = json.loads(row["previous_rule_payload"])
+        previous_rule = self._rule_from_payload(previous_payload)
+        store = WatchStore(self._db_path)
+        current_rule = store.get_rule_by_name(rule_name)
+        store.upsert_rule(previous_rule, event="rollback")
+        now = self._now()
+        with self._conn() as conn:
+            conn.execute(
+                """
+                UPDATE watch_tuning_suggestions
+                   SET status = 'rolled_back',
+                       updated_at = ?
+                 WHERE id = ?
+                """,
+                (now, suggestion.id),
+            )
+            conn.execute(
+                """
+                INSERT INTO watch_tuning_audit
+                  (created_at, user, action, rule_name, suggestion_id,
+                   previous_rule_hash, new_rule_hash, previous_rule_payload)
+                VALUES (?, ?, 'rollback', ?, ?, ?, ?, ?)
+                """,
+                (
+                    now,
+                    user,
+                    rule_name,
+                    suggestion.id,
+                    compute_rule_hash(current_rule) if current_rule else None,
+                    compute_rule_hash(previous_rule),
+                    row["previous_rule_payload"],
+                ),
+            )
+            conn.commit()
+        return {
+            "status": "rolled_back",
+            "suggestion_id": suggestion.id,
+            "rule_name": rule_name,
+        }
+
     def _record_validation(
         self,
         suggestion: TuningSuggestion,
@@ -478,6 +630,44 @@ class WatchTuningService:
                 ),
             )
             conn.commit()
+
+    @staticmethod
+    def _rule_payload(rule: Any) -> dict[str, Any]:
+        return {
+            "name": rule.name,
+            "enabled": rule.enabled,
+            "source_expr": rule.source_expr,
+            "include_keywords": list(rule.include_keywords),
+            "exclude_keywords": list(rule.exclude_keywords),
+            "regex_patterns": list(rule.regex_patterns),
+            "author_blacklist": list(rule.author_blacklist),
+            "threshold": rule.threshold,
+            "weight": rule.weight,
+            "notify_channels": list(rule.notify_channels),
+            "matching_mode": rule.matching_mode,
+            "llm_prompt": rule.llm_prompt,
+            "llm_must_match_keywords": rule.llm_must_match_keywords,
+        }
+
+    @staticmethod
+    def _rule_from_payload(payload: dict[str, Any]) -> Any:
+        from content_watch.models import WatchRule
+
+        return WatchRule(
+            name=str(payload["name"]),
+            enabled=bool(payload["enabled"]),
+            source_expr=str(payload["source_expr"]),
+            include_keywords=tuple(payload.get("include_keywords") or ()),
+            exclude_keywords=tuple(payload.get("exclude_keywords") or ()),
+            regex_patterns=tuple(payload.get("regex_patterns") or ()),
+            author_blacklist=tuple(payload.get("author_blacklist") or ()),
+            threshold=float(payload.get("threshold", 1.0)),
+            weight=float(payload.get("weight", 1.0)),
+            notify_channels=tuple(payload.get("notify_channels") or ()),
+            matching_mode=payload.get("matching_mode") or "keyword",
+            llm_prompt=payload.get("llm_prompt") or None,
+            llm_must_match_keywords=bool(payload.get("llm_must_match_keywords", False)),
+        )
 
     @staticmethod
     def _row_to_suggestion(row: sqlite3.Row) -> TuningSuggestion:

@@ -361,3 +361,47 @@ class TestNoopValidation:
         assert result["notify_count"] == 0
         assert result["fetched_count"] == 30
         assert result["new_hit_titles"] == ["Continuous DLM"]
+
+
+class TestApplyRollback:
+    def test_apply_low_risk_keyword_and_rollback(self, migrated_db):
+        from content_watch.models import WatchRule
+        from content_watch.store import WatchStore
+        from web_admin.services.watch_tuning import WatchTuningService
+
+        store = WatchStore(migrated_db)
+        store.upsert_rule(
+            WatchRule(
+                name="ai",
+                enabled=True,
+                source_expr="latest",
+                include_keywords=("gpt",),
+                threshold=1.0,
+            )
+        )
+
+        service = WatchTuningService(migrated_db)
+        suggestion = service._persist_suggestion(
+            rule_name="ai",
+            rule_hash="hash-ai-v1",
+            suggestion_type="add_keyword",
+            proposed_change={"include_keyword": "anthropic"},
+            evidence_observation_ids=[],
+            reason="specific repeated entity",
+            expected_benefit="recall",
+            potential_risk="low",
+            support_count=2,
+        )
+        service.validate_suggestion(suggestion.id, user="admin", run_noop_scan=False)
+
+        applied = service.apply_suggestion(suggestion.id, user="admin")
+        rule = WatchStore(migrated_db).get_rule_by_name("ai")
+
+        assert applied.status == "applied"
+        assert "anthropic" in rule.include_keywords
+
+        rollback = service.rollback_latest("ai", user="admin")
+        restored = WatchStore(migrated_db).get_rule_by_name("ai")
+
+        assert rollback["status"] == "rolled_back"
+        assert restored.include_keywords == ("gpt",)
