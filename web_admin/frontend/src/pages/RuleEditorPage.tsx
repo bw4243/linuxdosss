@@ -34,7 +34,7 @@ const emptyForm: FormState = {
   exclude_keywords: [],
   regex_patterns: [],
   author_blacklist: [],
-  threshold: 0,
+  threshold: 1,
   description: '',
   source_expr: 'latest',
   weight: 1,
@@ -372,8 +372,9 @@ export function RuleEditorPage() {
 
         {/* Threshold */}
         <div className="form-group">
-          <label className="form-label">阈值 (threshold)</label>
+          <label className="form-label" htmlFor="rule-threshold">阈值 (threshold)</label>
           <input
+            id="rule-threshold"
             type="number"
             className={`form-input ${errors.threshold ? 'form-input--error' : ''}`}
             value={form.threshold}

@@ -262,26 +262,35 @@ def _validate_rule_data(name: str, data: dict):
                 out.append(stripped)
         return tuple(out)
 
+    include_keywords = _coerce_strings(data.get("include_keywords"), "include_keywords")
+    exclude_keywords = _coerce_strings(data.get("exclude_keywords"), "exclude_keywords")
+    regex_patterns = _coerce_strings(data.get("regex_patterns"), "regex_patterns")
+    author_blacklist = _coerce_strings(data.get("author_blacklist"), "author_blacklist")
+    matching_mode = data.get("matching_mode", "keyword") or "keyword"
+    if (
+        matching_mode == "keyword"
+        and not include_keywords
+        and not exclude_keywords
+        and not regex_patterns
+        and not author_blacklist
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail="keyword rule must define at least one matcher",
+        )
+
     try:
         return WatchRule(
             name=name,
             enabled=bool(data.get("enabled", True)),
             source_expr=str(data.get("source_expr", "latest")),
-            include_keywords=_coerce_strings(
-                data.get("include_keywords"), "include_keywords"
-            ),
-            exclude_keywords=_coerce_strings(
-                data.get("exclude_keywords"), "exclude_keywords"
-            ),
-            regex_patterns=_coerce_strings(
-                data.get("regex_patterns"), "regex_patterns"
-            ),
-            author_blacklist=_coerce_strings(
-                data.get("author_blacklist"), "author_blacklist"
-            ),
+            include_keywords=include_keywords,
+            exclude_keywords=exclude_keywords,
+            regex_patterns=regex_patterns,
+            author_blacklist=author_blacklist,
             threshold=float(data.get("threshold", 1.0)),
             weight=float(data.get("weight", 1.0)),
-            matching_mode=data.get("matching_mode", "keyword") or "keyword",
+            matching_mode=matching_mode,
             llm_prompt=data.get("llm_prompt") or None,
             llm_must_match_keywords=bool(data.get("llm_must_match_keywords", False)),
         )

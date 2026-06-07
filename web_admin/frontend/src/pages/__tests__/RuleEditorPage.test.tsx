@@ -76,4 +76,12 @@ describe('RuleEditorPage validation', () => {
     expect(await screen.findByText(/正则表达式无效/)).toBeInTheDocument();
     expect(api.post).not.toHaveBeenCalled();
   });
+
+  it('defaults new keyword rules to threshold 1', async () => {
+    renderNewRule();
+
+    const threshold = await screen.findByLabelText(/阈值/i);
+
+    expect(threshold).toHaveValue(1);
+  });
 });

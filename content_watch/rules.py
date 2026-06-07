@@ -428,13 +428,14 @@ def evaluate_rule(
     deduped = _dedup_reasons(raw_reasons)
     score = sum(reason.contribution for reason in deduped)
     effective_threshold = max(rule.threshold, _rule_threshold_floor(rule, weights))
+    has_positive_signal = bool(deduped) and score > 0
     return RuleScore(
         rule_name=rule.name,
         score=score,
-        matched=score >= effective_threshold,
+        matched=has_positive_signal and score >= effective_threshold,
         blocked=False,
         reasons=tuple(deduped),
-        signal_score=score,
+        signal_score=score if has_positive_signal else 0.0,
     )
 
 

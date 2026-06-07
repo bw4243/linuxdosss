@@ -196,6 +196,20 @@ class TestKeywordMatching:
         verdict = evaluate_rule(rule, _item(title="GPT 5.6出来了吗？"), tuned)
         assert verdict.matched is True
 
+    def test_zero_threshold_empty_rule_does_not_match(self, weights) -> None:
+        rule = WatchRule(
+            name="empty-zero",
+            enabled=True,
+            source_expr="latest",
+            threshold=0.0,
+        )
+
+        verdict = evaluate_rule(rule, _item(title="anything"), weights)
+
+        assert verdict.score == 0.0
+        assert verdict.signal_score == 0.0
+        assert verdict.matched is False
+
     def test_single_generic_keyword_title_plus_body_still_needs_strong_signal(
         self, weights
     ) -> None:

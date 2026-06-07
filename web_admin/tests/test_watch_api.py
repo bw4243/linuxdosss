@@ -196,6 +196,24 @@ class TestCreateRule:
         resp = client.post("/watch/rules", json=body, headers=_auth(admin_token))
         assert resp.status_code == 409
 
+    def test_create_keyword_rule_requires_matcher(self, client, operator_token):
+        body = {
+            "name": "empty-keyword",
+            "enabled": True,
+            "source_expr": "latest",
+            "matching_mode": "keyword",
+            "include_keywords": [],
+            "exclude_keywords": [],
+            "regex_patterns": [],
+            "author_blacklist": [],
+            "threshold": 1.0,
+        }
+
+        resp = client.post("/watch/rules", json=body, headers=_auth(operator_token))
+
+        assert resp.status_code == 422
+        assert "keyword rule must define at least one matcher" in resp.json()["detail"]
+
 
 class TestUpdateRule:
     def test_update_rule_as_admin(self, client, admin_token, mock_assembly):
