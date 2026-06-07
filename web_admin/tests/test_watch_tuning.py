@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import os
 import sqlite3
+from datetime import datetime, timezone
+
+import pytest
 
 
 def _migrations_dir() -> str:
@@ -54,3 +57,144 @@ class TestMigration023:
 
         conn.executescript(rollback_sql)
         conn.close()
+
+
+@pytest.fixture
+def migrated_db(tmp_path):
+    from web_admin.config import WebAdminConfig
+    from web_admin.database import init_db
+
+    db_path = str(tmp_path / "watch_tuning.db")
+    config = WebAdminConfig(
+        db_path=db_path,
+        secret_key="test-secret",
+        dev_mode=True,
+        migrations_dir=_migrations_dir(),
+    )
+    init_db(config)
+    return db_path
+
+
+def _insert_eval_observation(
+    conn: sqlite3.Connection,
+    *,
+    topic_id: int,
+    title: str,
+    stage: str,
+    disposition: str,
+    label: str,
+    rule_name: str | None = "ai",
+    rule_hash: str | None = "hash-ai-v1",
+    source_key: str = "latest",
+    first_pass_score: float | None = None,
+    second_pass_score: float | None = None,
+) -> int:
+    now = datetime.now(tz=timezone.utc).isoformat()
+    cur = conn.execute(
+        """
+        INSERT INTO watch_eval_observations
+          (observation_key, created_at, source_key, topic_id, url, url_normalized,
+           title, excerpt, stage, disposition, rule_name, rule_hash,
+           content_preview, content_hash, first_pass_score, second_pass_score,
+           matched_rules, reasons, semantic_status, semantic_confidence, semantic_reason)
+        VALUES (?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, '', NULL, ?, ?, '[]', '[]', NULL, NULL, NULL)
+        """,
+        (
+            f"{stage}:{topic_id}:{title}",
+            now,
+            source_key,
+            topic_id,
+            f"https://linux.do/t/{topic_id}",
+            f"linux.do/t/{topic_id}",
+            title,
+            stage,
+            disposition,
+            rule_name,
+            rule_hash,
+            first_pass_score,
+            second_pass_score,
+        ),
+    )
+    observation_id = int(cur.lastrowid)
+    conn.execute(
+        """
+        INSERT INTO watch_eval_feedback (observation_id, user, label, note, created_at)
+        VALUES (?, 'codex', ?, NULL, ?)
+        """,
+        (observation_id, label, now),
+    )
+    return observation_id
+
+
+class TestRuleQualityMetrics:
+    def test_ai_rule_quality_summary_counts_feedback_groups(self, migrated_db):
+        from web_admin.services.watch_tuning import WatchTuningService
+
+        conn = sqlite3.connect(migrated_db)
+        _insert_eval_observation(
+            conn,
+            topic_id=1,
+            title="codex useful",
+            stage="enriched_hit",
+            disposition="hit",
+            label="relevant",
+            second_pass_score=4.2,
+        )
+        _insert_eval_observation(
+            conn,
+            topic_id=2,
+            title="gpt refund",
+            stage="enriched_hit",
+            disposition="hit",
+            label="irrelevant",
+            second_pass_score=4.0,
+        )
+        _insert_eval_observation(
+            conn,
+            topic_id=3,
+            title="Continuous DLM",
+            stage="llm_rejected",
+            disposition="skipped",
+            label="relevant",
+            first_pass_score=3.0,
+        )
+        _insert_eval_observation(
+            conn,
+            topic_id=4,
+            title="embedded code generation",
+            stage="unmatched_sample",
+            disposition="unmatched",
+            label="relevant",
+            rule_name=None,
+            rule_hash=None,
+        )
+        _insert_eval_observation(
+            conn,
+            topic_id=5,
+            title="life topic",
+            stage="unmatched_sample",
+            disposition="unmatched",
+            label="irrelevant",
+            rule_name=None,
+            rule_hash=None,
+        )
+        conn.commit()
+        conn.close()
+
+        summary = WatchTuningService(migrated_db).quality_summary("ai")
+
+        assert summary.rule_name == "ai"
+        assert summary.rule_hash == "hash-ai-v1"
+        assert summary.feedback_total == 5
+        assert summary.relevant == 3
+        assert summary.irrelevant == 2
+        assert summary.approved_hits_relevant == 1
+        assert summary.approved_hits_irrelevant == 1
+        assert summary.approved_precision == 0.5
+        assert summary.llm_false_reject_count == 1
+        assert summary.unmatched_relevant_count == 1
+        assert summary.irrelevant_keyword_hit_count == 1
+        assert summary.candidate_count == 3
+        assert summary.hit_count == 2
+        assert summary.candidate_to_hit_rate == pytest.approx(2 / 3)
+        assert summary.llm_reject_rate == pytest.approx(1 / 3)
