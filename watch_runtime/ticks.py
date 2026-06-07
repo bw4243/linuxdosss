@@ -51,6 +51,11 @@ async def run_scan_tick(
     # Local imports so this module can be imported without pulling all
     # of content_watch on to the import graph when it is not needed.
     from content_watch.dedup import should_dispatch
+    from content_watch.eval_sampling import (
+        observation_for_hit,
+        observations_for_candidates,
+        observations_for_fetched_items,
+    )
     from content_watch.explain import reason_lines
 
     if store is None:
@@ -150,6 +155,25 @@ async def run_scan_tick(
             # Separate rules by matching mode
             keyword_rules = [r for r in rules if r.matching_mode == "keyword"]
             llm_first_rules = [r for r in rules if r.matching_mode == "llm_first"]
+
+            try:
+                sample_limit = int(
+                    getattr(runtime["watch_settings"], "eval_sample_limit", 0) or 0
+                )
+                store.bulk_record_eval_observations(
+                    [
+                        *observations_for_fetched_items(
+                            fetched=scan_result.fetched,
+                            candidates=scan_result.candidates,
+                            limit=sample_limit,
+                        ),
+                        *observations_for_candidates(scan_result.candidates),
+                    ]
+                )
+            except Exception:  # noqa: BLE001
+                logger.exception(
+                    "watch scan: failed to record eval candidate observations"
+                )
 
             # --- Experiment pre-scoring split (B1) ---
             # Build experiment plan: split keyword rules into normal + variant jobs.
@@ -306,6 +330,38 @@ async def run_scan_tick(
                         reasons=reasons,
                         status=hit_status,
                     )
+                    try:
+                        semantic_status = (
+                            _semantic_status(semantic_verdict)
+                            if semantic_verdict is not None
+                            else None
+                        )
+                        store.record_eval_observation(
+                            observation_for_hit(
+                                item=enriched_hit.item,
+                                score=enriched_hit.second_pass,
+                                reasons=reasons,
+                                rule_name=verdict.rule.name,
+                                rule_hash=verdict.rule_hash,
+                                content=enriched_hit.content,
+                                semantic_status=semantic_status,
+                                semantic_confidence=(
+                                    semantic_verdict.confidence
+                                    if semantic_verdict is not None
+                                    else None
+                                ),
+                                semantic_reason=(
+                                    semantic_verdict.reason
+                                    if semantic_verdict is not None
+                                    else None
+                                ),
+                                disposition="hit" if semantic_approved else "skipped",
+                            )
+                        )
+                    except Exception:  # noqa: BLE001
+                        logger.exception(
+                            "watch scan: failed to record eval hit observation"
+                        )
                     if semantic_verdict is not None:
                         _persist_judge_status(store, hit_id, semantic_verdict)
                     # --- Experiment tracking (B1) ---

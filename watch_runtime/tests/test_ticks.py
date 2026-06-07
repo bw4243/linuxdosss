@@ -87,6 +87,7 @@ class _Store:
         self.judge_statuses: list[tuple[int, str, float, str]] = []
         self.runs: list[WatchRun] = []
         self.recent_runs = []
+        self.eval_observations = []
         self._next_hit_id = 1
         self.fail_judge_status_write = False
 
@@ -131,6 +132,16 @@ class _Store:
     def list_recent_runs(self, *, source_key: str | None = None, limit: int = 100):
         return self.recent_runs[:limit]
 
+    def record_eval_observation(self, observation):
+        self.eval_observations.append(observation)
+        return len(self.eval_observations)
+
+    def bulk_record_eval_observations(self, observations):
+        batch = tuple(observations)
+        start = len(self.eval_observations) + 1
+        self.eval_observations.extend(batch)
+        return list(range(start, start + len(batch)))
+
 
 class _Scanner:
     def __init__(self, item: WatchItem) -> None:
@@ -138,11 +149,13 @@ class _Scanner:
         self.calls = 0
 
     async def scan(self, source, rules):
+        from content_watch.scanner import ScanCandidate
+
         self.calls += 1
         return SimpleNamespace(
             error=None,
             fetched=(self.item,),
-            candidates=(self.item,),
+            candidates=(ScanCandidate(item=self.item, score_card=_score()),),
             collector_kind="api",
         )
 
@@ -338,6 +351,54 @@ def test_run_scan_tick_skips_source_when_explicit_interval_not_due():
 
     assert scanner.calls == 0
     assert store.hit_statuses == []
+
+
+def test_scan_tick_records_unmatched_eval_sample():
+    from dataclasses import replace
+
+    item = WatchItem(
+        topic_id=700,
+        source_key="latest",
+        title="No keyword here",
+        url="https://linux.do/t/x/700",
+        author="alice",
+        created_at=datetime(2026, 6, 7, tzinfo=timezone.utc),
+    )
+    settings = replace(_settings(), eval_sample_limit=1)
+    rule = WatchRule(
+        name="vps",
+        enabled=True,
+        source_expr="latest",
+        include_keywords=("VPS",),
+        threshold=1.0,
+    )
+    store = _Store(rule)
+    push_strategy = _PushStrategy()
+    runtime = _runtime(item, settings, semantic_judge=None, push_strategy=push_strategy)
+
+    class _ScannerNoCandidates:
+        async def scan(self, source, rules):  # noqa: ARG002
+            return SimpleNamespace(
+                error=None,
+                fetched=(item,),
+                candidates=(),
+                collector_kind="api",
+            )
+
+    runtime["scanner"] = _ScannerNoCandidates()
+    store.list_rules = lambda *, enabled_only=False: [rule]  # type: ignore[assignment]
+
+    asyncio.run(
+        run_scan_tick(
+            runtime=runtime,
+            store=store,  # type: ignore[arg-type]
+            service_provider=lambda: None,
+        )
+    )
+
+    assert store.eval_observations
+    assert store.eval_observations[0].stage == "unmatched_sample"
+    assert store.eval_observations[0].topic_id == 700
 
 
 def test_run_scan_tick_judge_status_write_failure_is_fail_open():
