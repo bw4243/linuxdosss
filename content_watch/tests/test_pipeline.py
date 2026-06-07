@@ -326,3 +326,36 @@ class TestReplyCap:
         assert capped_content.reply_count == 0
 
 
+def test_pipeline_does_not_match_rules_from_other_sources(weights) -> None:
+    items = [_item(900, "VPS deal")]
+    contents = {
+        900: _content(
+            900,
+            body="RCE details are present but this topic came from latest",
+        )
+    }
+    collector = _FakeCollector(items, contents=contents)
+    dispatcher = CollectorDispatcher(collector)
+    latest_rule = WatchRule(
+        name="vps",
+        enabled=True,
+        source_expr="latest",
+        include_keywords=("VPS",),
+        threshold=0.5,
+    )
+    tag_only_rule = WatchRule(
+        name="security-tag",
+        enabled=True,
+        source_expr="tag:security",
+        include_keywords=("RCE",),
+        threshold=0.5,
+    )
+
+    scanner = Scanner(dispatcher, weights)
+    scan = _run(scanner.scan(SOURCE, [latest_rule, tag_only_rule], now=NOW))
+    pipeline = EnrichmentPipeline(dispatcher, weights)
+    result = _run(pipeline.enrich(scan.candidates, [latest_rule, tag_only_rule]))
+
+    assert len(result.hits) == 1
+    assert result.hits[0].item.matched_rules == ("vps",)
+

@@ -628,3 +628,172 @@ def test_run_scan_tick_llm_first_no_approvals_when_budget_skip():
     # No hits persisted, no dispatches — fail-closed.
     assert store.hit_statuses == []
     assert push_strategy.dispatched == []
+
+
+def test_experiment_plan_skips_rules_from_other_sources():
+    from watch_runtime.ticks import _build_experiment_plan
+
+    settings = _settings()
+    item = _item()
+    rule = WatchRule(
+        name="security-tag",
+        enabled=True,
+        source_expr="tag:security",
+        include_keywords=("gpt",),
+    )
+    exp = SimpleNamespace(
+        id=1,
+        traffic_split=1.0,
+        variant_a_payload=(
+            '{"name":"security-tag","enabled":true,'
+            '"source_expr":"latest","include_keywords":["gpt"]}'
+        ),
+        variant_b_payload=(
+            '{"name":"security-tag","enabled":true,'
+            '"source_expr":"latest","include_keywords":["gpt"]}'
+        ),
+    )
+
+    class _ExperimentService:
+        def __init__(self) -> None:
+            self.exposures: list[tuple] = []
+
+        def pick_variant(self, exp_id, traffic_split, topic_id, source_key, *, seed=0):
+            return "a"
+
+        def record_exposure(self, exp_id, variant, topic_id, source_key):
+            self.exposures.append((exp_id, variant, topic_id, source_key))
+
+    exp_service = _ExperimentService()
+
+    effective_rules, experiment_jobs, experiment_assignment = _build_experiment_plan(
+        exp_service=exp_service,
+        exp_map={rule.name: [exp]},
+        seed=0,
+        source=SimpleNamespace(key="latest"),
+        fetched_items=[item],
+        watch_settings=settings,
+        keyword_rules=[rule],
+    )
+
+    assert effective_rules == []
+    assert experiment_jobs == []
+    assert experiment_assignment == {}
+    assert exp_service.exposures == []
+
+
+def test_experiment_plan_skips_variant_from_other_sources():
+    from watch_runtime.ticks import _build_experiment_plan
+
+    settings = _settings()
+    item = _item()
+    rule = WatchRule(
+        name="r1",
+        enabled=True,
+        source_expr="latest",
+        include_keywords=("gpt",),
+    )
+    exp = SimpleNamespace(
+        id=1,
+        traffic_split=1.0,
+        variant_a_payload=(
+            '{"name":"r1","enabled":true,'
+            '"source_expr":"tag:security","include_keywords":["gpt"]}'
+        ),
+        variant_b_payload=(
+            '{"name":"r1","enabled":true,'
+            '"source_expr":"latest","include_keywords":["gpt"]}'
+        ),
+    )
+
+    class _ExperimentService:
+        def __init__(self) -> None:
+            self.exposures: list[tuple] = []
+
+        def pick_variant(self, exp_id, traffic_split, topic_id, source_key, *, seed=0):
+            return "a"
+
+        def record_exposure(self, exp_id, variant, topic_id, source_key):
+            self.exposures.append((exp_id, variant, topic_id, source_key))
+
+    exp_service = _ExperimentService()
+
+    effective_rules, experiment_jobs, experiment_assignment = _build_experiment_plan(
+        exp_service=exp_service,
+        exp_map={rule.name: [exp]},
+        seed=0,
+        source=SimpleNamespace(key="latest"),
+        fetched_items=[item],
+        watch_settings=settings,
+        keyword_rules=[rule],
+    )
+
+    assert effective_rules == []
+    assert experiment_jobs == []
+    assert experiment_assignment == {}
+    assert exp_service.exposures == []
+
+
+def test_llm_first_skips_candidates_from_other_sources():
+    from content_watch.scanner import ScanCandidate
+    from watch_runtime.ticks import _process_llm_first_rules
+
+    settings = _settings()
+    item = _item()
+    candidate = ScanCandidate(item=item, score_card=_score())
+    rule = WatchRule(
+        name="llm-first-tag",
+        enabled=True,
+        source_expr="tag:security",
+        matching_mode="llm_first",
+        llm_prompt="judge {count}\n{items_text}",
+    )
+
+    class _Collector:
+        def __init__(self) -> None:
+            self.calls: list[int] = []
+
+        async def fetch_topic_content(self, topic_id):
+            self.calls.append(topic_id)
+            return SimpleNamespace(content="body", replies=[])
+
+    class _Judge:
+        def __init__(self) -> None:
+            self.calls: list[int] = []
+
+        async def batch_judge(self, items, *, prompt_override=None, fail_closed=False):
+            self.calls.append(len(items))
+            return {
+                judged_item.topic_id: SemanticVerdict(
+                    approved=True,
+                    confidence=1.0,
+                    reason="approved",
+                )
+                for judged_item, _content, _score_card in items
+            }
+
+    collector = _Collector()
+    judge = _Judge()
+    dedup_hit_pairs: list = []
+    sem_verdicts: dict = {}
+
+    asyncio.run(
+        _process_llm_first_rules(
+            llm_first_rules=[rule],
+            candidates=[candidate],
+            collector=collector,
+            runtime={
+                "watch_settings": settings,
+                "dedup": Deduplicator(settings),
+            },
+            sem_judge=judge,
+            dedup_hit_pairs=dedup_hit_pairs,
+            sem_verdicts=sem_verdicts,
+            store=object(),
+        )
+    )
+
+    assert collector.calls == []
+    assert judge.calls == []
+    assert dedup_hit_pairs == []
+    assert sem_verdicts == {}

@@ -553,6 +553,7 @@ def _build_experiment_plan(
     """
     from content_watch.rules import score_item
     from content_watch.scanner import ScanCandidate
+    from content_watch.source_scope import rule_applies_to_source
 
     effective_rules: list = []
     experiment_jobs: list[dict] = []
@@ -580,6 +581,9 @@ def _build_experiment_plan(
                 exp.id, rule_name,
             )
             effective_rules.append(rule)
+            continue
+
+        if not rule_applies_to_source(rule, source):
             continue
 
         # Parse variant payloads into WatchRule objects
@@ -611,6 +615,8 @@ def _build_experiment_plan(
                 exp.id, exp.traffic_split, topic_id, item_source_key, seed=seed
             )
             variant_rule = variant_a_rule if variant == "a" else variant_b_rule
+            if not rule_applies_to_source(variant_rule, item_source_key):
+                continue
             # Record exposure for all split topics, including those that do
             # not become first-pass candidates or second-pass hits.
             try:
@@ -723,6 +729,7 @@ async def _process_llm_first_rules(
     from content_watch.pipeline import EnrichedHit
     from content_watch.rules import ItemScore, score_item
     from content_watch.dedup import should_dispatch
+    from content_watch.source_scope import rule_applies_to_source
 
     batch_size = max(1, int(runtime["watch_settings"].llm_batch_size))
 
@@ -731,6 +738,8 @@ async def _process_llm_first_rules(
         rule_candidates = []
         for candidate in candidates:
             item = candidate.item
+            if not rule_applies_to_source(rule, item.source_key):
+                continue
             # If llm_must_match_keywords, do keyword pre-filter
             if rule.llm_must_match_keywords:
                 kw_score = score_item([rule], item, runtime["watch_settings"])

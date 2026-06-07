@@ -47,6 +47,7 @@ from content_watch.collectors import Collector, CollectorDispatcher
 from content_watch.models import WatchItem, WatchRule
 from content_watch.rules import ItemScore, score_item
 from content_watch.scanner import ScanCandidate
+from content_watch.source_scope import filter_rules_for_source
 
 logger = logging.getLogger(__name__)
 
@@ -120,6 +121,12 @@ class EnrichmentPipeline:
 
         for candidate in candidates:
             topic_id = candidate.item.topic_id
+            candidate_rules = filter_rules_for_source(
+                active_rules, candidate.item.source_key
+            )
+            if not candidate_rules:
+                skipped += 1
+                continue
             try:
                 content = await self._fetch_topic_content(
                     candidate, collector
@@ -137,7 +144,7 @@ class EnrichmentPipeline:
 
             content = self._cap_replies(content)
             verdict = score_item(
-                active_rules, candidate.item, self._weights, content=content
+                candidate_rules, candidate.item, self._weights, content=content
             )
 
             if verdict.blocked_by is not None:
