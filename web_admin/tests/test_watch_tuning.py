@@ -198,3 +198,72 @@ class TestRuleQualityMetrics:
         assert summary.hit_count == 2
         assert summary.candidate_to_hit_rate == pytest.approx(2 / 3)
         assert summary.llm_reject_rate == pytest.approx(1 / 3)
+
+
+class TestSuggestionGeneration:
+    def test_generates_llm_prompt_suggestion_for_false_reject(self, migrated_db):
+        from web_admin.services.watch_tuning import WatchTuningService
+
+        conn = sqlite3.connect(migrated_db)
+        obs_id = _insert_eval_observation(
+            conn,
+            topic_id=10,
+            title="连续扩散语言模型（Continuous DLM）来了吗？",
+            stage="llm_rejected",
+            disposition="skipped",
+            label="relevant",
+        )
+        conn.commit()
+        conn.close()
+
+        suggestions = WatchTuningService(migrated_db).generate_suggestions("ai")
+
+        assert len(suggestions) == 1
+        suggestion = suggestions[0]
+        assert suggestion.suggestion_type == "adjust_llm_prompt"
+        assert suggestion.evidence_observation_ids == [obs_id]
+        assert suggestion.risk_level == "medium"
+        assert suggestion.can_apply is False
+        assert "Continuous DLM" in suggestion.reason
+
+    def test_marks_bare_generic_keyword_high_risk(self, migrated_db):
+        from web_admin.services.watch_tuning import WatchTuningService
+
+        service = WatchTuningService(migrated_db)
+
+        risk, can_apply, reason = service.classify_risk(
+            {
+                "suggestion_type": "add_keyword",
+                "proposed_change": {"include_keyword": "中转"},
+                "support_count": 1,
+            }
+        )
+
+        assert risk == "high"
+        assert can_apply is False
+        assert "generic" in reason.lower() or "broad" in reason.lower()
+
+    def test_generates_medium_phrase_suggestion_for_unmatched_relevant(self, migrated_db):
+        from web_admin.services.watch_tuning import WatchTuningService
+
+        conn = sqlite3.connect(migrated_db)
+        obs_id = _insert_eval_observation(
+            conn,
+            topic_id=11,
+            title="硬件原理图PCB直接可以一键生成嵌入式开发程序",
+            stage="unmatched_sample",
+            disposition="unmatched",
+            label="relevant",
+            rule_name=None,
+            rule_hash=None,
+        )
+        conn.commit()
+        conn.close()
+
+        suggestions = WatchTuningService(migrated_db).generate_suggestions("ai")
+        phrase = [s for s in suggestions if s.suggestion_type == "add_phrase_or_regex"][0]
+
+        assert phrase.evidence_observation_ids == [obs_id]
+        assert phrase.risk_level == "medium"
+        assert phrase.can_apply is False
+        assert phrase.proposed_change["phrase"] in phrase.reason

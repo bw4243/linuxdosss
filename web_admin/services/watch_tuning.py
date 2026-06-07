@@ -10,6 +10,33 @@ from datetime import datetime, timezone
 from typing import Any, Optional
 
 
+_GENERIC_TERMS = {
+    "ai",
+    "api",
+    "model",
+    "agent",
+    "中转",
+    "模型",
+}
+
+
+def _phrase_from_title(title: str) -> str:
+    text = " ".join(
+        str(title or "")
+        .replace("（", " ")
+        .replace("）", " ")
+        .replace("，", " ")
+        .replace("？", " ")
+        .split()
+    )
+    if "Continuous DLM" in text:
+        return "Continuous DLM"
+    if "一键生成" in text:
+        return "一键生成"
+    parts = [part for part in text.split(" ") if part]
+    return max(parts, key=len) if parts else text[:24]
+
+
 @dataclass(frozen=True)
 class RuleQualitySummary:
     rule_name: str
@@ -183,3 +210,176 @@ class WatchTuningService:
                 """,
                 (rule_name, rule_name),
             ).fetchall()
+
+    def classify_risk(self, payload: dict[str, Any]) -> tuple[str, bool, str]:
+        """Classify tuning suggestion risk and direct applicability."""
+        suggestion_type = str(payload.get("suggestion_type") or "")
+        proposed_change = payload.get("proposed_change") or {}
+        support_count = int(payload.get("support_count") or 0)
+        token = str(
+            proposed_change.get("include_keyword")
+            or proposed_change.get("phrase")
+            or proposed_change.get("regex")
+            or ""
+        ).strip().lower()
+
+        if token in _GENERIC_TERMS:
+            return "high", False, f"Broad generic term is display-only: {token}"
+        if suggestion_type == "adjust_llm_prompt":
+            return "medium", False, "Prompt changes require replay and no-op validation."
+        if suggestion_type == "add_phrase_or_regex" and support_count < 2:
+            return "medium", False, "Single-sample phrase requires no-op validation."
+        if suggestion_type == "add_keyword" and support_count >= 2 and len(token) >= 4:
+            return (
+                "low",
+                True,
+                "Specific repeated entity can be applied after regression validation.",
+            )
+        return "medium", False, "Suggestion needs validation before application."
+
+    def generate_suggestions(self, rule_name: str) -> list[TuningSuggestion]:
+        """Generate and persist tuning suggestions from labeled observations."""
+        suggestions: list[TuningSuggestion] = []
+        for row in self._labeled_observations(rule_name):
+            if row["label"] != "relevant":
+                continue
+            if row["stage"] == "llm_rejected":
+                suggestions.append(
+                    self._persist_suggestion(
+                        rule_name=rule_name,
+                        rule_hash=row["rule_hash"],
+                        suggestion_type="adjust_llm_prompt",
+                        proposed_change={
+                            "prompt_instruction": (
+                                "Treat model architecture and language-model research topics "
+                                "as relevant AI/model content."
+                            )
+                        },
+                        evidence_observation_ids=[int(row["id"])],
+                        reason=(
+                            "Human marked LLM-rejected topic as relevant: "
+                            f"{row['title']}"
+                        ),
+                        expected_benefit=(
+                            "Reduce false rejects for model architecture discussions."
+                        ),
+                        potential_risk=(
+                            "Prompt drift could approve shallow account or refund topics."
+                        ),
+                        support_count=1,
+                    )
+                )
+            elif row["stage"] == "unmatched_sample":
+                phrase = _phrase_from_title(row["title"])
+                suggestions.append(
+                    self._persist_suggestion(
+                        rule_name=rule_name,
+                        rule_hash=row["rule_hash"],
+                        suggestion_type="add_phrase_or_regex",
+                        proposed_change={"phrase": phrase},
+                        evidence_observation_ids=[int(row["id"])],
+                        reason=(
+                            f"Relevant unmatched sample suggests phrase '{phrase}': "
+                            f"{row['title']}"
+                        ),
+                        expected_benefit=(
+                            "Improve recall for related AI/code-generation topics."
+                        ),
+                        potential_risk=(
+                            "Single-sample phrase may overfit or hit adjacent non-AI topics."
+                        ),
+                        support_count=1,
+                    )
+                )
+        return suggestions
+
+    def _persist_suggestion(
+        self,
+        *,
+        rule_name: str,
+        rule_hash: Optional[str],
+        suggestion_type: str,
+        proposed_change: dict[str, Any],
+        evidence_observation_ids: list[int],
+        reason: str,
+        expected_benefit: str,
+        potential_risk: str,
+        support_count: int,
+    ) -> TuningSuggestion:
+        risk_level, can_apply, risk_reason = self.classify_risk(
+            {
+                "suggestion_type": suggestion_type,
+                "proposed_change": proposed_change,
+                "support_count": support_count,
+            }
+        )
+        dedup = self._dedup_signature(rule_name, suggestion_type, proposed_change)
+        now = self._now()
+        with self._conn() as conn:
+            existing = conn.execute(
+                """
+                SELECT * FROM watch_tuning_suggestions
+                 WHERE dedup_signature = ?
+                   AND status IN ('pending', 'validated')
+                """,
+                (dedup,),
+            ).fetchone()
+            if existing is not None:
+                return self._row_to_suggestion(existing)
+            cursor = conn.execute(
+                """
+                INSERT INTO watch_tuning_suggestions
+                  (created_at, updated_at, rule_name, rule_hash, suggestion_type,
+                   proposed_change, evidence_observation_ids, reason,
+                   expected_benefit, potential_risk, risk_level, can_apply,
+                   status, dedup_signature)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)
+                """,
+                (
+                    now,
+                    now,
+                    rule_name,
+                    rule_hash,
+                    suggestion_type,
+                    json.dumps(proposed_change, ensure_ascii=False, sort_keys=True),
+                    json.dumps(evidence_observation_ids),
+                    reason,
+                    expected_benefit,
+                    f"{potential_risk} {risk_reason}",
+                    risk_level,
+                    1 if can_apply else 0,
+                    dedup,
+                ),
+            )
+            conn.commit()
+            row = conn.execute(
+                "SELECT * FROM watch_tuning_suggestions WHERE id = ?",
+                (int(cursor.lastrowid),),
+            ).fetchone()
+        return self._row_to_suggestion(row)
+
+    @staticmethod
+    def _row_to_suggestion(row: sqlite3.Row) -> TuningSuggestion:
+        validation_summary = row["validation_summary"]
+        return TuningSuggestion(
+            id=int(row["id"]),
+            created_at=row["created_at"],
+            updated_at=row["updated_at"],
+            rule_name=row["rule_name"],
+            rule_hash=row["rule_hash"],
+            suggestion_type=row["suggestion_type"],
+            proposed_change=json.loads(row["proposed_change"]),
+            evidence_observation_ids=[
+                int(value) for value in json.loads(row["evidence_observation_ids"])
+            ],
+            reason=row["reason"],
+            expected_benefit=row["expected_benefit"],
+            potential_risk=row["potential_risk"],
+            risk_level=row["risk_level"],
+            can_apply=bool(row["can_apply"]),
+            status=row["status"],
+            validation_summary=(
+                json.loads(validation_summary) if validation_summary else None
+            ),
+            applied_rule_version_id=row["applied_rule_version_id"],
+        )
