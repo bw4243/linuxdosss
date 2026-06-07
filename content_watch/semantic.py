@@ -37,6 +37,8 @@ TelemetryHook = Callable[..., None]
 # Budget checker: returns True if budget is exhausted.
 BudgetChecker = Callable[[], bool]
 
+_UNSET = object()
+
 
 def _clip(text: str, limit: int) -> str:
     value = (text or "").strip()
@@ -117,8 +119,8 @@ class ContentSemanticJudge:
         relevance_threshold: Optional[float] = None,
         max_body_chars: Optional[int] = None,
         max_replies: Optional[int] = None,
-        cache: Optional[LLMCache] = None,
-        budget_checker: Optional[BudgetChecker] = None,
+        cache: Optional[LLMCache] | object = _UNSET,
+        budget_checker: Optional[BudgetChecker] | object = _UNSET,
         system_prompt: Optional[str] = None,
         user_prompt_template: Optional[str] = None,
     ) -> None:
@@ -131,10 +133,10 @@ class ContentSemanticJudge:
             self._max_body_chars = max(0, int(max_body_chars))
         if max_replies is not None:
             self._max_replies = max(0, int(max_replies))
-        if cache is not None:
-            self._cache = cache
-        if budget_checker is not None:
-            self._budget_checker = budget_checker
+        if cache is not _UNSET:
+            self._cache = cache  # type: ignore[assignment]
+        if budget_checker is not _UNSET:
+            self._budget_checker = budget_checker  # type: ignore[assignment]
         if system_prompt is not None:
             self._system_prompt = system_prompt
         if user_prompt_template is not None:

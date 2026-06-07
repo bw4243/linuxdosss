@@ -197,6 +197,13 @@ def _watch_settings(**overrides) -> WatchSettings:
         generic_keywords=(),
         generic_keyword_floor=2.0,
         llm_batch_size=5,
+        llm_cache_ttl_hours=24.0,
+        llm_daily_token_budget=0,
+        llm_marginal_only=False,
+        llm_marginal_band=2.0,
+        judge_system_prompt="你是论坛帖子相关性审查器，只返回 JSON 数组。",
+        judge_user_prompt_template="",
+        eval_sample_limit=20,
     )
     values.update(overrides)
     return WatchSettings(**values)
@@ -309,6 +316,67 @@ class TestRuntimeSettingsHotUpdate(unittest.TestCase):
         )
 
         self.assertFalse(assembly.update_runtime_settings(settings))
+
+    def test_runtime_update_applies_semantic_accuracy_settings(self):
+        class FakeJudge:
+            def __init__(self):
+                self.calls = []
+
+            def reconfigure(self, **kwargs):
+                self.calls.append(kwargs)
+
+        fake_judge = FakeJudge()
+        runtime = {
+            "scanner": SimpleNamespace(update_settings=lambda _settings: None),
+            "pipeline": SimpleNamespace(update_settings=lambda _settings: None),
+            "dedup": SimpleNamespace(update_settings=lambda _settings: None),
+            "push_strategy": SimpleNamespace(
+                update_settings=lambda _settings: None,
+                update_notifier=lambda _notifier: None,
+            ),
+            "notifier": SimpleNamespace(update_channels=lambda _channels: None),
+            "semantic_judge": fake_judge,
+        }
+        settings = SimpleNamespace(
+            watch=SimpleNamespace(
+                max_replies_per_topic=4,
+                llm_cache_ttl_hours=12.0,
+                llm_daily_token_budget=100,
+                llm_marginal_only=True,
+                llm_marginal_band=1.5,
+                judge_system_prompt="system",
+                judge_user_prompt_template="user {count} {items_text}",
+            ),
+            ai_reply=SimpleNamespace(relevance_threshold=0.8),
+            publisher=SimpleNamespace(),
+        )
+        assembly = WatchRuntimeAssembly(
+            WatchRuntimeConfig(db_path=":memory:", watch_profile_path=Path("profile.json"))
+        )
+        assembly._runtime = runtime
+
+        from unittest.mock import patch
+
+        with patch.object(
+            WatchRuntimeAssembly,
+            "_build_notifier_channels",
+            return_value=[],
+        ), patch(
+            "ai_comment_core.ai.factory.build_ai_service_from_settings",
+            return_value=object(),
+        ):
+            self.assertTrue(assembly.update_runtime_settings(settings))
+
+        self.assertIs(runtime["marginal_only"], True)
+        self.assertEqual(runtime["marginal_band"], 1.5)
+        self.assertEqual(runtime["relevance_threshold"], 0.8)
+        self.assertIn("cache", fake_judge.calls[-1])
+        self.assertIn("budget_checker", fake_judge.calls[-1])
+        self.assertEqual(fake_judge.calls[-1]["system_prompt"], "system")
+        self.assertEqual(
+            fake_judge.calls[-1]["user_prompt_template"],
+            "user {count} {items_text}",
+        )
 
 
 if __name__ == "__main__":

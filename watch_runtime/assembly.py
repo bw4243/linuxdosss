@@ -476,20 +476,33 @@ class WatchRuntimeAssembly:
         return list(factory())
 
     def _update_semantic_judge(self, runtime: dict, settings: Any) -> None:
+        threshold = float(
+            getattr(settings.ai_reply, "relevance_threshold", 0.0) or 0.0
+        )
+        runtime["marginal_only"] = bool(
+            getattr(settings.watch, "llm_marginal_only", False)
+        )
+        runtime["marginal_band"] = float(
+            getattr(settings.watch, "llm_marginal_band", 2.0)
+        )
+        runtime["relevance_threshold"] = threshold
+
         if not self._config.enable_semantic_judge:
             runtime["semantic_judge"] = None
             return
 
-        threshold = float(
-            getattr(settings.ai_reply, "relevance_threshold", 0.0) or 0.0
-        )
         if threshold <= 0:
             runtime["semantic_judge"] = None
             return
 
         try:
             from ai_comment_core.ai.factory import build_ai_service_from_settings
-            from content_watch.semantic import ContentSemanticJudge, DEFAULT_SYSTEM_PROMPT, DEFAULT_USER_PROMPT_TEMPLATE
+            from content_watch.semantic import (
+                ContentSemanticJudge,
+                DEFAULT_SYSTEM_PROMPT,
+                DEFAULT_USER_PROMPT_TEMPLATE,
+            )
+            from watch_runtime.builder import _build_budget_checker, _build_llm_cache
 
             ai_service = build_ai_service_from_settings(settings)
         except Exception as exc:  # noqa: BLE001
@@ -497,8 +510,17 @@ class WatchRuntimeAssembly:
             runtime["semantic_judge"] = None
             return
 
-        system_prompt = getattr(self._config, "judge_system_prompt", None) or DEFAULT_SYSTEM_PROMPT
-        user_prompt_template = getattr(self._config, "judge_user_prompt_template", None) or DEFAULT_USER_PROMPT_TEMPLATE
+        system_prompt = (
+            getattr(settings.watch, "judge_system_prompt", None)
+            or DEFAULT_SYSTEM_PROMPT
+        )
+        user_prompt_template = (
+            getattr(settings.watch, "judge_user_prompt_template", None)
+            or DEFAULT_USER_PROMPT_TEMPLATE
+        )
+        store = self.store()
+        cache = _build_llm_cache(store, settings.watch)
+        budget_checker = _build_budget_checker(store, settings.watch)
 
         existing = runtime.get("semantic_judge")
         reconfigure = getattr(existing, "reconfigure", None)
@@ -507,6 +529,8 @@ class WatchRuntimeAssembly:
                 ai_service=ai_service,
                 relevance_threshold=threshold,
                 max_replies=getattr(settings.watch, "max_replies_per_topic", None),
+                cache=cache,
+                budget_checker=budget_checker,
                 system_prompt=system_prompt,
                 user_prompt_template=user_prompt_template,
             )
@@ -517,6 +541,8 @@ class WatchRuntimeAssembly:
             relevance_threshold=threshold,
             max_replies=getattr(settings.watch, "max_replies_per_topic", 3),
             telemetry_hook=self._config.telemetry_hook,
+            cache=cache,
+            budget_checker=budget_checker,
             system_prompt=system_prompt,
             user_prompt_template=user_prompt_template,
         )

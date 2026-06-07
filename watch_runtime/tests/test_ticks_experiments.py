@@ -33,6 +33,13 @@ def _settings() -> WatchSettings:
         generic_keywords=(),
         generic_keyword_floor=2.0,
         llm_batch_size=10,
+        llm_cache_ttl_hours=24.0,
+        llm_daily_token_budget=0,
+        llm_marginal_only=False,
+        llm_marginal_band=2.0,
+        judge_system_prompt="你是论坛帖子相关性审查器，只返回 JSON 数组。",
+        judge_user_prompt_template="",
+        eval_sample_limit=20,
     )
 
 

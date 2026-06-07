@@ -58,6 +58,44 @@ def normalize_watch_sources_raw(raw_sources: Optional[str]) -> str:
     return value or "latest"
 
 
+def _build_llm_cache(store: WatchStore, watch_settings: Any):
+    ttl = float(getattr(watch_settings, "llm_cache_ttl_hours", 0.0) or 0.0)
+    if ttl <= 0 or store.db_path == ":memory:":
+        return None
+    from content_watch.llm_cache import LLMCache
+
+    return LLMCache(store.db_path, ttl_hours=ttl)
+
+
+def _build_budget_checker(store: WatchStore, watch_settings: Any):
+    budget = int(getattr(watch_settings, "llm_daily_token_budget", 0) or 0)
+    if budget <= 0 or store.db_path == ":memory:":
+        return None
+
+    def _checker() -> bool:
+        import sqlite3
+        from datetime import datetime, time, timezone
+
+        start = datetime.combine(
+            datetime.now(tz=timezone.utc).date(),
+            time.min,
+            tzinfo=timezone.utc,
+        ).isoformat()
+        conn = sqlite3.connect(store.db_path)
+        try:
+            row = conn.execute(
+                "SELECT COALESCE(SUM(total_tokens), 0) "
+                "FROM web_admin_llm_telemetry WHERE timestamp >= ?",
+                (start,),
+            ).fetchone()
+        finally:
+            conn.close()
+        used = int(row[0] or 0) if row else 0
+        return used >= budget
+
+    return _checker
+
+
 def build_watch_runtime(
     store: WatchStore,
     *,
@@ -116,7 +154,11 @@ def build_watch_runtime(
     from content_watch.pipeline import EnrichmentPipeline
     from content_watch.push import PushStrategy
     from content_watch.scanner import Scanner
-    from content_watch.semantic import ContentSemanticJudge
+    from content_watch.semantic import (
+        ContentSemanticJudge,
+        DEFAULT_SYSTEM_PROMPT,
+        DEFAULT_USER_PROMPT_TEMPLATE,
+    )
 
     api_client = LinuxDoAPIClient()
     api_collector = ApiCollector(api_client)
@@ -144,11 +186,11 @@ def build_watch_runtime(
         *extra_notify_channels,
     ])
 
+    relevance_threshold = float(
+        getattr(settings.ai_reply, "relevance_threshold", 0.0) or 0.0
+    )
     semantic_judge = None
     if enable_semantic_judge:
-        relevance_threshold = float(
-            getattr(settings.ai_reply, "relevance_threshold", 0.0) or 0.0
-        )
         if relevance_threshold > 0:
             try:
                 from ai_comment_core.ai.factory import build_ai_service_from_settings
@@ -158,6 +200,18 @@ def build_watch_runtime(
                     relevance_threshold=relevance_threshold,
                     max_replies=watch_settings.max_replies_per_topic,
                     telemetry_hook=telemetry_hook,
+                    cache=_build_llm_cache(store, watch_settings),
+                    budget_checker=_build_budget_checker(store, watch_settings),
+                    system_prompt=getattr(
+                        watch_settings,
+                        "judge_system_prompt",
+                        "",
+                    ) or DEFAULT_SYSTEM_PROMPT,
+                    user_prompt_template=getattr(
+                        watch_settings,
+                        "judge_user_prompt_template",
+                        "",
+                    ) or DEFAULT_USER_PROMPT_TEMPLATE,
                 )
                 logger.info(
                     "watch runtime: semantic judge enabled (threshold=%.2f)",
@@ -204,6 +258,9 @@ def build_watch_runtime(
         ),
         "watch_run_cls": WatchRun,
         "semantic_judge": semantic_judge,
+        "marginal_only": bool(getattr(watch_settings, "llm_marginal_only", False)),
+        "marginal_band": float(getattr(watch_settings, "llm_marginal_band", 2.0)),
+        "relevance_threshold": relevance_threshold,
         "audit_hook": audit_hook,
     }
 

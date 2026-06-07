@@ -169,6 +169,29 @@ class TestSettingsService:
         assert resolved.value == "https://example.com/foo/bar"  # mask happens at API layer
 
 
+def test_runtime_settings_include_llm_accuracy_knobs(tmp_path):
+    svc = _make_service(tmp_path)
+    svc.set("WATCH_LLM_CACHE_TTL_HOURS", 6.5)
+    svc.set("WATCH_LLM_DAILY_TOKEN_BUDGET", 1234)
+    svc.set("WATCH_LLM_MARGINAL_ONLY", True)
+    svc.set("WATCH_LLM_MARGINAL_BAND", 1.25)
+    svc.set("WATCH_JUDGE_SYSTEM_PROMPT", "system prompt")
+    svc.set("WATCH_JUDGE_USER_PROMPT_TEMPLATE", "user {count} {items_text}")
+    svc.set("WATCH_EVAL_SAMPLE_LIMIT", 7)
+
+    from web_admin.services.runtime_settings import build_runtime_settings
+
+    settings = build_runtime_settings(svc)
+
+    assert settings.watch.llm_cache_ttl_hours == 6.5
+    assert settings.watch.llm_daily_token_budget == 1234
+    assert settings.watch.llm_marginal_only is True
+    assert settings.watch.llm_marginal_band == 1.25
+    assert settings.watch.judge_system_prompt == "system prompt"
+    assert settings.watch.judge_user_prompt_template == "user {count} {items_text}"
+    assert settings.watch.eval_sample_limit == 7
+
+
 class TestRuntimeSettingSubscriber:
     def test_runtime_key_updates_cached_runtime_without_reload(self, tmp_path):
         svc = _make_service(tmp_path)
@@ -187,6 +210,42 @@ class TestRuntimeSettingSubscriber:
 
             _handle_runtime_setting_change(
                 "WATCH_DEDUP_COOLDOWN_HOURS",
+                settings_service=svc,
+                assembly=fake_assembly,  # type: ignore[arg-type]
+            )
+
+            assert getattr(fake_assembly, "updated") is settings_snapshot
+            assert not hasattr(fake_assembly, "reloaded")
+
+    @pytest.mark.parametrize(
+        "key",
+        [
+            "WATCH_LLM_CACHE_TTL_HOURS",
+            "WATCH_LLM_DAILY_TOKEN_BUDGET",
+            "WATCH_LLM_MARGINAL_ONLY",
+            "WATCH_LLM_MARGINAL_BAND",
+            "WATCH_EVAL_SAMPLE_LIMIT",
+        ],
+    )
+    def test_llm_accuracy_keys_update_cached_runtime_without_reload(self, tmp_path, key):
+        svc = _make_service(tmp_path)
+        with patch("web_admin.app.build_runtime_settings") as build_runtime_settings:
+            settings_snapshot = object()
+            build_runtime_settings.return_value = settings_snapshot
+
+            class FakeAssembly:
+                _runtime = None
+
+                def update_runtime_settings(self, settings):
+                    self.updated = settings
+
+                def reload_runtime(self):
+                    self.reloaded = True
+
+            fake_assembly = FakeAssembly()
+
+            _handle_runtime_setting_change(
+                key,
                 settings_service=svc,
                 assembly=fake_assembly,  # type: ignore[arg-type]
             )

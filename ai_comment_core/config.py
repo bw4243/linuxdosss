@@ -309,6 +309,13 @@ class Config:
     watch_generic_keywords_raw: Optional[str]
     watch_generic_keyword_floor: float
     watch_llm_batch_size: int
+    watch_llm_cache_ttl_hours: float
+    watch_llm_daily_token_budget: int
+    watch_llm_marginal_only: bool
+    watch_llm_marginal_band: float
+    watch_judge_system_prompt: str
+    watch_judge_user_prompt_template: str
+    watch_eval_sample_limit: int
 
     # Notifications
     wechat_webhook: Optional[str]
@@ -675,6 +682,43 @@ class Config:
                 "WATCH_LLM_BATCH_SIZE",
                 min_val=1,
             )
+            watch_llm_cache_ttl_hours = _validate_float_range(
+                _env("WATCH_LLM_CACHE_TTL_HOURS", "24.0"),
+                "WATCH_LLM_CACHE_TTL_HOURS",
+                0.0,
+                24.0 * 30,
+            )
+            watch_llm_daily_token_budget = _validate_positive_int(
+                _env("WATCH_LLM_DAILY_TOKEN_BUDGET", "0"),
+                "WATCH_LLM_DAILY_TOKEN_BUDGET",
+                min_val=0,
+            )
+            watch_llm_marginal_only_val = _env("WATCH_LLM_MARGINAL_ONLY", "false").lower()
+            if watch_llm_marginal_only_val not in {"1", "true", "yes", "0", "false", "no"}:
+                errors.append(
+                    "WATCH_LLM_MARGINAL_ONLY must be true/false/yes/no/1/0, "
+                    f"got: {watch_llm_marginal_only_val}"
+                )
+            watch_llm_marginal_only = watch_llm_marginal_only_val in {"1", "true", "yes"}
+            watch_llm_marginal_band = _validate_float_range(
+                _env("WATCH_LLM_MARGINAL_BAND", "2.0"),
+                "WATCH_LLM_MARGINAL_BAND",
+                0.0,
+                1000.0,
+            )
+            watch_judge_system_prompt = _env(
+                "WATCH_JUDGE_SYSTEM_PROMPT",
+                "你是论坛帖子相关性审查器，只返回 JSON 数组。",
+            ) or "你是论坛帖子相关性审查器，只返回 JSON 数组。"
+            watch_judge_user_prompt_template = _env(
+                "WATCH_JUDGE_USER_PROMPT_TEMPLATE",
+                "",
+            ) or ""
+            watch_eval_sample_limit = _validate_positive_int(
+                _env("WATCH_EVAL_SAMPLE_LIMIT", "20"),
+                "WATCH_EVAL_SAMPLE_LIMIT",
+                min_val=0,
+            )
 
             # Notifications
             wechat_webhook = _env("WECHAT_WEBHOOK")
@@ -1028,6 +1072,13 @@ class Config:
                 watch_generic_keywords_raw=watch_generic_keywords_raw,
                 watch_generic_keyword_floor=watch_generic_keyword_floor,
                 watch_llm_batch_size=watch_llm_batch_size,
+                watch_llm_cache_ttl_hours=watch_llm_cache_ttl_hours,
+                watch_llm_daily_token_budget=watch_llm_daily_token_budget,
+                watch_llm_marginal_only=watch_llm_marginal_only,
+                watch_llm_marginal_band=watch_llm_marginal_band,
+                watch_judge_system_prompt=watch_judge_system_prompt,
+                watch_judge_user_prompt_template=watch_judge_user_prompt_template,
+                watch_eval_sample_limit=watch_eval_sample_limit,
                 wechat_webhook=wechat_webhook,
                 notify_channel=notify_channel,
                 wecom_corp_id=wecom_corp_id,

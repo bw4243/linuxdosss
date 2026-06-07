@@ -89,6 +89,19 @@ def build_runtime_settings(service: SettingsService) -> AppSettings:
         generic_keywords=_split_csv(service.get("WATCH_GENERIC_KEYWORDS")),
         generic_keyword_floor=float(service.get("WATCH_GENERIC_KEYWORD_FLOOR")),
         llm_batch_size=int(service.get("WATCH_LLM_BATCH_SIZE")),
+        llm_cache_ttl_hours=float(service.get("WATCH_LLM_CACHE_TTL_HOURS")),
+        llm_daily_token_budget=int(service.get("WATCH_LLM_DAILY_TOKEN_BUDGET")),
+        llm_marginal_only=bool(service.get("WATCH_LLM_MARGINAL_ONLY")),
+        llm_marginal_band=float(service.get("WATCH_LLM_MARGINAL_BAND")),
+        judge_system_prompt=_str(
+            service.get("WATCH_JUDGE_SYSTEM_PROMPT"),
+            base.watch.judge_system_prompt,
+        ),
+        judge_user_prompt_template=_str(
+            service.get("WATCH_JUDGE_USER_PROMPT_TEMPLATE"),
+            base.watch.judge_user_prompt_template,
+        ),
+        eval_sample_limit=int(service.get("WATCH_EVAL_SAMPLE_LIMIT")),
     )
     return replace(base, ai_reply=ai_reply, publisher=publisher, watch=watch)
 

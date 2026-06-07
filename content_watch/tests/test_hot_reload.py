@@ -32,6 +32,13 @@ def _settings(**overrides) -> WatchSettings:
         generic_keywords=(),
         generic_keyword_floor=2.0,
         llm_batch_size=5,
+        llm_cache_ttl_hours=24.0,
+        llm_daily_token_budget=0,
+        llm_marginal_only=False,
+        llm_marginal_band=2.0,
+        judge_system_prompt="你是论坛帖子相关性审查器，只返回 JSON 数组。",
+        judge_user_prompt_template="",
+        eval_sample_limit=20,
     )
     values.update(overrides)
     return WatchSettings(**values)
@@ -156,3 +163,21 @@ def test_semantic_judge_reconfigure_swaps_service_and_threshold():
     assert judge._ai_service is second_service
     assert judge._relevance_threshold == 0.9
     assert judge._max_replies == 1
+
+
+def test_semantic_judge_reconfigure_can_clear_cache_and_budget_checker():
+    first_service = object()
+    checker = lambda: True
+    cache = object()
+    judge = ContentSemanticJudge(  # type: ignore[arg-type]
+        first_service,
+        relevance_threshold=0.3,
+        max_replies=3,
+        cache=cache,  # type: ignore[arg-type]
+        budget_checker=checker,
+    )
+
+    judge.reconfigure(cache=None, budget_checker=None)
+
+    assert judge._cache is None
+    assert judge._budget_checker is None

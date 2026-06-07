@@ -282,6 +282,13 @@ class WatchSettings:
     generic_keyword_floor: float
     # LLM semantic judge batching
     llm_batch_size: int
+    llm_cache_ttl_hours: float
+    llm_daily_token_budget: int
+    llm_marginal_only: bool
+    llm_marginal_band: float
+    judge_system_prompt: str
+    judge_user_prompt_template: str
+    eval_sample_limit: int
 
 
 @dataclass(frozen=True)
@@ -504,6 +511,13 @@ def _build(cfg: Config) -> AppSettings:
         generic_keywords=_split_csv(cfg.watch_generic_keywords_raw),
         generic_keyword_floor=cfg.watch_generic_keyword_floor,
         llm_batch_size=cfg.watch_llm_batch_size,
+        llm_cache_ttl_hours=cfg.watch_llm_cache_ttl_hours,
+        llm_daily_token_budget=cfg.watch_llm_daily_token_budget,
+        llm_marginal_only=cfg.watch_llm_marginal_only,
+        llm_marginal_band=cfg.watch_llm_marginal_band,
+        judge_system_prompt=cfg.watch_judge_system_prompt,
+        judge_user_prompt_template=cfg.watch_judge_user_prompt_template,
+        eval_sample_limit=cfg.watch_eval_sample_limit,
     )
     return AppSettings(
         environment=cfg.environment,
