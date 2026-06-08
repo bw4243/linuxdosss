@@ -12,15 +12,16 @@
 
 ## Active Future Work
 
-- No active Superpowers implementation plan remains after the guarded CloakBrowser validation-hardening closeout.
-- CloakBrowser live linux.do validation is a gated future task only if the user explicitly approves browser access to linux.do.
+- `docs/superpowers/plans/2026-06-08-web-monitor-two-week-roadmap.md`: current two-week focus for Web monitoring only, covering keyword monitoring and CDKey.
+- CloakBrowser live linux.do validation is a gated future task only if the user explicitly approves browser access to linux.do; it is not part of the current Web monitoring focus.
 - No Watch Admin Phase 3 workspace/HA/web-admin platform task should remain active.
 
 ## Recommended Next Tasks
 
-1. If explicitly approved, create a new CloakBrowser live-validation task and run linux.do access/profile/storage/headless checks.
-2. If Watch quality becomes the priority, run false-reject research for short Codex/tool capability questions.
+1. Reconcile planning state so Web monitoring is the only active investment area.
+2. Run keyword false-reject research for short Codex/tool capability questions.
 3. Observe CDKey production behavior before adding new CDKey features.
+4. Add or document a focused Web monitoring regression command.
 
 ## Do Not Start Yet
 
