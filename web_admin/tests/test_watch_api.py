@@ -1006,6 +1006,32 @@ class TestCDKeyAPI:
             {"enabled": True, "scan_interval_minutes": 1}
         )
 
+    def test_update_cdkey_settings_reloads_runtime_after_save(
+        self, client, operator_token, mock_assembly
+    ):
+        store = mock_assembly.store.return_value
+        store.save_cdkey_settings.return_value = {
+            "enabled": True,
+            "sources": "latest",
+            "scan_interval_minutes": 2,
+            "mode": "push_only",
+            "claim_delay_seconds_min": 3,
+            "claim_delay_seconds_max": 9,
+            "claim_failure_cooldown_minutes": 60,
+            "daily_claim_limit": 5,
+            "dedup_cooldown_hours": 24,
+            "risk_acknowledged": False,
+        }
+
+        resp = client.put(
+            "/watch/cdkey/settings",
+            json={"enabled": True},
+            headers=_auth(operator_token),
+        )
+
+        assert resp.status_code == 200
+        mock_assembly.reload_runtime.assert_called_once()
+
     def test_viewer_cannot_update_cdkey_settings(self, client, viewer_token):
         resp = client.put(
             "/watch/cdkey/settings",

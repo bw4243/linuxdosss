@@ -474,7 +474,9 @@ def update_cdkey_settings(
                 detail="auto_claim requires risk_acknowledged=true",
             )
     try:
-        return _with_cdkey_cadence(assembly, store.save_cdkey_settings(payload))
+        saved = store.save_cdkey_settings(payload)
+        assembly.reload_runtime()
+        return _with_cdkey_cadence(assembly, saved)
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
