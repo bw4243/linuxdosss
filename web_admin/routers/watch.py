@@ -252,6 +252,55 @@ class RulePreviewRequest(BaseModel):
     llm_prompt: Optional[str] = None
 
 
+class CDKeySettingsResponse(BaseModel):
+    enabled: bool
+    sources: str
+    scan_interval_minutes: int
+    mode: str
+    claim_delay_seconds_min: int
+    claim_delay_seconds_max: int
+    daily_claim_limit: int
+    dedup_cooldown_hours: int
+    risk_acknowledged: bool
+
+
+class CDKeySettingsUpdate(BaseModel):
+    enabled: Optional[bool] = None
+    sources: Optional[str] = None
+    scan_interval_minutes: Optional[int] = Field(default=None, ge=1, le=1440)
+    mode: Optional[str] = None
+    claim_delay_seconds_min: Optional[int] = Field(default=None, ge=0)
+    claim_delay_seconds_max: Optional[int] = Field(default=None, ge=0)
+    daily_claim_limit: Optional[int] = Field(default=None, ge=0)
+    dedup_cooldown_hours: Optional[int] = Field(default=None, ge=0)
+    risk_acknowledged: Optional[bool] = None
+
+
+class CDKeyDetectionResponse(BaseModel):
+    id: int
+    receive_uuid: str
+    receive_url: str
+    topic_id: int
+    topic_url: str
+    topic_title: str
+    source_key: str
+    found_in: str
+    first_seen_at: str
+    last_seen_at: str
+    push_status: str
+    pushed_at: Optional[str] = None
+    claim_status: str
+    claim_attempted_at: Optional[str] = None
+    claim_result_summary: Optional[str] = None
+    error: Optional[str] = None
+
+
+class PaginatedCDKeyHistoryResponse(BaseModel):
+    items: list[CDKeyDetectionResponse]
+    offset: int
+    limit: int
+
+
 # --- Helpers ---
 
 
@@ -351,6 +400,52 @@ def _validate_rule_data(name: str, data: dict):
 _read_dep = require_role(Role.viewer, Role.operator, Role.admin)
 _write_dep = require_role(Role.operator, Role.admin)
 _admin_dep = require_role(Role.admin)
+
+
+# --- CDKey monitor ---
+
+
+@router.get("/cdkey/settings", response_model=CDKeySettingsResponse)
+def get_cdkey_settings(request: Request, user: User = Depends(_read_dep)):
+    assembly = _get_assembly(request)
+    return assembly.store().get_cdkey_settings()
+
+
+@router.put("/cdkey/settings", response_model=CDKeySettingsResponse)
+def update_cdkey_settings(
+    body: CDKeySettingsUpdate,
+    request: Request,
+    user: User = Depends(_write_dep),
+):
+    assembly = _get_assembly(request)
+    store = assembly.store()
+    payload = body.model_dump(exclude_unset=True)
+    mode = payload.get("mode")
+    if mode is not None and mode not in {"push_only", "auto_claim"}:
+        raise HTTPException(status_code=422, detail="mode must be push_only or auto_claim")
+    if mode == "auto_claim" and payload.get("risk_acknowledged") is not True:
+        current = store.get_cdkey_settings()
+        if not current.get("risk_acknowledged", False):
+            raise HTTPException(
+                status_code=422,
+                detail="auto_claim requires risk_acknowledged=true",
+            )
+    try:
+        return store.save_cdkey_settings(payload)
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/cdkey/history", response_model=PaginatedCDKeyHistoryResponse)
+def list_cdkey_history(
+    request: Request,
+    user: User = Depends(_read_dep),
+    offset: int = Query(0, ge=0),
+    limit: int = Query(50, ge=1, le=200),
+):
+    assembly = _get_assembly(request)
+    rows = assembly.store().list_cdkey_detections(limit=limit, offset=offset)
+    return {"items": rows, "offset": offset, "limit": limit}
 
 
 # --- Rules CRUD ---

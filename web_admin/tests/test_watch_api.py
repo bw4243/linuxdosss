@@ -950,3 +950,213 @@ class TestRulePatchRename:
             headers=_auth(operator_token),
         )
         assert resp.status_code == 404
+
+
+class TestCDKeyAPI:
+    def test_get_cdkey_settings_as_viewer(self, client, viewer_token, mock_assembly):
+        store = mock_assembly.store.return_value
+        store.get_cdkey_settings.return_value = {
+            "enabled": False,
+            "sources": "latest",
+            "scan_interval_minutes": 2,
+            "mode": "push_only",
+            "claim_delay_seconds_min": 3,
+            "claim_delay_seconds_max": 9,
+            "daily_claim_limit": 5,
+            "dedup_cooldown_hours": 24,
+            "risk_acknowledged": False,
+        }
+
+        resp = client.get("/watch/cdkey/settings", headers=_auth(viewer_token))
+
+        assert resp.status_code == 200
+        assert resp.json()["mode"] == "push_only"
+        store.get_cdkey_settings.assert_called_once()
+
+    def test_update_cdkey_settings_as_operator(self, client, operator_token, mock_assembly):
+        store = mock_assembly.store.return_value
+        store.save_cdkey_settings.return_value = {
+            "enabled": True,
+            "sources": "latest",
+            "scan_interval_minutes": 1,
+            "mode": "push_only",
+            "claim_delay_seconds_min": 3,
+            "claim_delay_seconds_max": 9,
+            "daily_claim_limit": 5,
+            "dedup_cooldown_hours": 24,
+            "risk_acknowledged": False,
+        }
+
+        resp = client.put(
+            "/watch/cdkey/settings",
+            headers=_auth(operator_token),
+            json={"enabled": True, "scan_interval_minutes": 1},
+        )
+
+        assert resp.status_code == 200
+        assert resp.json()["enabled"] is True
+        store.save_cdkey_settings.assert_called_once_with(
+            {"enabled": True, "scan_interval_minutes": 1}
+        )
+
+    def test_viewer_cannot_update_cdkey_settings(self, client, viewer_token):
+        resp = client.put(
+            "/watch/cdkey/settings",
+            headers=_auth(viewer_token),
+            json={"enabled": True},
+        )
+
+        assert resp.status_code == 403
+
+    def test_update_cdkey_settings_rejects_invalid_mode(
+        self,
+        client,
+        operator_token,
+        mock_assembly,
+    ):
+        store = mock_assembly.store.return_value
+
+        resp = client.put(
+            "/watch/cdkey/settings",
+            headers=_auth(operator_token),
+            json={"mode": "claim_everything"},
+        )
+
+        assert resp.status_code == 422
+        assert "mode must be push_only or auto_claim" in resp.json()["detail"]
+        store.save_cdkey_settings.assert_not_called()
+
+    def test_update_cdkey_settings_rejects_auto_claim_without_risk_ack(
+        self,
+        client,
+        operator_token,
+        mock_assembly,
+    ):
+        store = mock_assembly.store.return_value
+        store.get_cdkey_settings.return_value = {
+            "enabled": False,
+            "sources": "latest",
+            "scan_interval_minutes": 2,
+            "mode": "push_only",
+            "claim_delay_seconds_min": 3,
+            "claim_delay_seconds_max": 9,
+            "daily_claim_limit": 5,
+            "dedup_cooldown_hours": 24,
+            "risk_acknowledged": False,
+        }
+
+        resp = client.put(
+            "/watch/cdkey/settings",
+            headers=_auth(operator_token),
+            json={"mode": "auto_claim"},
+        )
+
+        assert resp.status_code == 422
+        assert "auto_claim requires risk_acknowledged=true" in resp.json()["detail"]
+        store.save_cdkey_settings.assert_not_called()
+
+    def test_update_cdkey_settings_allows_auto_claim_with_current_risk_ack(
+        self,
+        client,
+        operator_token,
+        mock_assembly,
+    ):
+        store = mock_assembly.store.return_value
+        store.get_cdkey_settings.return_value = {
+            "enabled": False,
+            "sources": "latest",
+            "scan_interval_minutes": 2,
+            "mode": "push_only",
+            "claim_delay_seconds_min": 3,
+            "claim_delay_seconds_max": 9,
+            "daily_claim_limit": 5,
+            "dedup_cooldown_hours": 24,
+            "risk_acknowledged": True,
+        }
+        store.save_cdkey_settings.return_value = {
+            "enabled": False,
+            "sources": "latest",
+            "scan_interval_minutes": 2,
+            "mode": "auto_claim",
+            "claim_delay_seconds_min": 3,
+            "claim_delay_seconds_max": 9,
+            "daily_claim_limit": 5,
+            "dedup_cooldown_hours": 24,
+            "risk_acknowledged": True,
+        }
+
+        resp = client.put(
+            "/watch/cdkey/settings",
+            headers=_auth(operator_token),
+            json={"mode": "auto_claim"},
+        )
+
+        assert resp.status_code == 200
+        assert resp.json()["mode"] == "auto_claim"
+        store.save_cdkey_settings.assert_called_once_with({"mode": "auto_claim"})
+
+    def test_update_cdkey_settings_allows_auto_claim_with_submitted_risk_ack(
+        self,
+        client,
+        operator_token,
+        mock_assembly,
+    ):
+        store = mock_assembly.store.return_value
+        store.save_cdkey_settings.return_value = {
+            "enabled": False,
+            "sources": "latest",
+            "scan_interval_minutes": 2,
+            "mode": "auto_claim",
+            "claim_delay_seconds_min": 3,
+            "claim_delay_seconds_max": 9,
+            "daily_claim_limit": 5,
+            "dedup_cooldown_hours": 24,
+            "risk_acknowledged": True,
+        }
+
+        resp = client.put(
+            "/watch/cdkey/settings",
+            headers=_auth(operator_token),
+            json={"mode": "auto_claim", "risk_acknowledged": True},
+        )
+
+        assert resp.status_code == 200
+        assert resp.json()["risk_acknowledged"] is True
+        store.get_cdkey_settings.assert_not_called()
+        store.save_cdkey_settings.assert_called_once_with(
+            {"mode": "auto_claim", "risk_acknowledged": True}
+        )
+
+    def test_list_cdkey_history_as_viewer(self, client, viewer_token, mock_assembly):
+        store = mock_assembly.store.return_value
+        store.list_cdkey_detections.return_value = [
+            {
+                "id": 1,
+                "receive_uuid": "11111111-2222-3333-4444-555555555555",
+                "receive_url": "https://cdk.linux.do/receive/11111111-2222-3333-4444-555555555555",
+                "topic_id": 1,
+                "topic_url": "https://linux.do/t/1",
+                "topic_title": "CDKey",
+                "source_key": "latest",
+                "found_in": "body",
+                "first_seen_at": "2026-06-08T10:00:00+00:00",
+                "last_seen_at": "2026-06-08T10:00:00+00:00",
+                "push_status": "pushed",
+                "pushed_at": "2026-06-08T10:00:00+00:00",
+                "claim_status": "not_attempted",
+                "claim_attempted_at": None,
+                "claim_result_summary": None,
+                "error": None,
+                "created_at": "2026-06-08T10:00:00+00:00",
+                "updated_at": "2026-06-08T10:00:00+00:00",
+            }
+        ]
+
+        resp = client.get("/watch/cdkey/history?offset=10&limit=25", headers=_auth(viewer_token))
+
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["items"][0]["push_status"] == "pushed"
+        assert data["offset"] == 10
+        assert data["limit"] == 25
+        store.list_cdkey_detections.assert_called_once_with(limit=25, offset=10)
