@@ -30,3 +30,18 @@ Harden the `ai` watch final-stage filter so documented false approvals are rejec
 - Suggestion queue remains `pending=0`, `validated=0`.
 - Runtime artifacts are not committed.
 - Final decision says whether a future real scan can be considered.
+
+## Fixture And Backend Validation
+
+- Fixture JSON validation: pass.
+- Focused regression pack: pass.
+- Target false-approval samples covered:
+  - `GPT说，男人失业两年后，平均离婚概率高达25%-40%`
+  - `【any 今天挂了吗】检测站也不上any了，干脆整个长期帖专门反馈互相确认any挂没挂吧`
+  - `codex无法使用`
+- Positive controls still pass:
+  - Chat Bridge / Copilot / Codex / Claude Code tool post
+  - Codex app frontend/UI usage
+  - Kimi model capability
+  - Gemini usage
+  - AI side-project story
