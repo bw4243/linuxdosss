@@ -238,3 +238,28 @@ if audit_hook is not None:
 ```
 
 Runtime hooks (`audit_hook`, `telemetry_hook`, `push_log_hook`) are optional by contract; every consumer guards with `if hook is not None` before calling so GUI / smoke-test entry points do not have to wire them.
+
+
+## Scenario: Watch semantic low-signal final-stage guardrails
+
+### 1. Scope / Trigger
+- Trigger: Keyword watch rules have acceptable recall, but approved false positives cluster around account resources, login verification, subscription/payment help, or relay procurement.
+- Use code-spec depth whenever a change touches `content_watch.semantic.ContentSemanticJudge`, low-signal watch fixtures, or watch tuning suggestion generation.
+
+### 2. Contracts
+- Keep keyword scoring unchanged. Low-signal filtering belongs in final-stage semantic approval before push, not in `WatchRule` keyword matching.
+- `content_watch` must not import `web_admin`. If admin tuning has similar classification logic, preserve the one-way dependency and keep semantic guardrails local or extract to a lower shared package first.
+- Apply deterministic low-signal guardrails only after the LLM response would otherwise approve the item. Existing fail-open/fail-closed error paths must keep their documented behavior.
+- Broad terms such as `team`, `plus`, `sso`, `额度`, or `中转` are weak evidence. They require account/procurement context before they can force rejection.
+
+### 3. Good/Base/Bad Cases
+- Good: `500个codex team来蹬` and `低价英国手机卡，可过codex` are rejected at final stage even if the LLM returns `is_relevant=true`.
+- Base: `Codex++ 增强你的Codex，支持删除、导出、移动会话` stays eligible when the LLM approves it.
+- Base: `GPT TEAM BUG潮？背后的动机与隐患` is not rejected by the word `team` alone.
+- Base: `AI中转站存在数据安全风险` is not rejected by the word `中转` alone when the LLM judges it as a substantive risk discussion.
+- Bad: Adding broad exclude keywords or lowering keyword scores for `team`, `中转`, or `手机卡`. That hides evidence from the feedback loop and can reduce recall instead of repairing approved precision.
+
+### 4. Tests Required
+- Semantic batch tests must cover both sides of every new low-signal term: a rejection sample and a positive-control sample that remains eligible.
+- No-op validation scans must be reviewed with hit `status`, eval `stage`, and `semantic_reason`; `new_hit_titles` alone is not enough to distinguish pending hits from LLM-skipped hits.
+- If no-op validation exposes a new account-resource false positive, first add a failing semantic test for that title class, then make the smallest guardrail change.

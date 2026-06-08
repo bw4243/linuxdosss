@@ -67,6 +67,53 @@ def _coerce_bool(value: object) -> bool:
     return False
 
 
+_LOW_SIGNAL_TERMS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    (
+        "login_verification",
+        ("手机号验证", "手机验证", "验证教程", "跳过验证", "跳验证", "kyc", "add phone"),
+    ),
+    (
+        "account_resource",
+        ("速蹬", "猛蹬", "无限蹬", "来蹬", "号池", "子号", "账号", "手机卡", "公益站", "签到即送"),
+    ),
+)
+_LOW_SIGNAL_ACCOUNT_WEAK_TERMS = ("team", "plus", "sso", "额度")
+_LOW_SIGNAL_ACCOUNT_CONTEXT_TERMS = (
+    "方法",
+    "无限",
+    "不限",
+    "送",
+    "签到",
+    "号",
+    "账号",
+    "服务器",
+    "直连",
+    "订阅",
+    "扣款",
+    "支付",
+    "礼品卡",
+)
+_LOW_SIGNAL_RELAY_TERMS = ("中转", "反代", "sub2api")
+_LOW_SIGNAL_RELAY_CONTEXT_TERMS = ("api", "获取", "稳定", "好用", "求", "有无", "公益站", "额度", "接入")
+
+
+def _low_signal_reason(item: WatchItem, content: TopicContent) -> str | None:
+    text = f"{item.title or ''}\n{content.title or ''}\n{content.content or ''}".casefold()
+    if not text.strip():
+        return None
+    for category, terms in _LOW_SIGNAL_TERMS:
+        for term in terms:
+            if term.casefold() in text:
+                return f"low-signal final-stage guardrail: {category} term '{term}'"
+    for term in _LOW_SIGNAL_ACCOUNT_WEAK_TERMS:
+        if term.casefold() in text and any(ctx in text for ctx in _LOW_SIGNAL_ACCOUNT_CONTEXT_TERMS):
+            return f"low-signal final-stage guardrail: account_resource term '{term}'"
+    for term in _LOW_SIGNAL_RELAY_TERMS:
+        if term.casefold() in text and any(ctx in text for ctx in _LOW_SIGNAL_RELAY_CONTEXT_TERMS):
+            return f"low-signal final-stage guardrail: relay_api_access term '{term}'"
+    return None
+
+
 class _CachedAIResult:
     """Lightweight stand-in for AIResult when serving from cache."""
 
@@ -397,6 +444,7 @@ class ContentSemanticJudge:
     ) -> dict[int, SemanticVerdict]:
         results: dict[int, SemanticVerdict] = {}
         expected_ids = {item.topic_id for item, _, _ in items}
+        item_by_id = {item.topic_id: (item, content, score) for item, content, score in items}
 
         if not isinstance(data, list):
             logger.warning("Semantic batch judge: expected JSON array, got %s", type(data).__name__)
@@ -430,6 +478,12 @@ class ContentSemanticJudge:
                 else:
                     results[tid] = SemanticVerdict(True, 1.0, f"malformed entry; fail-open: {exc}")
                 continue
+            if approved:
+                item, content, _ = item_by_id[tid]
+                low_signal_reason = _low_signal_reason(item, content)
+                if low_signal_reason is not None:
+                    approved = False
+                    reason = low_signal_reason
             results[tid] = SemanticVerdict(approved=approved, confidence=confidence, reason=reason)
 
         # Missing items

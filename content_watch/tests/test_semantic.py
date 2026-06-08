@@ -206,6 +206,99 @@ class TestBatchJudge:
             signal_score=3.0,
         )
 
+    def test_batch_rejects_low_signal_account_resource_even_if_llm_approves(self) -> None:
+        service = _FakeAIService(
+            response=[
+                {"topic_id": 1, "is_relevant": True, "confidence": 0.95, "reason": "looks relevant"},
+                {"topic_id": 2, "is_relevant": True, "confidence": 0.95, "reason": "looks relevant"},
+                {"topic_id": 3, "is_relevant": True, "confidence": 0.95, "reason": "looks relevant"},
+                {"topic_id": 4, "is_relevant": True, "confidence": 0.95, "reason": "looks relevant"},
+                {"topic_id": 5, "is_relevant": True, "confidence": 0.95, "reason": "looks relevant"},
+                {"topic_id": 6, "is_relevant": True, "confidence": 0.95, "reason": "looks relevant"},
+            ]
+        )
+        judge = ContentSemanticJudge(service, relevance_threshold=0.7)
+        titles = {
+            1: "无限chatgpt team的方法",
+            2: "Codex公益站复活，签到即送一千刀",
+            3: "（看到大佬分享）gpt codex 轻松跳过手机验证！！！（add phone）",
+            4: "team codex 无限蹬 照顾国内的佬们 日本服务器 3 网优化 直连 狂欢！",
+            5: "500个codex team来蹬",
+            6: "低价英国手机卡，可过codex",
+        }
+        items = [
+            (
+                WatchItem(
+                    topic_id=tid,
+                    source_key="latest",
+                    title=title,
+                    url=f"https://linux.do/t/x/{tid}",
+                    author="alice",
+                    created_at=datetime(2026, 5, 7, tzinfo=timezone.utc),
+                ),
+                _content(body=title),
+                self._score(tid),
+            )
+            for tid, title in titles.items()
+        ]
+
+        results = _run(judge.batch_judge(items))
+
+        assert {tid: verdict.approved for tid, verdict in results.items()} == {
+            1: False,
+            2: False,
+            3: False,
+            4: False,
+            5: False,
+            6: False,
+        }
+        assert all("low-signal" in verdict.reason for verdict in results.values())
+
+    def test_batch_keeps_positive_controls_eligible_for_llm_approval(self) -> None:
+        service = _FakeAIService(
+            response=[
+                {"topic_id": 1, "is_relevant": True, "confidence": 0.9, "reason": "codex tool"},
+                {"topic_id": 2, "is_relevant": True, "confidence": 0.9, "reason": "ai coding"},
+                {"topic_id": 3, "is_relevant": True, "confidence": 0.9, "reason": "image generation"},
+                {"topic_id": 4, "is_relevant": True, "confidence": 0.9, "reason": "team product risk"},
+                {"topic_id": 5, "is_relevant": True, "confidence": 0.9, "reason": "relay security risk"},
+            ]
+        )
+        judge = ContentSemanticJudge(service, relevance_threshold=0.7)
+        titles = {
+            1: "Codex++ 增强你的Codex，支持删除、导出、移动会话",
+            2: "非技术背景出身,想写点ai coding 相关项目放简历上",
+            3: "image2 直出答辩/学术PPT Prompt is all you need",
+            4: "GPT TEAM BUG潮？背后的动机与隐患",
+            5: "国安官媒发文警示：AI中转站存在数据安全风险，建议注意防范",
+        }
+        items = [
+            (
+                WatchItem(
+                    topic_id=tid,
+                    source_key="latest",
+                    title=title,
+                    url=f"https://linux.do/t/x/{tid}",
+                    author="alice",
+                    created_at=datetime(2026, 5, 7, tzinfo=timezone.utc),
+                ),
+                _content(body=title),
+                self._score(tid),
+            )
+            for tid, title in titles.items()
+        ]
+
+        results = _run(judge.batch_judge(items))
+
+        assert {tid: verdict.approved for tid, verdict in results.items()} == {
+            1: True,
+            2: True,
+            3: True,
+            4: True,
+            5: True,
+        }
+        assert len(service.calls) == 1
+
     def test_batch_approves_relevant_items(self) -> None:
         service = _FakeAIService(
             response=[
