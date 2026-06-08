@@ -95,7 +95,7 @@ npm test
 - Create: `content_watch/tests/fixtures/cdkey_claim_receive_get.har.json`
 - Create: `docs/cdkey_claim_protocol.md`
 
-- [ ] **Step 1: Write failing protocol parser tests**
+- [x] **Step 1: Write failing protocol parser tests**
 
 Create `content_watch/tests/test_cdkey_protocol.py`:
 
@@ -117,7 +117,7 @@ def test_extract_cdkey_receive_exchange_from_har_fixture() -> None:
     assert "领取成功" in exchange.response_text
 ```
 
-- [ ] **Step 2: Add protocol fixture**
+- [x] **Step 2: Add protocol fixture**
 
 Create `content_watch/tests/fixtures/cdkey_claim_receive_get.har.json`:
 
@@ -142,7 +142,7 @@ Create `content_watch/tests/fixtures/cdkey_claim_receive_get.har.json`:
 }
 ```
 
-- [ ] **Step 3: Run protocol test and verify red**
+- [x] **Step 3: Run protocol test and verify red**
 
 Run:
 
@@ -152,7 +152,7 @@ pytest content_watch/tests/test_cdkey_protocol.py -v
 
 Expected: FAIL because `content_watch.cdkey_protocol` does not exist.
 
-- [ ] **Step 4: Implement protocol parser**
+- [x] **Step 4: Implement protocol parser**
 
 Create `content_watch/cdkey_protocol.py`:
 
@@ -197,7 +197,7 @@ def extract_cdkey_receive_exchange(har_text: str) -> CDKeyReceiveExchange:
 __all__ = ["CDKeyReceiveExchange", "extract_cdkey_receive_exchange"]
 ```
 
-- [ ] **Step 5: Add protocol note**
+- [x] **Step 5: Add protocol note**
 
 Create `docs/cdkey_claim_protocol.md`:
 
@@ -215,7 +215,7 @@ Observed exchange:
 The claim transport must be fixture-driven. If a future live capture shows a different method, CSRF requirement, or response marker, update the HAR fixture first and let classifier/transport tests drive the implementation change.
 ```
 
-- [ ] **Step 6: Run protocol tests and verify green**
+- [x] **Step 6: Run protocol tests and verify green**
 
 Run:
 
@@ -225,7 +225,7 @@ pytest content_watch/tests/test_cdkey_protocol.py content_watch/tests/test_cdkey
 
 Expected: PASS.
 
-- [ ] **Step 7: Commit protocol confirmation**
+- [x] **Step 7: Commit protocol confirmation**
 
 Run:
 
@@ -240,7 +240,7 @@ git commit -m "docs(watch): record cdkey claim protocol"
 - Modify: `content_watch/cdkey_claim.py`
 - Modify: `content_watch/tests/test_cdkey_claim.py`
 
-- [ ] **Step 1: Write failing classifier tests**
+- [x] **Step 1: Write failing classifier tests**
 
 Append to `content_watch/tests/test_cdkey_claim.py`:
 
@@ -294,7 +294,7 @@ def test_classify_unknown_failure_sanitizes_summary() -> None:
     assert "<html>" not in summary
 ```
 
-- [ ] **Step 2: Run classifier tests and verify red**
+- [x] **Step 2: Run classifier tests and verify red**
 
 Run:
 
@@ -308,7 +308,7 @@ pytest content_watch/tests/test_cdkey_claim.py::test_classify_claim_success_text
 
 Expected: FAIL with `ImportError: cannot import name 'classify_claim_response'`.
 
-- [ ] **Step 3: Implement classifier**
+- [x] **Step 3: Implement classifier**
 
 Add to `content_watch/cdkey_claim.py` above `CDKeyClaimExecutor`:
 
@@ -342,7 +342,7 @@ def classify_claim_response(response: Any, *, receive_url: str) -> tuple[str, st
 
 Add `classify_claim_response` to `__all__`.
 
-- [ ] **Step 4: Run classifier tests and verify green**
+- [x] **Step 4: Run classifier tests and verify green**
 
 Run:
 
@@ -352,7 +352,7 @@ pytest content_watch/tests/test_cdkey_claim.py -v
 
 Expected: PASS.
 
-- [ ] **Step 5: Commit classifier**
+- [x] **Step 5: Commit classifier**
 
 Run:
 
@@ -367,7 +367,7 @@ git commit -m "feat(watch): classify cdkey claim responses"
 - Modify: `content_watch/cdkey_claim.py`
 - Modify: `content_watch/tests/test_cdkey_claim.py`
 
-- [ ] **Step 1: Write failing transport tests**
+- [x] **Step 1: Write failing transport tests**
 
 Append to `content_watch/tests/test_cdkey_claim.py`:
 
@@ -417,7 +417,7 @@ async def test_transport_blocks_without_auth_cookies() -> None:
     assert client.calls == []
 ```
 
-- [ ] **Step 2: Run transport tests and verify red**
+- [x] **Step 2: Run transport tests and verify red**
 
 Run:
 
@@ -428,7 +428,7 @@ pytest content_watch/tests/test_cdkey_claim.py::test_transport_gets_receive_url_
 
 Expected: FAIL with `ImportError: cannot import name 'build_cdkey_claim_transport'`.
 
-- [ ] **Step 3: Implement HTTP transport builder**
+- [x] **Step 3: Implement HTTP transport builder**
 
 Add to `content_watch/cdkey_claim.py` below `classify_claim_response`:
 
@@ -462,7 +462,7 @@ def build_cdkey_claim_transport(api_client: Any) -> ClaimTransport:
 
 Add `build_cdkey_claim_transport` to `__all__`.
 
-- [ ] **Step 4: Run transport tests and verify green**
+- [x] **Step 4: Run transport tests and verify green**
 
 Run:
 
@@ -472,7 +472,7 @@ pytest content_watch/tests/test_cdkey_claim.py -v
 
 Expected: PASS.
 
-- [ ] **Step 5: Commit transport**
+- [x] **Step 5: Commit transport**
 
 Run:
 
@@ -487,7 +487,7 @@ git commit -m "feat(watch): add cdkey claim transport"
 - Modify: `watch_runtime/builder.py`
 - Create: `watch_runtime/tests/test_cdkey_claim_runtime.py`
 
-- [ ] **Step 1: Write failing runtime factory tests**
+- [x] **Step 1: Write failing runtime factory tests**
 
 Create `watch_runtime/tests/test_cdkey_claim_runtime.py`:
 
@@ -600,7 +600,7 @@ def test_runtime_builds_cdkey_claim_executor_when_risk_gated() -> None:
     assert runtime["cdkey_claim_executor"] is not None
 ```
 
-- [ ] **Step 2: Run runtime factory tests and verify red**
+- [x] **Step 2: Run runtime factory tests and verify red**
 
 Run:
 
@@ -610,7 +610,7 @@ pytest watch_runtime/tests/test_cdkey_claim_runtime.py -v
 
 Expected: FAIL because `runtime["cdkey_claim_executor"]` is absent when CDKey auto-claim is enabled.
 
-- [ ] **Step 3: Implement runtime executor factory**
+- [x] **Step 3: Implement runtime executor factory**
 
 In `watch_runtime/builder.py`, add helper above `build_watch_runtime`:
 
@@ -641,7 +641,7 @@ Add this key to `WatchRuntimeComponents`:
 cdkey_claim_executor: Any
 ```
 
-- [ ] **Step 4: Run runtime factory tests and verify green**
+- [x] **Step 4: Run runtime factory tests and verify green**
 
 Run:
 
@@ -651,7 +651,7 @@ pytest watch_runtime/tests/test_cdkey_claim_runtime.py watch_runtime/tests/test_
 
 Expected: PASS.
 
-- [ ] **Step 5: Commit runtime factory**
+- [x] **Step 5: Commit runtime factory**
 
 Run:
 
@@ -668,7 +668,7 @@ git commit -m "feat(watch): wire cdkey claim executor"
 - Modify: `content_watch/store.py`
 - Modify: `content_watch/tests/test_cdkey_store.py`
 
-- [ ] **Step 1: Write failing store tests**
+- [x] **Step 1: Write failing store tests**
 
 Append to `content_watch/tests/test_cdkey_store.py`:
 
@@ -686,7 +686,7 @@ class TestCDKeyManualQueue(_CDKeyStoreCase):
         self.assertEqual(self.store.drain_cdkey_manual_claims(limit=10), [])
 ```
 
-- [ ] **Step 2: Run store tests and verify red**
+- [x] **Step 2: Run store tests and verify red**
 
 Run:
 
@@ -696,7 +696,7 @@ pytest content_watch/tests/test_cdkey_store.py::TestCDKeyManualQueue -v
 
 Expected: FAIL because cooldown setting and queue methods do not exist.
 
-- [ ] **Step 3: Update migration**
+- [x] **Step 3: Update migration**
 
 In `ai_comment_core/migrations/024_add_cdkey_monitor.sql`, add to `cdkey_settings`:
 
@@ -722,7 +722,7 @@ In rollback, add:
 DROP TABLE IF EXISTS cdkey_manual_claim_queue;
 ```
 
-- [ ] **Step 4: Update store defaults, settings, and queue methods**
+- [x] **Step 4: Update store defaults, settings, and queue methods**
 
 In `content_watch/store.py`, include `claim_failure_cooldown_minutes` in `get_cdkey_settings()` defaults and row mapping, validate it in `save_cdkey_settings()`, and persist it in the settings insert/update SQL.
 
@@ -762,7 +762,7 @@ Add methods:
         return ids
 ```
 
-- [ ] **Step 5: Run store tests and verify green**
+- [x] **Step 5: Run store tests and verify green**
 
 Run:
 
@@ -772,7 +772,7 @@ pytest content_watch/tests/test_cdkey_store.py content_watch/tests/test_store_mi
 
 Expected: PASS.
 
-- [ ] **Step 6: Commit schema and store**
+- [x] **Step 6: Commit schema and store**
 
 Run:
 
