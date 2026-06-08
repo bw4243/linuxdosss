@@ -30,3 +30,14 @@ Run one real `ai` watch observation after the final-stage precision hardening, t
 - New observations and hit outcomes are summarized.
 - Boundary samples are classified as `relevant`, `irrelevant`, or `review`.
 - Next-step recommendation is explicit.
+
+## Completion Summary
+
+- DB backup path: `user_data/backups/web_admin_before_real_scan_20260608_142917_boundary_research.db`.
+- Baseline IDs: `max_run_id=74`, `max_hit_id=98`, `max_observation_id=269`.
+- Real production scans run: exactly one.
+- Real scan run ID: `75`.
+- Scan result: `fetched_count=30`, `hit_count=7`, `notify_count=2`.
+- New observations labeled: `298` through `304`.
+- Report: `research/real-observation-boundary-report.md`.
+- Decision: do not add keywords or new guardrails immediately; observe one more production round before another hardening task.
