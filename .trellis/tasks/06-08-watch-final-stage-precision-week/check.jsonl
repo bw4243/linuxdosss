@@ -1,0 +1,4 @@
+{"file": ".trellis/spec/backend/index.md", "reason": "Backend entry point for review of final-stage precision changes."}
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "Quality and regression expectations for the check pass."}
+{"file": ".trellis/spec/guides/code-reuse-thinking-guide.md", "reason": "Review should catch duplicated or divergent low-signal logic."}
+{"file": "docs/superpowers/plans/2026-06-08-watch-final-stage-precision-week.md", "reason": "Review requirements and validation gates."}
