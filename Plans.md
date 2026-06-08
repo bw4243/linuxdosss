@@ -1,9 +1,10 @@
 # Plans.md
 
-> **当前 active sprint：Web Admin UI（M12）**
+> **当前 active sprint：Web 监控（关键字 + CDKey）**
 >
-> 需求基线：`.trellis/tasks/archive/2026-05/05-13-web-admin-ui-requirements/prd.md`；
-> 开发计划 umbrella：`.trellis/tasks/05-13-web-admin-ui-development-plan/`。
+> 当前两周计划：`docs/superpowers/plans/2026-06-08-web-monitor-two-week-roadmap.md`。
+> Backlog 权威来源：`docs/superpowers/backlog-status-2026-06-08.md`。
+> Web Admin UI / Phase 3 平台路线图只保留为历史兼容背景，不作为当前投入方向。
 
 ---
 
@@ -80,36 +81,11 @@ watch 子系统的特性约束（不要在后续工作中破坏）：
   Web Admin 补齐动态 settings、LLM 配置与 telemetry、规则版本史、hit 详情与反馈、
   notifier 配置/测试/push log、audit log。主合同见
   `.trellis/tasks/05-11-watch-admin-extensions-phase1/`。
-- **M11 (Phase 3 Long-term Roadmap) 🚧** — 2026-05-11 开跑；
-  umbrella `.trellis/tasks/05-11-watch-admin-phase3-longterm/`；按 Wave A→B→C→(G1 gate)→D 顺序推进 10 项。
-  Wave A—安全与数据驱动质量：
-  - A1 `phase3-jwt-refresh-sessions` — cc:完了 [911a88f]
-  - A2 `phase3-feedback-auto-tune` — cc:完了 [b2672bc]
-  - A3 `phase3-rule-recommendation` — cc:完了 [070c6d0]
-
-  Wave B—实验与智能匹配：
-  - B1 `phase3-ab-testing` — cc:完了 [6fd3edc]
-  - B2 `phase3-llm-first-matching` — cc:完了 [6a83a63]
-
-  Wave C—高级能力：
-  - C1 `phase3-semantic-dedup` — cc:TODO
-  - C2 `phase3-pwa-notification-center` — cc:TODO
-
-  Wave D 启动前置门（必须先合入）：
-  - G1 修改 `.claude/rules/project-rules.md` §7 与 `Plans.md::Anti-goals` 放行 multi-site plugin — cc:TODO
-  - G2 ha-deployment PRD 标注 HA=PG 必选 — 已满足
-  - G3 Wave A–C 数据模型冻结 — 待
-
-  Wave D—平台演进：
-  - D1 `phase3-multi-user-workspace` — cc:TODO
-  - D2 `phase3-multi-site-support` — cc:TODO
-  - D3 `phase3-ha-deployment` — cc:TODO
-- **M12 (Web Admin UI) 🚧** — 2026-05-13 规划；
-  umbrella `.trellis/tasks/05-13-web-admin-ui-development-plan/`；基于 Vite + React + TypeScript
-  建设 Web Admin 管理后台，并从第一阶段纳入 PWA shell。
-  - UI-1 `web-admin-ui-foundation-auth-pwa` — cc:TODO；前端工程骨架、认证/RBAC、API client、PWA shell。
-  - UI-2 `web-admin-ui-readonly-dashboard` — cc:TODO；viewer 只读 Dashboard、Watch 状态、日志、规则与命中浏览。
-  - UI-3 `web-admin-ui-operator-workflows` — cc:TODO；operator 监控启停、规则、源、调度、命中处理。
-  - UI-4 `web-admin-ui-admin-intelligence` — cc:TODO；admin 配置、LLM、notifier、users、audit、autotune、recommendations、experiments。
-  - UI-5 `web-admin-ui-message-center` — cc:TODO；InApp 消息、`/me/messages/*`、SSE、未读 badge、Browser Notification。
-  - UI-6 `web-admin-ui-quality-release` — cc:TODO；前端测试、CI/build、发布与回归文档。
+- **M11 (Phase 3 Long-term Roadmap) 已收敛** — 2026-05-11；
+  umbrella `.trellis/tasks/archive/2026-06/05-11-watch-admin-phase3-longterm/`。
+  已完成的安全、反馈调优、规则推荐、实验与 LLM-first 匹配保留为兼容能力；
+  未完成的平台演进项不进入当前路线图。
+- **M12 (Web Admin UI) 已收敛** — 2026-05-13；
+  umbrella `.trellis/tasks/05-13-web-admin-ui-development-plan/`。
+  Web Admin 仅作为 Watch/CDKey 的兼容可视化入口保留；
+  不继续推进管理后台平台化、PWA shell 或消息中心扩展。

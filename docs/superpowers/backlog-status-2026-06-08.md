@@ -8,20 +8,20 @@
 - Watch keyword scoring accuracy Slice 1 is implemented/stale and covered by source-scope, eval, runtime, Web Admin, and frontend tests.
 - The latest Watch observation says not to start another precision-hardening implementation task without new repeated evidence.
 - No active Trellis task should point to completed CDKey or completed Watch precision plans.
-- Legacy Watch Admin Phase 3 platform tasks are superseded by the current architecture convergence and should not remain active.
+- Legacy Watch Admin platform tasks from the archived long-term roadmap are superseded by the current architecture convergence.
 
 ## Active Future Work
 
 - `docs/superpowers/plans/2026-06-08-web-monitor-two-week-roadmap.md`: current two-week focus for Web monitoring only, covering keyword monitoring and CDKey.
 - CloakBrowser live linux.do validation is a gated future task only if the user explicitly approves browser access to linux.do; it is not part of the current Web monitoring focus.
-- No Watch Admin Phase 3 workspace/HA/web-admin platform task should remain active.
+- Watch Admin long-term platform tasks for work-area collaboration, high-availability, or web-admin expansion are not scheduled now.
 
 ## Recommended Next Tasks
 
-1. Reconcile planning state so Web monitoring is the only active investment area.
+1. Add or document a focused Web monitoring regression command.
 2. Run keyword false-reject research for short Codex/tool capability questions.
 3. Observe CDKey production behavior before adding new CDKey features.
-4. Add or document a focused Web monitoring regression command.
+4. Review Web monitoring runtime health for keyword/CDKey scheduling and failure isolation.
 
 ## Do Not Start Yet
 
