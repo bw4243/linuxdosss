@@ -3,7 +3,14 @@ import { api, ApiRequestError } from '../api/client';
 import { useAuth } from '../auth/AuthProvider';
 import { isOperator } from '../auth/roles';
 import { useToast } from '../components/Toast';
-import type { CDKeyDetection, CDKeyHistoryResponse, CDKeyRun, CDKeySettings } from '../types/cdkey';
+import type {
+  CDKeyClaimEvent,
+  CDKeyDetection,
+  CDKeyHistoryResponse,
+  CDKeyRun,
+  CDKeySettings,
+  CDKeySummary,
+} from '../types/cdkey';
 
 function formatTime(value: string | null | undefined): string {
   if (!value) return '--';
@@ -43,8 +50,10 @@ export function CDKeyPage() {
   const canEdit = user ? isOperator(user.role) : false;
 
   const [settings, setSettings] = useState<CDKeySettings | null>(null);
+  const [summary, setSummary] = useState<CDKeySummary | null>(null);
   const [history, setHistory] = useState<CDKeyDetection[]>([]);
   const [runs, setRuns] = useState<CDKeyRun[]>([]);
+  const [claimEvents, setClaimEvents] = useState<CDKeyClaimEvent[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [claimingId, setClaimingId] = useState<number | null>(null);
@@ -52,14 +61,18 @@ export function CDKeyPage() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [settingsResp, historyResp, runsResp] = await Promise.all([
+      const [settingsResp, historyResp, runsResp, summaryResp, claimEventsResp] = await Promise.all([
         api.get<CDKeySettings>('/watch/cdkey/settings'),
         api.get<CDKeyHistoryResponse>('/watch/cdkey/history?limit=50'),
         api.get<CDKeyRun[]>('/watch/cdkey/runs'),
+        api.get<CDKeySummary>('/watch/cdkey/summary'),
+        api.get<CDKeyClaimEvent[]>('/watch/cdkey/claim-events'),
       ]);
       setSettings(settingsResp);
       setHistory(historyResp.items);
       setRuns(runsResp);
+      setSummary(summaryResp);
+      setClaimEvents(claimEventsResp);
     } catch (err) {
       showToast('error', '加载 CDKey 监控失败', {
         detail: err instanceof ApiRequestError ? err.detail : undefined,
@@ -114,7 +127,7 @@ export function CDKeyPage() {
     }
   };
 
-  if (loading || !settings) {
+  if (loading || !settings || !summary) {
     return (
       <div className="page">
         <h1>CDKey 监控</h1>
@@ -169,6 +182,22 @@ export function CDKeyPage() {
           <div className="status-detail__row">
             <span className="status-detail__label">最近领取</span>
             <span>{recentClaimed} 次</span>
+          </div>
+          <div className="status-detail__row">
+            <span className="status-detail__label">待处理领取</span>
+            <span>{summary.manual_claim_queue_count} 个</span>
+          </div>
+          <div className="status-detail__row">
+            <span className="status-detail__label">最近扫描错误</span>
+            <span>{summary.latest_scan_error || '--'}</span>
+          </div>
+          <div className="status-detail__row">
+            <span className="status-detail__label">最近领取事件</span>
+            <span>
+              {summary.latest_claim_event
+                ? statusLabel(summary.latest_claim_event.status || summary.latest_claim_event.event_type)
+                : '--'}
+            </span>
           </div>
         </div>
       </div>
@@ -294,6 +323,76 @@ export function CDKeyPage() {
             />
             我理解自动领取会产生站点侧动作
           </label>
+        </div>
+      </div>
+
+      <div className="section">
+        <h2>最近扫描</h2>
+        <div className="table-wrapper">
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th>时间</th>
+                <th>来源</th>
+                <th>候选</th>
+                <th>命中</th>
+                <th>推送</th>
+                <th>错误</th>
+              </tr>
+            </thead>
+            <tbody>
+              {runs.map((run) => (
+                <tr key={`${run.task_key}-${run.run_at}`}>
+                  <td className="td-nowrap">{formatTime(run.run_at)}</td>
+                  <td>{run.source_key}</td>
+                  <td>{run.candidate_count}</td>
+                  <td>{run.detected_count}</td>
+                  <td>{run.pushed_count}</td>
+                  <td>{run.error || '--'}</td>
+                </tr>
+              ))}
+              {runs.length === 0 && (
+                <tr><td colSpan={6} className="td-muted">暂无扫描记录</td></tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div className="section">
+        <h2>最近领取事件</h2>
+        <div className="table-wrapper">
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th>时间</th>
+                <th>来源</th>
+                <th>事件</th>
+                <th>帖子</th>
+                <th>摘要</th>
+              </tr>
+            </thead>
+            <tbody>
+              {claimEvents.map((event) => (
+                <tr key={event.id}>
+                  <td className="td-nowrap">{formatTime(event.event_at)}</td>
+                  <td>{event.source}</td>
+                  <td>{statusLabel(event.status || event.event_type)}</td>
+                  <td>
+                    {event.topic_url && event.topic_title ? (
+                      <a href={event.topic_url} target="_blank" rel="noreferrer">
+                        {event.topic_title}
+                      </a>
+                    ) : '--'}
+                  </td>
+                  <td>{event.summary || '--'}</td>
+                </tr>
+              ))}
+              {claimEvents.length === 0 && (
+                <tr><td colSpan={5} className="td-muted">暂无领取事件</td></tr>
+              )}
+            </tbody>
+          </table>
         </div>
       </div>
 

@@ -55,3 +55,23 @@ export interface CDKeyRun {
   claimed_count: number;
   error: string | null;
 }
+
+export interface CDKeyClaimEvent {
+  id: number;
+  event_at: string;
+  detection_id: number | null;
+  event_type: string;
+  source: string;
+  status: string | null;
+  summary: string | null;
+  receive_uuid: string | null;
+  receive_url: string | null;
+  topic_title: string | null;
+  topic_url: string | null;
+}
+
+export interface CDKeySummary {
+  manual_claim_queue_count: number;
+  latest_scan_error: string | null;
+  latest_claim_event: CDKeyClaimEvent | null;
+}
