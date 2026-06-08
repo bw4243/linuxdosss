@@ -74,11 +74,11 @@ _LOW_SIGNAL_TERMS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ),
     (
         "account_resource",
-        ("速蹬", "猛蹬", "无限蹬", "来蹬", "号池", "子号", "手机卡", "公益站", "签到即送"),
+        ("速蹬", "猛蹬", "无限蹬", "来蹬", "号池", "子号", "手机卡", "签到即送"),
     ),
 )
 _LOW_SIGNAL_TITLE_TERMS: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("account_resource", ("账号",)),
+    ("account_resource", ("账号", "公益站")),
 )
 _LOW_SIGNAL_ACCOUNT_WEAK_TERMS = ("team", "plus", "sso", "额度")
 _LOW_SIGNAL_ACCOUNT_CONTEXT_TERMS = (

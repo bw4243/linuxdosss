@@ -265,6 +265,7 @@ class TestBatchJudge:
                 {"topic_id": 6, "is_relevant": True, "confidence": 0.9, "reason": "ai side project story"},
                 {"topic_id": 7, "is_relevant": True, "confidence": 0.9, "reason": "ai workflow story"},
                 {"topic_id": 8, "is_relevant": True, "confidence": 0.9, "reason": "model tooling"},
+                {"topic_id": 9, "is_relevant": True, "confidence": 0.98, "reason": "open source ai tool"},
             ]
         )
         judge = ContentSemanticJudge(service, relevance_threshold=0.7)
@@ -277,6 +278,7 @@ class TestBatchJudge:
             6: "【岛主】分享半年来我的AI 副业折腾之路",
             7: "AI 视频做 IP 到独立 App 开发，我这半年的副业复盘",
             8: "Claude、Cursor、Gemini 串起来做本地 Agent 工作流",
+            9: "【开源自荐】Chat Bridge - 搓了个 Copilot / Codex / Claude Code 互相接力小工具",
         }
         items = [
             (
@@ -299,6 +301,11 @@ class TestBatchJudge:
                         "独立 App、Cursor、Claude 和大模型工作流。"
                     )
                     if tid == 7
+                    else (
+                        "这个项目把 Copilot、Codex 和 Claude Code 串起来，"
+                        "正文顺带提到以前用公益站时遇到过上下文接力限制。"
+                    )
+                    if tid == 9
                     else title
                 ),
                 self._score(tid),
@@ -317,6 +324,7 @@ class TestBatchJudge:
             6: True,
             7: True,
             8: True,
+            9: True,
         }
         assert len(service.calls) == 1
 
