@@ -248,8 +248,17 @@ class WatchRuntimeAssembly:
             )
 
         async def _combined_scan_tick() -> None:
-            await _scan_tick()
-            await _cdkey_scan_tick()
+            errors = []
+            try:
+                await _scan_tick()
+            except Exception as exc:  # noqa: BLE001 - keep CDKey task independent
+                errors.append(exc)
+            try:
+                await _cdkey_scan_tick()
+            except Exception as exc:  # noqa: BLE001 - surface after both attempts
+                errors.append(exc)
+            if errors:
+                raise RuntimeError("; ".join(str(exc) for exc in errors)) from errors[0]
 
         def _push_tick() -> None:
             from .ticks import run_push_tick

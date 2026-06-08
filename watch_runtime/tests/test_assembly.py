@@ -454,6 +454,45 @@ class TestServiceCallbackWiring(unittest.TestCase):
 
         self.assertEqual(calls, ["watch_scan", "cdkey_scan", "push"])
 
+    def test_service_scan_still_runs_cdkey_when_watch_scan_fails(self):
+        assembly = WatchRuntimeAssembly(
+            WatchRuntimeConfig(
+                db_path="/tmp/test.db",
+                watch_profile_path=Path("/tmp/profile.json"),
+            )
+        )
+        assembly._runtime = {"fake": True}
+        assembly._store = MagicMock()
+        calls: list[str] = []
+
+        class FakeWatchService:
+            def __init__(
+                self,
+                *,
+                schedule_provider,
+                enabled_rule_count_provider,
+                scan_callback,
+                push_callback,
+            ):
+                self.scan_callback = scan_callback
+                self.push_callback = push_callback
+
+        async def failing_scan_tick(**kwargs):
+            calls.append("watch_scan")
+            raise RuntimeError("watch failed")
+
+        async def fake_cdkey_tick(**kwargs):
+            calls.append("cdkey_scan")
+
+        with patch("content_watch.service.WatchService", FakeWatchService), patch(
+            "watch_runtime.ticks.run_scan_tick", failing_scan_tick
+        ), patch("watch_runtime.cdkey_tick.run_cdkey_scan_tick", fake_cdkey_tick):
+            service = assembly.service()
+            with self.assertRaisesRegex(RuntimeError, "watch failed"):
+                asyncio.run(service.scan_callback())
+
+        self.assertEqual(calls, ["watch_scan", "cdkey_scan"])
+
 
 if __name__ == "__main__":
     unittest.main()
