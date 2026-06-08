@@ -95,7 +95,7 @@ Out of scope:
 - Modify: `.trellis/tasks/06-09-web-monitor-cdkey-infrastructure-hardening/implement.jsonl`
 - Modify: `.trellis/tasks/06-09-web-monitor-cdkey-infrastructure-hardening/check.jsonl`
 
-- [ ] **Step 1: Create and start the Trellis task**
+- [x] **Step 1: Create and start the Trellis task**
 
 Run:
 
@@ -110,7 +110,7 @@ Expected:
 .trellis/tasks/06-09-web-monitor-cdkey-infrastructure-hardening
 ```
 
-- [ ] **Step 2: Write the task PRD**
+- [x] **Step 2: Write the task PRD**
 
 Create `.trellis/tasks/06-09-web-monitor-cdkey-infrastructure-hardening/prd.md`:
 
@@ -158,7 +158,7 @@ Out of scope:
 - `python3 scripts/check_web_monitor.py` passes.
 ```
 
-- [ ] **Step 3: Add Trellis context**
+- [x] **Step 3: Add Trellis context**
 
 Run:
 
@@ -171,7 +171,7 @@ python3 ./.trellis/scripts/task.py add-context 06-09-web-monitor-cdkey-infrastru
 
 Expected: each command prints an added-file message.
 
-- [ ] **Step 4: Validate the task**
+- [x] **Step 4: Validate the task**
 
 Run:
 
@@ -185,7 +185,7 @@ Expected:
 ✓ All validations passed
 ```
 
-- [ ] **Step 5: Commit task setup**
+- [x] **Step 5: Commit task setup**
 
 Run:
 
@@ -202,7 +202,7 @@ Expected: commit succeeds.
 - Modify: `web_admin/tests/test_watch_api.py`
 - Modify: `web_admin/routers/watch.py`
 
-- [ ] **Step 1: Write the failing API test**
+- [x] **Step 1: Write the failing API test**
 
 Add this test to `TestCDKeyAPI` in `web_admin/tests/test_watch_api.py`:
 
@@ -234,7 +234,7 @@ def test_update_cdkey_settings_reloads_runtime_after_save(
     mock_assembly.reload_runtime.assert_called_once()
 ```
 
-- [ ] **Step 2: Run test to verify RED**
+- [x] **Step 2: Run test to verify RED**
 
 Run:
 
@@ -244,7 +244,7 @@ pytest web_admin/tests/test_watch_api.py::TestCDKeyAPI::test_update_cdkey_settin
 
 Expected: fails because `reload_runtime` is not called.
 
-- [ ] **Step 3: Implement runtime reload**
+- [x] **Step 3: Implement runtime reload**
 
 Change `update_cdkey_settings()` in `web_admin/routers/watch.py` so the successful save path is:
 
@@ -257,7 +257,7 @@ Change `update_cdkey_settings()` in `web_admin/routers/watch.py` so the successf
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 ```
 
-- [ ] **Step 4: Run tests to verify GREEN**
+- [x] **Step 4: Run tests to verify GREEN**
 
 Run:
 
@@ -267,7 +267,7 @@ pytest web_admin/tests/test_watch_api.py::TestCDKeyAPI::test_update_cdkey_settin
 
 Expected: all selected tests pass.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 Run:
 
@@ -292,7 +292,7 @@ Expected: commit succeeds.
 - Modify: `scripts/watch_monitor_status.py`
 - Modify: `tests/test_watch_monitor_status.py`
 
-- [ ] **Step 1: Write failing store tests**
+- [x] **Step 1: Write failing store tests**
 
 Add these tests to `content_watch/tests/test_cdkey_store.py`:
 
@@ -342,7 +342,7 @@ class TestCDKeyClaimEvents(_CDKeyStoreCase):
         self.assertEqual(self.store.count_cdkey_manual_claim_queue(), 1)
 ```
 
-- [ ] **Step 2: Run store tests to verify RED**
+- [x] **Step 2: Run store tests to verify RED**
 
 Run:
 
@@ -352,7 +352,7 @@ pytest content_watch/tests/test_cdkey_store.py::TestCDKeyClaimEvents -q
 
 Expected: fails because `record_cdkey_claim_event`, `list_recent_cdkey_claim_events`, and `count_cdkey_manual_claim_queue` do not exist.
 
-- [ ] **Step 3: Add migration and store helpers**
+- [x] **Step 3: Add migration and store helpers**
 
 Create `ai_comment_core/migrations/025_add_cdkey_claim_events.sql`:
 
@@ -467,7 +467,7 @@ Update `enqueue_cdkey_manual_claim()` so a newly queued manual claim records an 
         return queued
 ```
 
-- [ ] **Step 4: Run store tests to verify GREEN**
+- [x] **Step 4: Run store tests to verify GREEN**
 
 Run:
 
@@ -477,7 +477,7 @@ pytest content_watch/tests/test_cdkey_store.py::TestCDKeyClaimEvents content_wat
 
 Expected: all selected tests pass.
 
-- [ ] **Step 5: Write failing tick tests**
+- [x] **Step 5: Write failing tick tests**
 
 In `watch_runtime/tests/test_cdkey_tick.py`, extend `_ClaimStore` with:
 
@@ -510,7 +510,7 @@ Add this assertion to `test_cdkey_claim_tick_stops_current_run_after_risk_contro
     assert store.claim_events[-1]["status"] == "blocked_by_risk_control"
 ```
 
-- [ ] **Step 6: Run tick tests to verify RED**
+- [x] **Step 6: Run tick tests to verify RED**
 
 Run:
 
@@ -520,7 +520,7 @@ pytest watch_runtime/tests/test_cdkey_tick.py::test_cdkey_claim_tick_uses_execut
 
 Expected: fails because `run_cdkey_claim_tick()` does not record claim events.
 
-- [ ] **Step 7: Implement tick event recording**
+- [x] **Step 7: Implement tick event recording**
 
 In `watch_runtime/cdkey_tick.py`, add a helper:
 
@@ -589,7 +589,7 @@ When `status == "blocked_by_risk_control"` stops the current run, record:
             )
 ```
 
-- [ ] **Step 8: Run tick tests to verify GREEN**
+- [x] **Step 8: Run tick tests to verify GREEN**
 
 Run:
 
@@ -599,7 +599,7 @@ pytest watch_runtime/tests/test_cdkey_tick.py::test_cdkey_claim_tick_uses_execut
 
 Expected: all selected tests pass.
 
-- [ ] **Step 9: Write failing API and snapshot tests**
+- [x] **Step 9: Write failing API and snapshot tests**
 
 Add to `TestCDKeyAPI` in `web_admin/tests/test_watch_api.py`:
 
@@ -695,7 +695,7 @@ Then assert:
     assert result["cdkey"]["latest_claim_event"]["event_type"] == "claimed"
 ```
 
-- [ ] **Step 10: Run API and snapshot tests to verify RED**
+- [x] **Step 10: Run API and snapshot tests to verify RED**
 
 Run:
 
@@ -705,7 +705,7 @@ pytest web_admin/tests/test_watch_api.py::TestCDKeyAPI::test_list_cdkey_claim_ev
 
 Expected: fails because the new API routes and snapshot fields are missing.
 
-- [ ] **Step 11: Implement API and snapshot**
+- [x] **Step 11: Implement API and snapshot**
 
 In `web_admin/routers/watch.py`, add response models:
 
@@ -774,7 +774,7 @@ and under `cdkey`:
                 "latest_claim_event": latest_claim_event,
 ```
 
-- [ ] **Step 12: Run API and snapshot tests to verify GREEN**
+- [x] **Step 12: Run API and snapshot tests to verify GREEN**
 
 Run:
 
@@ -784,7 +784,7 @@ pytest web_admin/tests/test_watch_api.py::TestCDKeyAPI::test_list_cdkey_claim_ev
 
 Expected: all selected tests pass.
 
-- [ ] **Step 13: Commit**
+- [x] **Step 13: Commit**
 
 Run:
 
@@ -802,7 +802,7 @@ Expected: commit succeeds.
 - Modify: `web_admin/frontend/src/pages/CDKeyPage.tsx`
 - Modify: `web_admin/frontend/src/pages/__tests__/CDKeyPage.test.tsx`
 
-- [ ] **Step 1: Write failing frontend test**
+- [x] **Step 1: Write failing frontend test**
 
 In `web_admin/frontend/src/pages/__tests__/CDKeyPage.test.tsx`, update the default mocks so:
 
@@ -854,7 +854,7 @@ expect(screen.getByText('最近领取事件')).toBeInTheDocument();
 expect(screen.getByText('领取成功')).toBeInTheDocument();
 ```
 
-- [ ] **Step 2: Run frontend test to verify RED**
+- [x] **Step 2: Run frontend test to verify RED**
 
 Run:
 
@@ -865,7 +865,7 @@ npm test -- src/pages/__tests__/CDKeyPage.test.tsx
 
 Expected: fails because the page does not call summary/claim-events or render those labels.
 
-- [ ] **Step 3: Implement frontend types and display**
+- [x] **Step 3: Implement frontend types and display**
 
 In `web_admin/frontend/src/types/cdkey.ts`, add:
 
@@ -917,7 +917,7 @@ Render:
 
 Add compact tables for recent scan runs and claim events below the config section.
 
-- [ ] **Step 4: Run frontend test to verify GREEN**
+- [x] **Step 4: Run frontend test to verify GREEN**
 
 Run:
 
@@ -928,7 +928,7 @@ npm test -- src/pages/__tests__/CDKeyPage.test.tsx
 
 Expected: all CDKey page tests pass.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 Run:
 
@@ -945,7 +945,7 @@ Expected: commit succeeds.
 - Modify: `scripts/check_web_monitor.py`
 - Modify: `tests/test_check_web_monitor.py`
 
-- [ ] **Step 1: Write failing regression command test**
+- [x] **Step 1: Write failing regression command test**
 
 Update `tests/test_check_web_monitor.py` so `build_commands("python3")` includes these commands before the broader suites:
 
@@ -954,7 +954,7 @@ Update `tests/test_check_web_monitor.py` so `build_commands("python3")` includes
 ["python3", "-m", "pytest", "watch_runtime/tests/test_cdkey_tick.py", "-q"],
 ```
 
-- [ ] **Step 2: Run test to verify RED**
+- [x] **Step 2: Run test to verify RED**
 
 Run:
 
@@ -964,7 +964,7 @@ pytest tests/test_check_web_monitor.py -q
 
 Expected: fails because the command list is missing the new focused tests.
 
-- [ ] **Step 3: Update regression command**
+- [x] **Step 3: Update regression command**
 
 Modify `scripts/check_web_monitor.py` so `build_commands()` includes:
 
@@ -973,7 +973,7 @@ Modify `scripts/check_web_monitor.py` so `build_commands()` includes:
         [python_executable, "-m", "pytest", "watch_runtime/tests/test_cdkey_tick.py", "-q"],
 ```
 
-- [ ] **Step 4: Run test to verify GREEN**
+- [x] **Step 4: Run test to verify GREEN**
 
 Run:
 
@@ -983,7 +983,7 @@ pytest tests/test_check_web_monitor.py -q
 
 Expected: passes.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 Run:
 
@@ -1001,7 +1001,7 @@ Expected: commit succeeds.
 - Modify: `docs/superpowers/plans/2026-06-09-web-monitor-cdkey-infrastructure-hardening.md`
 - Archive: `.trellis/tasks/06-09-web-monitor-cdkey-infrastructure-hardening`
 
-- [ ] **Step 1: Run focused backend tests**
+- [x] **Step 1: Run focused backend tests**
 
 Run:
 
@@ -1012,7 +1012,7 @@ pytest web_admin/tests/test_watch_api.py web_admin/tests/test_settings_api.py -q
 
 Expected: all selected tests pass.
 
-- [ ] **Step 2: Run full focused regression**
+- [x] **Step 2: Run full focused regression**
 
 Run:
 
@@ -1022,7 +1022,7 @@ python3 scripts/check_web_monitor.py
 
 Expected: all command groups pass.
 
-- [ ] **Step 3: Run frontend CDKey page test**
+- [x] **Step 3: Run frontend CDKey page test**
 
 Run:
 
@@ -1033,7 +1033,7 @@ npm test -- src/pages/__tests__/CDKeyPage.test.tsx
 
 Expected: all CDKey page tests pass.
 
-- [ ] **Step 4: Dispatch check/review subagent**
+- [x] **Step 4: Dispatch check/review subagent**
 
 Ask a check/review subagent to verify:
 
@@ -1046,7 +1046,7 @@ Ask a check/review subagent to verify:
 
 Expected: no blocking or important findings.
 
-- [ ] **Step 5: Write verification report**
+- [x] **Step 5: Write verification report**
 
 Create `.trellis/tasks/06-09-web-monitor-cdkey-infrastructure-hardening/research/verification.md` with:
 
@@ -1121,7 +1121,7 @@ CDKey page tests passed
 - Auto-claim remains risk gated and disabled by default.
 ```
 
-- [ ] **Step 6: Validate Trellis task and scan for placeholders**
+- [x] **Step 6: Validate Trellis task and scan for placeholders**
 
 Run:
 
@@ -1137,7 +1137,7 @@ Expected:
 - `rg` returns no matches.
 - `git diff --check` returns no output.
 
-- [ ] **Step 7: Mark plan checklist complete and commit verification**
+- [x] **Step 7: Mark plan checklist complete and commit verification**
 
 Change every actual task checklist item in this plan from `- [ ]` to `- [x]`, leaving the header's syntax example unchanged.
 
@@ -1150,7 +1150,7 @@ git commit -m "docs(task): verify cdkey infrastructure hardening"
 
 Expected: commit succeeds.
 
-- [ ] **Step 8: Archive task**
+- [x] **Step 8: Archive task**
 
 Run:
 
