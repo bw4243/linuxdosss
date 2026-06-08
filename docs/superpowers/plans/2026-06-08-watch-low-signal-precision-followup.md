@@ -253,7 +253,7 @@ git commit -m "feat(watch): classify low-signal tuning titles"
 - Modify: `web_admin/services/watch_tuning.py`
 - Modify: `web_admin/tests/test_watch_tuning.py`
 
-- [ ] **Step 1: Write suppression tests**
+- [x] **Step 1: Write suppression tests**
 
 Append these tests to `TestSuggestionGeneration` in `web_admin/tests/test_watch_tuning.py`:
 
@@ -303,7 +303,7 @@ Append these tests to `TestSuggestionGeneration` in `web_admin/tests/test_watch_
         assert suggestions[0].proposed_change == {"include_keyword": "anthropic"}
 ```
 
-- [ ] **Step 2: Run suppression tests and verify RED**
+- [x] **Step 2: Run suppression tests and verify RED**
 
 Run:
 
@@ -313,7 +313,7 @@ pytest web_admin/tests/test_watch_tuning.py::TestSuggestionGeneration::test_supp
 
 Expected: first test FAILS because a phrase suggestion is created for `无限TEAM，启动`.
 
-- [ ] **Step 3: Suppress low-signal rows in phrase generation**
+- [x] **Step 3: Suppress low-signal rows in phrase generation**
 
 In `WatchTuningService.generate_suggestions`, update the `unmatched_sample` branch:
 
@@ -324,7 +324,7 @@ In `WatchTuningService.generate_suggestions`, update the `unmatched_sample` bran
                 phrase = _phrase_from_title(row["title"])
 ```
 
-- [ ] **Step 4: Suppress low-signal rows in repeated entity generation**
+- [x] **Step 4: Suppress low-signal rows in repeated entity generation**
 
 In `_keyword_suggestions`, add this after the label/stage check:
 
@@ -333,7 +333,7 @@ In `_keyword_suggestions`, add this after the label/stage check:
                 continue
 ```
 
-- [ ] **Step 5: Run suggestion tests**
+- [x] **Step 5: Run suggestion tests**
 
 Run:
 
@@ -343,7 +343,7 @@ pytest web_admin/tests/test_watch_tuning.py::TestSuggestionGeneration -q
 
 Expected: PASS.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add web_admin/services/watch_tuning.py web_admin/tests/test_watch_tuning.py

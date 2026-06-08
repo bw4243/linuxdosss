@@ -326,6 +326,8 @@ class WatchTuningService:
                     )
                 )
             elif row["stage"] == "unmatched_sample":
+                if classify_low_signal_title(row["title"]).is_low_signal:
+                    continue
                 phrase = _phrase_from_title(row["title"])
                 suggestions.append(
                     self._persist_suggestion(
@@ -363,6 +365,8 @@ class WatchTuningService:
         counts: Counter[str] = Counter()
         for row in rows:
             if row["label"] != "relevant" or row["stage"] != "unmatched_sample":
+                continue
+            if classify_low_signal_title(row["title"]).is_low_signal:
                 continue
             seen_in_title: set[str] = set()
             for match in _ENTITY_RE.findall(row["title"] or ""):

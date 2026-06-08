@@ -395,6 +395,53 @@ class TestSuggestionGeneration:
         assert keyword.risk_level == "low"
         assert keyword.can_apply is True
 
+    def test_suppresses_low_signal_phrase_suggestion(self, migrated_db):
+        from web_admin.services.watch_tuning import WatchTuningService
+
+        conn = sqlite3.connect(migrated_db)
+        _insert_eval_observation(
+            conn,
+            topic_id=301,
+            title="无限TEAM，启动",
+            stage="unmatched_sample",
+            disposition="unmatched",
+            label="relevant",
+            rule_name=None,
+            rule_hash=None,
+        )
+        conn.commit()
+        conn.close()
+
+        suggestions = WatchTuningService(migrated_db).generate_suggestions("ai")
+
+        assert suggestions == []
+
+    def test_keeps_non_low_signal_repeated_entity_keyword_suggestion(self, migrated_db):
+        from web_admin.services.watch_tuning import WatchTuningService
+
+        conn = sqlite3.connect(migrated_db)
+        for topic_id in (401, 402):
+            _insert_eval_observation(
+                conn,
+                topic_id=topic_id,
+                title="Anthropic 新模型能力讨论",
+                stage="unmatched_sample",
+                disposition="unmatched",
+                label="relevant",
+                rule_name=None,
+                rule_hash=None,
+            )
+        conn.commit()
+        conn.close()
+
+        suggestions = WatchTuningService(migrated_db).generate_suggestions("ai")
+        keyword_suggestions = [
+            s for s in suggestions if s.suggestion_type == "add_keyword"
+        ]
+
+        assert len(keyword_suggestions) == 1
+        assert keyword_suggestions[0].proposed_change == {"include_keyword": "anthropic"}
+
     def test_generates_exclude_keyword_from_irrelevant_keyword_hits(self, migrated_db):
         from web_admin.services.watch_tuning import WatchTuningService
 
