@@ -9,6 +9,7 @@ import pytest
 from content_watch.cdkey_claim import (
     CDKeyClaimExecutor,
     ClaimDecision,
+    classify_claim_response,
     should_attempt_claim,
 )
 
@@ -25,6 +26,14 @@ AUTO_CLAIM_SETTINGS = {
     "risk_acknowledged": True,
     "daily_claim_limit": 5,
 }
+URL = DETECTION["receive_url"]
+
+
+class _Response:
+    def __init__(self, *, status_code: int = 200, text: str = "", url: str = URL) -> None:
+        self.status_code = status_code
+        self.text = text
+        self.url = url
 
 
 def test_disabled_monitor_blocks_claim() -> None:
@@ -159,3 +168,45 @@ async def test_executor_claim_rejects_invalid_transport_status() -> None:
 
     with pytest.raises(ValueError, match="invalid cdkey claim status"):
         await executor.claim(DETECTION)
+
+
+def test_classify_claim_success_text() -> None:
+    status, summary = classify_claim_response(_Response(text="领取成功，奖励已发放"), receive_url=URL)
+
+    assert status == "claimed"
+    assert summary == "领取成功"
+
+
+def test_classify_duplicate_or_already_claimed() -> None:
+    status, summary = classify_claim_response(_Response(text="你已经领取过该 CDKey"), receive_url=URL)
+
+    assert status == "duplicate_or_already_claimed"
+    assert summary == "已经领取过"
+
+
+def test_classify_expired_or_unavailable() -> None:
+    status, summary = classify_claim_response(_Response(status_code=404, text="CDKey 不存在或已过期"), receive_url=URL)
+
+    assert status == "expired_or_unavailable"
+    assert summary == "CDKey 不存在或已过期"
+
+
+def test_classify_login_or_risk_control() -> None:
+    status, summary = classify_claim_response(
+        _Response(status_code=403, text="请登录后继续，captcha required"),
+        receive_url=URL,
+    )
+
+    assert status == "blocked_by_risk_control"
+    assert summary == "登录或风控拦截"
+
+
+def test_classify_unknown_failure_sanitizes_summary() -> None:
+    status, summary = classify_claim_response(
+        _Response(status_code=500, text="<html>server error with a very long body</html>" * 20),
+        receive_url=URL,
+    )
+
+    assert status == "claim_failed"
+    assert len(summary) <= 120
+    assert "<html>" not in summary

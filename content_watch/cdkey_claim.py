@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
@@ -30,6 +31,32 @@ _FINAL_CLAIM_STATUSES = {
 class ClaimDecision:
     allowed: bool
     reason: str
+
+
+def _compact_summary(value: str, *, limit: int = 120) -> str:
+    text = re.sub(r"<[^>]+>", " ", str(value or ""))
+    text = re.sub(r"\s+", " ", text).strip()
+    return text[:limit]
+
+
+def classify_claim_response(response: Any, *, receive_url: str) -> tuple[str, str]:
+    _ = receive_url
+    status_code = int(getattr(response, "status_code", 0) or 0)
+    body = str(getattr(response, "text", "") or "")
+    normalized = body.casefold()
+
+    if status_code in {401, 403, 429}:
+        return "blocked_by_risk_control", "登录或风控拦截"
+    if any(token in normalized for token in ("captcha", "cloudflare", "请登录", "登录后")):
+        return "blocked_by_risk_control", "登录或风控拦截"
+    if any(token in normalized for token in ("领取成功", "claimed successfully", "success")):
+        return "claimed", "领取成功"
+    if any(token in normalized for token in ("已经领取", "已领取", "already claimed", "duplicate")):
+        return "duplicate_or_already_claimed", "已经领取过"
+    if status_code == 404 or any(token in normalized for token in ("不存在", "已过期", "expired", "unavailable")):
+        return "expired_or_unavailable", "CDKey 不存在或已过期"
+
+    return "claim_failed", _compact_summary(body or f"HTTP {status_code}")
 
 
 def should_attempt_claim(
@@ -90,5 +117,6 @@ __all__ = [
     "CDKeyClaimExecutor",
     "ClaimDecision",
     "ClaimTransport",
+    "classify_claim_response",
     "should_attempt_claim",
 ]
