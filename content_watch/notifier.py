@@ -139,6 +139,59 @@ def render_batch_payload(hits: Sequence[HitSummary]) -> NotifyPayload:
     )
 
 
+def render_cdkey_detection_payload(
+    *,
+    topic_title: str,
+    topic_url: str,
+    receive_url: str,
+    source_key: str,
+    found_at: str,
+    is_repeat: bool,
+) -> NotifyPayload:
+    title = _truncate_text(topic_title, _INSTANT_TITLE_LIMIT)
+    repeat_label = "再次发现" if is_repeat else "新发现"
+    body = (
+        f"🔑 CDKey {repeat_label}\n"
+        f"原帖: [{title}]({topic_url})\n"
+        f"领取链接: {receive_url}\n"
+        f"来源: {source_key}\n"
+        f"发现时间: {found_at}"
+    )
+    return NotifyPayload(
+        title=_truncate_text(f"[cdkey] {title}", _INSTANT_TITLE_LIMIT),
+        body=body,
+        url=receive_url,
+        source_key=source_key,
+        reasons=("cdkey_receive_link",),
+        is_batch=False,
+    )
+
+
+def render_cdkey_claim_payload(
+    *,
+    topic_title: str,
+    topic_url: str,
+    receive_url: str,
+    claim_status: str,
+    result_summary: str,
+) -> NotifyPayload:
+    title = _truncate_text(topic_title, _INSTANT_TITLE_LIMIT)
+    body = (
+        f"🔑 CDKey 领取结果\n"
+        f"状态: {claim_status}\n"
+        f"结果: {result_summary or '无详情'}\n"
+        f"领取链接: {receive_url}\n"
+        f"原帖: [{title}]({topic_url})"
+    )
+    return NotifyPayload(
+        title=_truncate_text(f"[cdkey] {claim_status}", _INSTANT_TITLE_LIMIT),
+        body=body,
+        url=receive_url,
+        reasons=(claim_status,),
+        is_batch=False,
+    )
+
+
 # ---------------------------------------------------------------------------
 # Channels
 # ---------------------------------------------------------------------------
@@ -749,5 +802,7 @@ __all__ = [
     "WecomAppChannel",
     "build_channels_from_settings",
     "render_batch_payload",
+    "render_cdkey_claim_payload",
+    "render_cdkey_detection_payload",
     "render_instant_payload",
 ]
