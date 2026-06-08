@@ -3,10 +3,12 @@
 ## Approval Status
 
 Live linux.do validation has not been approved in the conversation.
+An explicit approval prompt was sent, but no approval was granted.
 
 ## Result
 
 No live browser automation was run for this task.
+The task is completed in `guarded` mode without executing conditional live checks.
 
 ## Gated Checks
 
@@ -16,6 +18,8 @@ The following checks remain gated behind explicit user approval:
 - Persistent profile reuse.
 - Storage-state reuse for API scraper fallback behavior.
 - Headless or Xvfb behavior in the target Linux environment.
+
+If approval is granted later, open a new live-validation task rather than reusing this guarded completion record.
 
 ## Current Evidence
 

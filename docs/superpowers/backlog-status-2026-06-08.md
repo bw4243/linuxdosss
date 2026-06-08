@@ -11,11 +11,12 @@
 
 ## Active Future Work
 
-- `docs/superpowers/plans/2026-06-08-cloakbrowser-validation-hardening.md`: current browser-backend validation and hardening plan. Local test harness hardening, default-backend decision, and non-live import smoke coverage are implemented in Trellis task `06-08-cloakbrowser-validation-hardening`; live linux.do validation remains gated by explicit user approval.
+- No active Superpowers implementation plan remains after the guarded CloakBrowser validation-hardening closeout.
+- CloakBrowser live linux.do validation is a gated future task only if the user explicitly approves browser access to linux.do.
 
 ## Recommended Next Tasks
 
-1. Execute the CloakBrowser validation/hardening plan.
+1. If explicitly approved, create a new CloakBrowser live-validation task and run linux.do access/profile/storage/headless checks.
 2. If Watch quality becomes the priority, run false-reject research for short Codex/tool capability questions.
 3. Observe CDKey production behavior before adding new CDKey features.
 

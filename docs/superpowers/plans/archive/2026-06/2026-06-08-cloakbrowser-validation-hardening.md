@@ -159,11 +159,11 @@ Run a non-live check that imports `cloakbrowser_backend` without opening a brows
 - Create: `.trellis/tasks/<task>/research/cloakbrowser-live-validation.md` when executing this task.
 - Optional create: `scripts/spike_cloakbrowser_validate.py`
 
-- [ ] **Step 1: Ask for explicit approval before live access**
+- [x] **Step 1: Ask for explicit approval before live access**
 
 Live validation must be explicitly approved because it opens a browser and accesses linux.do.
 
-Status: pending user approval. The required prompt is recorded in `.trellis/tasks/06-08-cloakbrowser-validation-hardening/research/cloakbrowser-live-validation.md`.
+Status: approval was requested; no approval was granted. The guarded completion record is in `.trellis/tasks/06-08-cloakbrowser-validation-hardening/research/cloakbrowser-live-validation.md`.
 
 - [ ] **Step 2: Validate basic linux.do access**
 
@@ -177,17 +177,25 @@ Only after approval, record:
 - login button presence
 - error stack if failed
 
+Status: not executed because explicit approval was not granted. Open a new live-validation task if approval is granted later.
+
 - [ ] **Step 3: Validate persistent profile reuse**
 
 Only after approval, record whether the same profile can retain login state across launches.
+
+Status: not executed because explicit approval was not granted.
 
 - [ ] **Step 4: Validate storage-state reuse**
 
 Only after approval, record whether exported storage state can support API scraper fallback behavior.
 
+Status: not executed because explicit approval was not granted.
+
 - [ ] **Step 5: Validate headless/Xvfb behavior**
 
 Only after approval, record whether headless or Xvfb mode is usable in the target Linux environment.
+
+Status: not executed because explicit approval was not granted.
 
 ### Task 5: Final Decision
 
@@ -211,6 +219,8 @@ Document the exact fallback command:
 BROWSER_BACKEND=seleniumbase python linux_do_gui.py
 ```
 
-- [ ] **Step 3: Archive task when done**
+- [x] **Step 3: Archive task when done**
 
 Archive the Trellis task and leave no active runtime task.
+
+Status: archived after guarded completion.
