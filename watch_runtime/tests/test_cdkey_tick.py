@@ -477,6 +477,52 @@ async def test_cdkey_claim_tick_skips_recent_claim_failures_during_cooldown():
 
 
 @pytest.mark.asyncio
+async def test_cdkey_claim_tick_skips_manual_queue_failures_during_cooldown():
+    store = _ClaimStore()
+    store.settings["claim_failure_cooldown_minutes"] = 60
+    store.settings["claim_delay_seconds_min"] = 0
+    store.settings["claim_delay_seconds_max"] = 0
+    store.claim_detections = [
+        {
+            "id": 1,
+            "receive_url": "https://cdk.linux.do/receive/11111111-2222-3333-4444-555555555555",
+            "topic_title": "Manual",
+            "topic_url": "https://linux.do/t/1",
+            "claim_status": "claim_failed",
+            "claim_attempted_at": NOW - timedelta(minutes=10),
+        }
+    ]
+    cooldown_checks: list[tuple[int, datetime]] = []
+    claim_calls: list[int] = []
+
+    store.drain_cdkey_manual_claims = lambda limit=20: [1]
+    store.list_cdkey_detections = lambda limit=50, offset=0: []
+
+    def failed_within_cooldown(detection, *, now):
+        cooldown_checks.append((detection["id"], now))
+        return True
+
+    async def claim(detection):
+        claim_calls.append(detection["id"])
+        return "claimed", "领取成功"
+
+    store.cdkey_claim_failed_within_cooldown = failed_within_cooldown
+
+    await run_cdkey_claim_tick(
+        runtime={
+            "cdkey_claim_executor": SimpleNamespace(claim=claim),
+            "notifier": _FakeNotifier(),
+        },
+        store=store,
+        now=NOW,
+    )
+
+    assert cooldown_checks == [(1, NOW)]
+    assert claim_calls == []
+    assert store.claim_updates == []
+
+
+@pytest.mark.asyncio
 async def test_cdkey_claim_tick_stops_current_run_after_risk_control():
     store = _ClaimStore()
     store.settings["claim_delay_seconds_min"] = 0

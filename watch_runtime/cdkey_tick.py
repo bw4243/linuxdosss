@@ -89,6 +89,13 @@ async def run_cdkey_claim_tick(
         detection = store.get_cdkey_detection(detection_id)
         if detection is None:
             continue
+        if _claim_failed_within_cooldown(
+            store=store,
+            detection=detection,
+            now=anchor,
+            cooldown=failure_cooldown,
+        ):
+            continue
         decision = should_attempt_claim(
             settings=settings,
             detection=detection,
