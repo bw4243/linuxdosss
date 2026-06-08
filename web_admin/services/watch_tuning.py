@@ -250,7 +250,7 @@ class WatchTuningService:
     def generate_suggestions(self, rule_name: str) -> list[TuningSuggestion]:
         """Generate and persist tuning suggestions from labeled observations."""
         rows = self._labeled_observations(rule_name)
-        suggestions: list[TuningSuggestion] = []
+        suggestions: list[TuningSuggestion | None] = []
         for row in rows:
             if row["label"] != "relevant":
                 continue
@@ -307,7 +307,7 @@ class WatchTuningService:
         threshold = self._threshold_suggestion(rule_name, rows)
         if threshold is not None:
             suggestions.append(threshold)
-        return suggestions
+        return [suggestion for suggestion in suggestions if suggestion is not None]
 
     def _keyword_suggestions(
         self,
@@ -328,7 +328,7 @@ class WatchTuningService:
                 counts[token] += 1
                 evidence[token].append(int(row["id"]))
 
-        suggestions: list[TuningSuggestion] = []
+        suggestions: list[TuningSuggestion | None] = []
         for token, count in counts.items():
             if count < 2:
                 continue
@@ -345,14 +345,14 @@ class WatchTuningService:
                     support_count=count,
                 )
             )
-        return suggestions
+        return [suggestion for suggestion in suggestions if suggestion is not None]
 
     def _exclude_keyword_suggestions(
         self,
         rule_name: str,
         rows: list[sqlite3.Row],
     ) -> list[TuningSuggestion]:
-        suggestions: list[TuningSuggestion] = []
+        suggestions: list[TuningSuggestion | None] = []
         for row in rows:
             if row["label"] != "irrelevant" or row["stage"] != "enriched_hit":
                 continue
@@ -373,7 +373,7 @@ class WatchTuningService:
                     support_count=1,
                 )
             )
-        return suggestions
+        return [suggestion for suggestion in suggestions if suggestion is not None]
 
     def _threshold_suggestion(
         self,
@@ -445,7 +445,7 @@ class WatchTuningService:
         expected_benefit: str,
         potential_risk: str,
         support_count: int,
-    ) -> TuningSuggestion:
+    ) -> Optional[TuningSuggestion]:
         risk_level, can_apply, risk_reason = self.classify_risk(
             {
                 "suggestion_type": suggestion_type,
@@ -466,6 +466,17 @@ class WatchTuningService:
             ).fetchone()
             if existing is not None:
                 return self._row_to_suggestion(existing)
+            terminal = conn.execute(
+                """
+                SELECT id FROM watch_tuning_suggestions
+                 WHERE dedup_signature = ?
+                   AND status IN ('applied', 'rejected', 'rolled_back')
+                 LIMIT 1
+                """,
+                (dedup,),
+            ).fetchone()
+            if terminal is not None:
+                return None
             cursor = conn.execute(
                 """
                 INSERT INTO watch_tuning_suggestions

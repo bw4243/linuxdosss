@@ -273,6 +273,41 @@ class TestSuggestionGeneration:
         assert phrase.can_apply is False
         assert phrase.proposed_change["phrase"] in phrase.reason
 
+    def test_rejected_suggestion_is_not_regenerated_immediately(self, migrated_db):
+        from web_admin.services.watch_tuning import WatchTuningService
+
+        conn = sqlite3.connect(migrated_db)
+        _insert_eval_observation(
+            conn,
+            topic_id=111,
+            title="硬件原理图PCB直接可以一键生成嵌入式开发程序",
+            stage="unmatched_sample",
+            disposition="unmatched",
+            label="relevant",
+            rule_name=None,
+            rule_hash=None,
+        )
+        conn.commit()
+        conn.close()
+
+        service = WatchTuningService(migrated_db)
+        first = service.generate_suggestions("ai")
+        assert len(first) == 1
+
+        conn = sqlite3.connect(migrated_db)
+        conn.execute(
+            "UPDATE watch_tuning_suggestions SET status = 'rejected' WHERE id = ?",
+            (first[0].id,),
+        )
+        conn.commit()
+        conn.close()
+
+        second = service.generate_suggestions("ai")
+        pending = service.list_suggestions(rule_name="ai", status="pending")
+
+        assert second == []
+        assert pending == []
+
     def test_generates_low_risk_keyword_for_repeated_unmatched_entity(self, migrated_db):
         from web_admin.services.watch_tuning import WatchTuningService
 
