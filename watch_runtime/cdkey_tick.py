@@ -68,6 +68,13 @@ async def run_cdkey_claim_tick(
     if executor is None:
         logger.info("cdkey claim: executor unavailable; skipping")
         return
+    if (
+        not settings.get("enabled", False)
+        or settings.get("mode") != "auto_claim"
+        or not settings.get("risk_acknowledged", False)
+    ):
+        logger.info("cdkey claim: disabled by settings; skipping")
+        return
 
     sleep = runtime.get("cdkey_claim_sleep", asyncio.sleep)
     random_uniform = runtime.get("cdkey_claim_random_uniform", random.uniform)
@@ -76,10 +83,19 @@ async def run_cdkey_claim_tick(
     failure_cooldown = timedelta(
         minutes=int(settings.get("claim_failure_cooldown_minutes", 0) or 0)
     )
+    claimed_today = store.count_cdkey_claimed_today(now=anchor)
 
     for detection_id in store.drain_cdkey_manual_claims(limit=20):
         detection = store.get_cdkey_detection(detection_id)
         if detection is None:
+            continue
+        decision = should_attempt_claim(
+            settings=settings,
+            detection=detection,
+            claimed_today=claimed_today,
+            now=anchor,
+        )
+        if not decision.allowed:
             continue
         status, _summary = await _attempt_claim(
             runtime=runtime,
@@ -92,12 +108,13 @@ async def run_cdkey_claim_tick(
             delay_max=delay_max,
             source="manual",
         )
+        if status == "claimed":
+            claimed_today += 1
         if status == "blocked_by_risk_control":
             _record_risk_stop(store=store, detection=detection, now=anchor)
             logger.warning("cdkey claim: stopping current run after risk-control block")
             return
 
-    claimed_today = store.count_cdkey_claimed_today(now=anchor)
     for detection in store.list_cdkey_detections(limit=50, offset=0):
         if _claim_failed_within_cooldown(
             store=store,

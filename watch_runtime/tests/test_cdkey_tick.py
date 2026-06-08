@@ -518,19 +518,18 @@ async def test_cdkey_claim_tick_stops_current_run_after_risk_control():
 
 
 @pytest.mark.asyncio
-async def test_cdkey_claim_tick_claims_manual_queue_even_in_push_only_mode():
+async def test_cdkey_claim_tick_skips_manual_queue_in_push_only_mode():
     store = _ClaimStore()
     store.settings["mode"] = "push_only"
     store.settings["claim_delay_seconds_min"] = 0
     store.settings["claim_delay_seconds_max"] = 0
-    store.drain_cdkey_manual_claims = lambda limit=20: [1]
-    store.get_cdkey_detection = lambda detection_id: {
-        "id": detection_id,
-        "receive_url": "https://cdk.linux.do/receive/11111111-2222-3333-4444-555555555555",
-        "topic_title": "Manual",
-        "topic_url": "https://linux.do/t/1",
-        "claim_status": "not_attempted",
-    }
+    drain_calls: list[int] = []
+
+    def drain(limit=20):
+        drain_calls.append(limit)
+        return [1]
+
+    store.drain_cdkey_manual_claims = drain
     calls: list[int] = []
 
     async def claim(detection):
@@ -546,4 +545,6 @@ async def test_cdkey_claim_tick_claims_manual_queue_even_in_push_only_mode():
         now=NOW,
     )
 
-    assert calls == [1]
+    assert drain_calls == []
+    assert calls == []
+    assert store.claim_updates == []

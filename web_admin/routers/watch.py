@@ -487,12 +487,10 @@ def update_cdkey_settings(
     if mode is not None and mode not in {"push_only", "auto_claim"}:
         raise HTTPException(status_code=422, detail="mode must be push_only or auto_claim")
     if mode == "auto_claim" and payload.get("risk_acknowledged") is not True:
-        current = store.get_cdkey_settings()
-        if not current.get("risk_acknowledged", False):
-            raise HTTPException(
-                status_code=422,
-                detail="auto_claim requires risk_acknowledged=true",
-            )
+        raise HTTPException(
+            status_code=422,
+            detail="auto_claim requires risk_acknowledged=true",
+        )
     try:
         saved = store.save_cdkey_settings(payload)
         assembly.reload_runtime()

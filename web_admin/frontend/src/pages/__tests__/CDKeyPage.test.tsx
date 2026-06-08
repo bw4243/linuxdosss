@@ -167,20 +167,12 @@ describe('CDKeyPage', () => {
     ));
   });
 
-  it('queues a manual claim from history', async () => {
-    vi.mocked(api.post).mockResolvedValue({
-      id: 1,
-      status: 'queued',
-      detail: 'manual claim queued',
-    });
+  it('does not expose manual claim actions from history', async () => {
     renderPage();
 
     expect((await screen.findAllByText('分享 CDKey')).length).toBeGreaterThan(0);
-    await userEvent.click(screen.getByRole('button', { name: '领取' }));
-
-    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/watch/cdkey/1/claim'));
-    expect(showToast).toHaveBeenCalledWith('success', 'CDKey 领取已入队');
-    expect(api.get).toHaveBeenCalledWith('/watch/cdkey/history?limit=50');
+    expect(screen.queryByRole('button', { name: '领取' })).not.toBeInTheDocument();
+    expect(api.post).not.toHaveBeenCalled();
   });
 
   it('shows cooldown setting and disables completed claims', async () => {
@@ -245,7 +237,7 @@ describe('CDKeyPage', () => {
 
     expect(await screen.findByLabelText('失败冷却（分钟）')).toBeInTheDocument();
     expect(screen.getByText('已领取')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '领取' })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: '领取' })).not.toBeInTheDocument();
   });
 
   it('renders recent cdkey run counters', async () => {

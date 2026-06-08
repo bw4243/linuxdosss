@@ -1089,7 +1089,7 @@ class TestCDKeyAPI:
         assert "auto_claim requires risk_acknowledged=true" in resp.json()["detail"]
         store.save_cdkey_settings.assert_not_called()
 
-    def test_update_cdkey_settings_allows_auto_claim_with_current_risk_ack(
+    def test_update_cdkey_settings_rejects_auto_claim_without_submitted_risk_ack(
         self,
         client,
         operator_token,
@@ -1127,9 +1127,9 @@ class TestCDKeyAPI:
             json={"mode": "auto_claim"},
         )
 
-        assert resp.status_code == 200
-        assert resp.json()["mode"] == "auto_claim"
-        store.save_cdkey_settings.assert_called_once_with({"mode": "auto_claim"})
+        assert resp.status_code == 422
+        assert "auto_claim requires risk_acknowledged=true" in resp.json()["detail"]
+        store.save_cdkey_settings.assert_not_called()
 
     def test_update_cdkey_settings_allows_auto_claim_with_submitted_risk_ack(
         self,
