@@ -144,3 +144,7 @@ Migration 必须显式 `DROP UNIQUE` 老约束、`ADD UNIQUE` 新约束；rollba
 **Consequences**：
 * 好处：解锁团队协作；rule set fork / 共享。
 * 代价：改动面巨大；需要 2–3 周集中重构；migration 需要谨慎。
+
+## Closeout - 2026-06-08
+
+Archived as superseded by the current project scope. The current scope no longer includes web admin or permission-system expansion, so this workspace design is retained only as historical reference.

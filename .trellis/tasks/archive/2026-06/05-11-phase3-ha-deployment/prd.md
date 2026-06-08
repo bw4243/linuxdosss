@@ -122,3 +122,7 @@ MVP 先做：
 **Consequences**：
 * 好处：可多实例部署；运维可做滚动升级。
 * 代价：引入 psycopg3 依赖；SQL 需双版本维护；测试矩阵翻倍。
+
+## Closeout - 2026-06-08
+
+Archived as superseded by the current project scope. The current scope no longer includes web admin platform or HA deployment expansion, so this design is retained only as historical reference.

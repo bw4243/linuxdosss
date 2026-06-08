@@ -1,9 +1,9 @@
 {
-  "id": "phase3-ha-deployment",
-  "name": "phase3-ha-deployment",
-  "title": "Phase 3 item: ha-deployment",
+  "id": "phase3-multi-user-workspace",
+  "name": "phase3-multi-user-workspace",
+  "title": "Phase 3 item: multi-user-workspace",
   "description": "",
-  "status": "planning",
+  "status": "completed",
   "dev_type": null,
   "scope": null,
   "package": null,
@@ -11,7 +11,7 @@
   "creator": "bayer",
   "assignee": "bayer",
   "createdAt": "2026-05-11",
-  "completedAt": null,
+  "completedAt": "2026-06-08",
   "branch": null,
   "base_branch": "main",
   "worktree_path": null,
@@ -21,6 +21,6 @@
   "children": [],
   "parent": "05-11-watch-admin-phase3-longterm",
   "relatedFiles": [],
-  "notes": "",
+  "notes": "Archived as superseded by current architecture convergence; not implemented.",
   "meta": {}
 }

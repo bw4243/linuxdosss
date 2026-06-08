@@ -122,7 +122,11 @@ ha-deployment            —— 依赖以上所有数据模型冻结
 * [x] 每个子任务 `prd.md` 覆盖 Goal / 已知背景 / Requirements / 替代方案讨论 / 风险与回滚 / 测试 / Out of Scope。
 * [x] 顺序、依赖、波次已在本 PRD 中固定。
 * [x] 共性约束写进本 PRD，子任务 PRD 只引用不复述。
-* [ ] Wave D 启动前置门完成（multi-site anti-goal PR 合入；ha-deployment PRD 标注 HA=PG 必选；Wave A–C 数据模型冻结）。
+* [x] Wave D 启动前置门关闭：当前项目范围已收敛，不再推进 web admin / multi-site / permission-system / HA 平台路线。
+
+## Closeout - 2026-06-08
+
+This roadmap is archived as superseded. It is preserved as historical planning reference only; it is not active implementation work under the current single-site Linux.do automation scope.
 
 ## Out of Scope — 本规划任务
 

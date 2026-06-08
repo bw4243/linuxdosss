@@ -8,11 +8,13 @@
 - Watch keyword scoring accuracy Slice 1 is implemented/stale and covered by source-scope, eval, runtime, Web Admin, and frontend tests.
 - The latest Watch observation says not to start another precision-hardening implementation task without new repeated evidence.
 - No active Trellis task should point to completed CDKey or completed Watch precision plans.
+- Legacy Watch Admin Phase 3 platform tasks are superseded by the current architecture convergence and should not remain active.
 
 ## Active Future Work
 
 - No active Superpowers implementation plan remains after the guarded CloakBrowser validation-hardening closeout.
 - CloakBrowser live linux.do validation is a gated future task only if the user explicitly approves browser access to linux.do.
+- No Watch Admin Phase 3 workspace/HA/web-admin platform task should remain active.
 
 ## Recommended Next Tasks
 

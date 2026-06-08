@@ -3,7 +3,7 @@
   "name": "watch-admin-phase3-longterm",
   "title": "Watch Admin Phase 3 long-term roadmap",
   "description": "",
-  "status": "planning",
+  "status": "completed",
   "dev_type": null,
   "scope": null,
   "package": null,
@@ -11,7 +11,7 @@
   "creator": "bayer",
   "assignee": "bayer",
   "createdAt": "2026-05-11",
-  "completedAt": null,
+  "completedAt": "2026-06-08",
   "branch": null,
   "base_branch": "main",
   "worktree_path": null,
@@ -32,6 +32,6 @@
   ],
   "parent": null,
   "relatedFiles": [],
-  "notes": "",
+  "notes": "Archived as superseded by current architecture convergence; not implemented.",
   "meta": {}
 }
