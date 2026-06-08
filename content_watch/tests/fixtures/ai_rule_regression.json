@@ -294,6 +294,44 @@
         "reason": "real_scan_2026-06-07: LLM 已拒绝：GPT Plus 赠送，缺少深入 AI 主题",
         "expected_final_label": "irrelevant"
       }
+    ],
+    "low_signal_keyword_hits": [
+      {
+        "observation_id": null,
+        "title": "codex 手机验证",
+        "stage": "noop_hit",
+        "disposition": "hit",
+        "reason": "Codex keyword hit, but phone verification is account-access support and needs final-stage review.",
+        "expected_final_label": "review",
+        "low_signal_category": "login_verification"
+      },
+      {
+        "observation_id": null,
+        "title": "助力高考 500刀 GPT 5.5 速蹬",
+        "stage": "noop_hit",
+        "disposition": "hit",
+        "reason": "GPT keyword hit, but quota and speed-run phrasing is account-resource risk.",
+        "expected_final_label": "review",
+        "low_signal_category": "account_resource"
+      },
+      {
+        "observation_id": null,
+        "title": "请问现在有稳定好用的 gpt-image2中转API么，很需要哈哈",
+        "stage": "noop_hit",
+        "disposition": "hit",
+        "reason": "GPT image/API keyword hit, but relay procurement phrasing is low-signal without more context.",
+        "expected_final_label": "review",
+        "low_signal_category": "relay_api_access"
+      },
+      {
+        "observation_id": null,
+        "title": "来蹬！来蹬！AMD 9950X使劲蹬，gpt-5.5",
+        "stage": "noop_hit",
+        "disposition": "hit",
+        "reason": "GPT keyword hit, but speed-run account phrasing is low-signal.",
+        "expected_final_label": "review",
+        "low_signal_category": "account_resource"
+      }
     ]
   }
 }

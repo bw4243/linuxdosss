@@ -105,3 +105,28 @@ def test_llm_rejected_samples_are_documented_keyword_hits(
         score = _score_title(ai_rule, watch_settings, sample["title"])
         assert score.matched_rules, sample["title"]
         assert sample["expected_final_label"] == "irrelevant"
+
+
+def test_low_signal_keyword_hits_are_documented_for_final_review(
+    fixture_payload: dict[str, Any],
+    ai_rule: WatchRule,
+    watch_settings: WatchSettings,
+) -> None:
+    samples = _samples(fixture_payload, "low_signal_keyword_hits")
+    assert samples
+    invalid_labels: list[str] = []
+    misses: list[str] = []
+    missing_categories: list[str] = []
+
+    for sample in samples:
+        score = _score_title(ai_rule, watch_settings, sample["title"])
+        if not score.matched_rules:
+            misses.append(sample["title"])
+        if sample.get("expected_final_label") not in {"irrelevant", "review"}:
+            invalid_labels.append(sample["title"])
+        if not sample.get("low_signal_category"):
+            missing_categories.append(sample["title"])
+
+    assert misses == []
+    assert invalid_labels == []
+    assert missing_categories == []

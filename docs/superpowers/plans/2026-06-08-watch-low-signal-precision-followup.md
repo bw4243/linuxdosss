@@ -25,7 +25,7 @@
 - Modify: `content_watch/tests/test_ai_rule_regression.py`
 - Modify: `content_watch/tests/fixtures/ai_rule_regression.json`
 
-- [ ] **Step 1: Write the failing fixture test**
+- [x] **Step 1: Write the failing fixture test**
 
 Append this test to `content_watch/tests/test_ai_rule_regression.py`:
 
@@ -55,7 +55,7 @@ def test_low_signal_keyword_hits_are_documented_for_final_review(
     assert missing_categories == []
 ```
 
-- [ ] **Step 2: Run the fixture test and verify RED**
+- [x] **Step 2: Run the fixture test and verify RED**
 
 Run:
 
@@ -65,7 +65,7 @@ pytest content_watch/tests/test_ai_rule_regression.py::test_low_signal_keyword_h
 
 Expected: FAIL with `KeyError: 'low_signal_keyword_hits'`.
 
-- [ ] **Step 3: Add the fixture group**
+- [x] **Step 3: Add the fixture group**
 
 Add this group under `samples` in `content_watch/tests/fixtures/ai_rule_regression.json`:
 
@@ -110,7 +110,7 @@ Add this group under `samples` in `content_watch/tests/fixtures/ai_rule_regressi
 ]
 ```
 
-- [ ] **Step 4: Run fixture tests**
+- [x] **Step 4: Run fixture tests**
 
 Run:
 
@@ -120,7 +120,7 @@ pytest content_watch/tests/test_ai_rule_regression.py -q
 
 Expected: PASS.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add content_watch/tests/test_ai_rule_regression.py content_watch/tests/fixtures/ai_rule_regression.json
