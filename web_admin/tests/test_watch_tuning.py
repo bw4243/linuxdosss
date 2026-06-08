@@ -204,6 +204,40 @@ class TestRuleQualityMetrics:
         assert summary.candidate_to_hit_rate == pytest.approx(2 / 3)
         assert summary.llm_reject_rate == pytest.approx(1 / 3)
 
+    def test_quality_summary_can_limit_to_recent_feedback_window(self, migrated_db):
+        from web_admin.services.watch_tuning import WatchTuningService
+
+        conn = sqlite3.connect(migrated_db)
+        _insert_eval_observation(
+            conn,
+            topic_id=1001,
+            title="old irrelevant approved hit",
+            stage="enriched_hit",
+            disposition="hit",
+            label="irrelevant",
+            rule_name="ai",
+            rule_hash="old",
+        )
+        _insert_eval_observation(
+            conn,
+            topic_id=1002,
+            title="recent relevant approved hit",
+            stage="enriched_hit",
+            disposition="hit",
+            label="relevant",
+            rule_name="ai",
+            rule_hash="new",
+        )
+        conn.commit()
+        conn.close()
+
+        summary = WatchTuningService(migrated_db).quality_summary("ai", feedback_limit=1)
+
+        assert summary.feedback_total == 1
+        assert summary.approved_hits_relevant == 1
+        assert summary.approved_hits_irrelevant == 0
+        assert summary.approved_precision == 1.0
+
 
 class TestLowSignalTitleClassifier:
     def test_classifies_account_resource_titles(self):

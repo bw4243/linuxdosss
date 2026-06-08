@@ -165,9 +165,17 @@ class WatchTuningService:
         )
         return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
-    def quality_summary(self, rule_name: str) -> RuleQualitySummary:
+    def quality_summary(
+        self,
+        rule_name: str,
+        *,
+        feedback_limit: int | None = None,
+    ) -> RuleQualitySummary:
         """Compute feedback quality metrics for one watch rule."""
         rows = self._labeled_observations(rule_name)
+        if feedback_limit is not None:
+            limit = max(0, int(feedback_limit))
+            rows = rows[-limit:] if limit else []
         if not rows:
             return RuleQualitySummary(
                 rule_name=rule_name,

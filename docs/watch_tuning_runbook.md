@@ -79,6 +79,18 @@ without no-op validation and manual review. If `approved_precision` stays high
 but `llm_false_reject_count` rises, prefer LLM prompt tuning over keyword
 expansion.
 
+## Recent-Window Quality Check
+
+Use cumulative quality for long-term trend and a recent feedback window for
+release decisions after guardrail changes:
+
+```bash
+python3 -c "from dataclasses import asdict; from web_admin.services.watch_tuning import WatchTuningService; print(asdict(WatchTuningService('user_data/web_admin.db').quality_summary('ai', feedback_limit=30)))"
+```
+
+Do not treat cumulative precision as the only gate after old false positives
+have already been labeled. Recent-window precision is the release signal.
+
 ## Low-Signal No-Op Hit Review
 
 Before a real production push after no-op validation, review new hit titles for:
