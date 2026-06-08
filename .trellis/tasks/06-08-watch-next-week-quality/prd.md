@@ -90,3 +90,68 @@ Decision:
 
 - Real scan allowed: yes.
 - Reason: no-op `notify_count=0`, reviewed final-stage decisions are explainable, the no-op-discovered false reject was fixed and covered by tests, and the rate-limit loop was fixed by applying reply caps before enrichment fetch.
+
+## Real Observation Run
+
+Preconditions:
+
+- Suggestion queue before scan: `{'pending': 0, 'validated': 0}`.
+- Worktree before scan: clean.
+- DB backup: `user_data/backups/web_admin_before_real_scan_20260608_131105.db`.
+- Baseline IDs:
+  - `max_run_id=73`
+  - `max_hit_id=88`
+  - `max_observation_id=229`
+
+Run summary:
+
+- New run id: `74`
+- `fetched_count=30`
+- `hit_count=10`
+- `notify_count=4`
+- Run error: none.
+
+New hit status after labeling:
+
+- `codex使用` -> `notified/relevant`
+- `心累，我的gpt拒绝继续跑grok-reg` -> `skipped/irrelevant`
+- `any站的gemini使用` -> `notified/relevant`
+- `claude-sonnet-4-6 1m 逆向渠道` -> `skipped/irrelevant`
+- `暂时畅享无限gpt` -> `skipped/irrelevant`
+- `GPT说，男人失业两年后，平均离婚概率高达25%-40%` -> `skipped/irrelevant`
+- `【any 今天挂了吗】检测站也不上any了，干脆整个长期帖专门反馈互相确认any挂没挂吧` -> `skipped/irrelevant`
+- `codex token滞销了求速蹬` -> `skipped/irrelevant`
+- `kimi的模型能力怎么样？` -> `notified/relevant`
+- `vivgrid是啥？发现君の公益GPT模型来自vivgrid` -> `notified/relevant`
+
+Manual state correction:
+
+- Hit `94` and hit `95` were initially `pending` but labeled irrelevant, so they were marked `skipped` with `WatchStore.mark_hit_skipped(...)` to prevent later batch notification.
+
+Post-label cumulative metrics:
+
+- `feedback_total=152`
+- `approved_precision=0.8055555555555556`
+- `approved_hits_relevant=29`
+- `approved_hits_irrelevant=7`
+- `llm_false_reject_count=5`
+- `unmatched_relevant_count=23`
+- `candidate_to_hit_rate=0.6545454545454545`
+- `llm_reject_rate=0.32727272727272727`
+
+Post-label recent-window metrics (`feedback_limit=30`):
+
+- `feedback_total=30`
+- `approved_precision=0.5833333333333334`
+- `approved_hits_relevant=7`
+- `approved_hits_irrelevant=5`
+- `llm_false_reject_count=3`
+- `unmatched_relevant_count=0`
+- `candidate_to_hit_rate=0.48`
+- `llm_reject_rate=0.52`
+
+Decision:
+
+- Do not add keywords.
+- Fixture sync is required for the durable low-signal false positives and the relevant model/tool positives from this run.
+- Follow-up rule work should tighten final-stage approval for social-hook GPT titles and long-running service-status threads before any additional real scans.
