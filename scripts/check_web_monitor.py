@@ -44,6 +44,8 @@ def build_commands(python_executable: str) -> list[CommandSpec]:
                 "-q",
             ]
         ),
+        CommandSpec([python_executable, "-m", "pytest", "watch_runtime/tests/test_ticks.py", "-q"]),
+        CommandSpec([python_executable, "-m", "pytest", "content_watch/tests/test_store.py", "-q"]),
         CommandSpec([python_executable, "-m", "pytest", "content_watch/tests", "-q"]),
         CommandSpec([python_executable, "-m", "pytest", "watch_runtime/tests", "-q"]),
         CommandSpec(
