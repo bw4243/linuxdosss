@@ -259,3 +259,36 @@ Completed requirements planning for Vite+React+TypeScript web admin UI. PRD cove
 ### Next Steps
 
 - None - task complete
+
+
+## Session 8: Watch final-stage low-signal semantic guardrail
+
+**Date**: 2026-06-08
+**Task**: Watch final-stage low-signal semantic guardrail
+**Branch**: `cloakBrowser`
+
+### Summary
+
+Added semantic final-stage low-signal guardrails for account-resource/login-verification watch hits, positive-control tests for Team and relay-risk discussions, no-op validation, and backend spec guidance.
+
+### Main Changes
+
+(Add details)
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `9c5c374` | (see git log) |
+
+### Testing
+
+- [OK] (Add test results)
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- None - task complete

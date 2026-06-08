@@ -8,8 +8,8 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-1.md`
-- **Total Sessions**: 7
-- **Last Active**: 2026-05-14
+- **Total Sessions**: 8
+- **Last Active**: 2026-06-08
 <!-- @@@/auto:current-status -->
 
 ---
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-1.md` | ~261 | Active |
+| `journal-1.md` | ~294 | Active |
 <!-- @@@/auto:active-documents -->
 
 ---
@@ -29,6 +29,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 8 | 2026-06-08 | Watch final-stage low-signal semantic guardrail | `9c5c374` | `cloakBrowser` |
 | 7 | 2026-05-14 | Web Admin UI 全栈实现 (UI-1 到 UI-6) | `ede39e5`, `f3e0973`, `13d4864`, `a8e525b`, `f6effc9`, `9bcd2a7`, `d5a27d5`, `99fd56c`, `24386f0`, `5f4f291`, `1be269f`, `99f4b93`, `5b63564`, `e8b519b`, `1712eee` | `main` |
 | 6 | 2026-05-13 | Web Admin UI requirements PRD | `decc043` | `main` |
 | 5 | 2026-05-13 | A/B experiment admin observability: full implementation | `7639fcf`, `0f7165c` | `main` |
