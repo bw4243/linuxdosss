@@ -37,3 +37,16 @@ export interface CDKeyHistoryResponse {
   offset: number;
   limit: number;
 }
+
+export interface CDKeyRun {
+  run_at: string;
+  task_key: string;
+  source_key: string;
+  collector: string;
+  fetched_count: number;
+  candidate_count: number;
+  detected_count: number;
+  pushed_count: number;
+  claimed_count: number;
+  error: string | null;
+}

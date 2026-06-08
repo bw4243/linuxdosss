@@ -3,7 +3,7 @@ import { api, ApiRequestError } from '../api/client';
 import { useAuth } from '../auth/AuthProvider';
 import { isOperator } from '../auth/roles';
 import { useToast } from '../components/Toast';
-import type { CDKeyDetection, CDKeyHistoryResponse, CDKeySettings } from '../types/cdkey';
+import type { CDKeyDetection, CDKeyHistoryResponse, CDKeyRun, CDKeySettings } from '../types/cdkey';
 
 function formatTime(value: string | null | undefined): string {
   if (!value) return '--';
@@ -44,6 +44,7 @@ export function CDKeyPage() {
 
   const [settings, setSettings] = useState<CDKeySettings | null>(null);
   const [history, setHistory] = useState<CDKeyDetection[]>([]);
+  const [runs, setRuns] = useState<CDKeyRun[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [claimingId, setClaimingId] = useState<number | null>(null);
@@ -51,12 +52,14 @@ export function CDKeyPage() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [settingsResp, historyResp] = await Promise.all([
+      const [settingsResp, historyResp, runsResp] = await Promise.all([
         api.get<CDKeySettings>('/watch/cdkey/settings'),
         api.get<CDKeyHistoryResponse>('/watch/cdkey/history?limit=50'),
+        api.get<CDKeyRun[]>('/watch/cdkey/runs'),
       ]);
       setSettings(settingsResp);
       setHistory(historyResp.items);
+      setRuns(runsResp);
     } catch (err) {
       showToast('error', '加载 CDKey 监控失败', {
         detail: err instanceof ApiRequestError ? err.detail : undefined,
@@ -120,6 +123,8 @@ export function CDKeyPage() {
     );
   }
 
+  const recentClaimed = runs.reduce((total, run) => total + run.claimed_count, 0);
+
   return (
     <div className="page">
       <div className="page-header">
@@ -156,6 +161,10 @@ export function CDKeyPage() {
           <div className="status-detail__row">
             <span className="status-detail__label">历史命中</span>
             <span>{history.length} 条</span>
+          </div>
+          <div className="status-detail__row">
+            <span className="status-detail__label">最近领取</span>
+            <span>{recentClaimed} 次</span>
           </div>
         </div>
       </div>

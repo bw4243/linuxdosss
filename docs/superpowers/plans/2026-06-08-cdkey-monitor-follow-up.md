@@ -1482,7 +1482,7 @@ git commit -m "feat(web-admin): expose cdkey run history"
 - Modify: `web_admin/frontend/src/pages/CDKeyPage.tsx`
 - Modify: `web_admin/frontend/src/pages/__tests__/CDKeyPage.test.tsx`
 
-- [ ] **Step 1: Write failing UI run counter test**
+- [x] **Step 1: Write failing UI run counter test**
 
 Append to `web_admin/frontend/src/pages/__tests__/CDKeyPage.test.tsx`:
 
@@ -1530,7 +1530,7 @@ it('renders recent cdkey run counters', async () => {
 });
 ```
 
-- [ ] **Step 2: Run UI test and verify red**
+- [x] **Step 2: Run UI test and verify red**
 
 Run:
 
@@ -1541,7 +1541,7 @@ npm test -- CDKeyPage.test.tsx
 
 Expected: FAIL because `/watch/cdkey/runs` is not loaded.
 
-- [ ] **Step 3: Implement UI run loading**
+- [x] **Step 3: Implement UI run loading**
 
 Add to `web_admin/frontend/src/types/cdkey.ts`:
 
@@ -1588,7 +1588,7 @@ Add a status row:
 </div>
 ```
 
-- [ ] **Step 4: Run UI tests and verify green**
+- [x] **Step 4: Run UI tests and verify green**
 
 Run:
 
@@ -1599,7 +1599,7 @@ npm test -- CDKeyPage.test.tsx
 
 Expected: PASS.
 
-- [ ] **Step 5: Commit observability UI**
+- [x] **Step 5: Commit observability UI**
 
 Run:
 

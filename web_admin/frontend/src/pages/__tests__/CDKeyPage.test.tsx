@@ -74,6 +74,9 @@ describe('CDKeyPage', () => {
           limit: 50,
         });
       }
+      if (url === '/watch/cdkey/runs') {
+        return Promise.resolve([]);
+      }
       return Promise.reject(new Error(`unexpected ${url}`));
     });
   });
@@ -145,6 +148,9 @@ describe('CDKeyPage', () => {
           risk_acknowledged: true,
         });
       }
+      if (url === '/watch/cdkey/runs') {
+        return Promise.resolve([]);
+      }
       return Promise.resolve({
         items: [{
           id: 1,
@@ -174,5 +180,47 @@ describe('CDKeyPage', () => {
     expect(await screen.findByLabelText('失败冷却（分钟）')).toBeInTheDocument();
     expect(screen.getByText('已领取')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '领取' })).toBeDisabled();
+  });
+
+  it('renders recent cdkey run counters', async () => {
+    vi.mocked(api.get).mockImplementation((url: string) => {
+      if (url === '/watch/cdkey/settings') {
+        return Promise.resolve({
+          enabled: true,
+          sources: 'latest',
+          scan_interval_minutes: 2,
+          mode: 'auto_claim',
+          claim_delay_seconds_min: 3,
+          claim_delay_seconds_max: 9,
+          claim_failure_cooldown_minutes: 60,
+          daily_claim_limit: 5,
+          dedup_cooldown_hours: 24,
+          risk_acknowledged: true,
+        });
+      }
+      if (url.startsWith('/watch/cdkey/history')) {
+        return Promise.resolve({ items: [], offset: 0, limit: 50 });
+      }
+      if (url === '/watch/cdkey/runs') {
+        return Promise.resolve([{
+          run_at: '2026-06-08T10:00:00+00:00',
+          task_key: 'cdkey::latest',
+          source_key: 'latest',
+          collector: 'api',
+          fetched_count: 5,
+          candidate_count: 2,
+          detected_count: 1,
+          pushed_count: 1,
+          claimed_count: 1,
+          error: null,
+        }]);
+      }
+      return Promise.reject(new Error(`unexpected ${url}`));
+    });
+
+    renderPage();
+
+    expect(await screen.findByText('最近领取')).toBeInTheDocument();
+    expect(screen.getByText('1 次')).toBeInTheDocument();
   });
 });
