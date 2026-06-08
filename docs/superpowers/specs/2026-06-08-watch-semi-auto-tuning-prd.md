@@ -629,6 +629,15 @@ Low-signal precision follow-up:
 - Added fixture coverage for low-signal keyword hits.
 - Added deterministic low-signal title classification.
 - Suppressed durable tuning suggestions from account-resource evidence.
+- Post-implementation no-op scan result:
+  - `fetched_count=30`
+  - `hit_count=7`
+  - `llm_rejected_count=0`
+  - `notify_count=0`
+- Refined the classifier after no-op evidence:
+  - `KYC` / `跳验证` is login-verification low-signal evidence.
+  - Generic `API` alone is not low-signal; relay/procurement context such as
+    `中转`, `反代`, or `公益站` is required.
 
 ## Implementation Decisions
 

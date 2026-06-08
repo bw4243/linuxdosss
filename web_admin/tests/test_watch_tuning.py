@@ -223,6 +223,14 @@ class TestLowSignalTitleClassifier:
         assert result.is_low_signal is True
         assert result.category == "login_verification"
 
+    def test_classifies_kyc_verification_bypass_titles(self):
+        from web_admin.services.watch_tuning import classify_low_signal_title
+
+        result = classify_low_signal_title("测试帮佬们过一下claude的KYC，跳验证了的看过来")
+
+        assert result.is_low_signal is True
+        assert result.category == "login_verification"
+
     def test_classifies_relay_api_access_titles(self):
         from web_admin.services.watch_tuning import classify_low_signal_title
 
@@ -235,6 +243,14 @@ class TestLowSignalTitleClassifier:
         from web_admin.services.watch_tuning import classify_low_signal_title
 
         result = classify_low_signal_title("连续扩散语言模型 Continuous DLM 来了吗")
+
+        assert result.is_low_signal is False
+        assert result.category is None
+
+    def test_does_not_classify_api_plugin_market_as_relay_access(self):
+        from web_admin.services.watch_tuning import classify_low_signal_title
+
+        result = classify_low_signal_title("Codex++ 修复 API插件市场不全")
 
         assert result.is_low_signal is False
         assert result.category is None

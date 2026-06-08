@@ -41,7 +41,7 @@ class LowSignalTitleClassification:
 _LOW_SIGNAL_TERMS: tuple[tuple[str, tuple[str, ...]], ...] = (
     (
         "login_verification",
-        ("手机号验证", "手机验证", "验证教程", "跳过验证"),
+        ("手机号验证", "手机验证", "验证教程", "跳过验证", "跳验证", "kyc"),
     ),
     (
         "account_resource",
@@ -53,7 +53,7 @@ _LOW_SIGNAL_TERMS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ),
     (
         "relay_api_access",
-        ("中转", "反代", "公益站", "api"),
+        ("中转", "反代", "公益站"),
     ),
 )
 

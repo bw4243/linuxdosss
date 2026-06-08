@@ -86,7 +86,7 @@ Before a real production push after no-op validation, review new hit titles for:
 - account/resource access: `team`, `plus`, `sso`, `账号`, `号池`, `子号`, `额度`, `速蹬`, `猛蹬`
 - login and verification: `手机号验证`, `验证教程`, `跳过验证`
 - payment/subscription: `订阅`, `扣款`, `退款`, `礼品卡`, `支付`
-- relay/API procurement: `中转`, `反代`, `公益站`, generic `API`
+- relay/API procurement: `中转`, `反代`, `公益站`, `API获取`, relay-style `中转API`
 
 Treat these as evidence requiring final-stage review. Do not add broad keywords
 or apply phrase suggestions from these titles unless repeated non-account
