@@ -130,3 +130,16 @@ def test_low_signal_keyword_hits_are_documented_for_final_review(
     assert misses == []
     assert invalid_labels == []
     assert missing_categories == []
+
+
+def test_low_signal_keyword_hits_include_kyc_verification_bypass(
+    fixture_payload: dict[str, Any],
+) -> None:
+    samples = _samples(fixture_payload, "low_signal_keyword_hits")
+
+    assert any(
+        sample.get("low_signal_category") == "login_verification"
+        and "KYC" in sample["title"]
+        and "跳验证" in sample["title"]
+        for sample in samples
+    )

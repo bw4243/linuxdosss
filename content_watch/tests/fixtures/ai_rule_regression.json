@@ -307,6 +307,15 @@
       },
       {
         "observation_id": null,
+        "title": "测试帮佬们过一下claude的KYC，跳验证了的看过来",
+        "stage": "noop_hit",
+        "disposition": "hit",
+        "reason": "Claude keyword hit, but KYC and verification-bypass phrasing is account-access support and needs final-stage review.",
+        "expected_final_label": "review",
+        "low_signal_category": "login_verification"
+      },
+      {
+        "observation_id": null,
         "title": "助力高考 500刀 GPT 5.5 速蹬",
         "stage": "noop_hit",
         "disposition": "hit",

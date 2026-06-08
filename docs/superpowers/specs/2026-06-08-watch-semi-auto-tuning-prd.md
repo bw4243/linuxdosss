@@ -639,6 +639,24 @@ Low-signal precision follow-up:
   - Generic `API` alone is not low-signal; relay/procurement context such as
     `中转`, `反代`, or `公益站` is required.
 
+Manual labels for the 7 post-implementation no-op hits:
+
+- `codex使用问题`: relevant. Codex usage/support topic.
+- `gpt聊天记录混乱`: relevant. GPT product usage topic.
+- `测试帮佬们过一下claude的KYC，跳验证了的看过来`: review,
+  `login_verification`. Claude keyword hit, but KYC/verification-bypass content
+  should require final-stage review.
+- `现在的seedance2.0的市场行情怎么样？`: relevant. AI video-generation product
+  market topic.
+- `【灌水】研发AI应用大赛`: relevant. AI application development topic, low
+  urgency but within scope.
+- `gpt-再来，助力早八`: review. GPT keyword hit with ambiguous low-context
+  "助力" phrasing; do not derive tuning suggestions from it without repeated
+  evidence.
+- `【1.2.0】Codex++ | 增强你的Codex！支持：删除、导出、移动会话 +修复 API插件市场不全、Fast + 会话同步 + 调整UI上下文！`:
+  relevant. Codex tool/plugin update; generic `API` in this title is not relay
+  procurement.
+
 ## Implementation Decisions
 
 1. Suggestions should be persisted. A persisted suggestion ID is required for
