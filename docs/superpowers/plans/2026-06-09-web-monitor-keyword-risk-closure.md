@@ -70,7 +70,7 @@ Out of scope:
 - Modify: `.trellis/tasks/06-09-web-monitor-keyword-risk-closure/implement.jsonl`
 - Modify: `.trellis/tasks/06-09-web-monitor-keyword-risk-closure/check.jsonl`
 
-- [ ] **Step 1: Create and start the Trellis task**
+- [x] **Step 1: Create and start the Trellis task**
 
 Run:
 
@@ -85,7 +85,7 @@ Expected:
 .trellis/tasks/06-09-web-monitor-keyword-risk-closure
 ```
 
-- [ ] **Step 2: Write the task PRD**
+- [x] **Step 2: Write the task PRD**
 
 Create `.trellis/tasks/06-09-web-monitor-keyword-risk-closure/prd.md`:
 
@@ -129,7 +129,7 @@ Out of scope:
 - `python3 scripts/check_web_monitor.py` passes.
 ```
 
-- [ ] **Step 3: Add Trellis context**
+- [x] **Step 3: Add Trellis context**
 
 Run:
 
@@ -142,7 +142,7 @@ python3 ./.trellis/scripts/task.py add-context 06-09-web-monitor-keyword-risk-cl
 
 Expected: each command prints an added-file message.
 
-- [ ] **Step 4: Validate and commit task setup**
+- [x] **Step 4: Validate and commit task setup**
 
 Run:
 
@@ -161,7 +161,7 @@ Expected: validation and commit succeed.
 - Modify: `content_watch/store.py`
 - Modify: `web_admin/tests/test_watch_api.py`
 
-- [ ] **Step 1: Write failing store tests**
+- [x] **Step 1: Write failing store tests**
 
 Add tests showing that after `upsert_rule()` changes a rule hash:
 
@@ -195,7 +195,7 @@ def test_recent_hits_survive_rule_hash_change(self) -> None:
 
 Add sibling tests for `get_hit_detail()`, `list_recent_hit_titles()`, and `list_rule_summaries()` using the same original/update rule pattern.
 
-- [ ] **Step 2: Run store tests to verify RED**
+- [x] **Step 2: Run store tests to verify RED**
 
 Run:
 
@@ -205,7 +205,7 @@ pytest content_watch/tests/test_store.py::TestStoreHits::test_recent_hits_surviv
 
 Expected: at least one test fails because current joins only use the current `watch_rules.rule_hash`.
 
-- [ ] **Step 3: Implement historical rule-hash resolution**
+- [x] **Step 3: Implement historical rule-hash resolution**
 
 In `content_watch/store.py`, add helpers near the rule methods:
 
@@ -255,7 +255,7 @@ def _rule_hashes_for_name(self, rule_name: str) -> tuple[str, ...]:
 
 Then update `list_recent_hits_with_details()`, `count_hits()`, `get_hit_detail()`, `list_recent_hit_titles()`, and `list_rule_summaries()` to avoid current-hash-only inner joins and to resolve names from these helpers.
 
-- [ ] **Step 4: Run store tests to verify GREEN**
+- [x] **Step 4: Run store tests to verify GREEN**
 
 Run:
 
@@ -265,11 +265,11 @@ pytest content_watch/tests/test_store.py::TestStoreHits content_watch/tests/test
 
 Expected: selected store tests pass.
 
-- [ ] **Step 5: Add API coverage**
+- [x] **Step 5: Add API coverage**
 
 Add or update `web_admin/tests/test_watch_api.py::TestListHits` so the mocked store response includes an old-hit row with `rule_name="rule-1"` and the API returns it unchanged. This locks the API contract while the store test proves real persistence behavior.
 
-- [ ] **Step 6: Run API coverage**
+- [x] **Step 6: Run API coverage**
 
 Run:
 
@@ -279,7 +279,7 @@ pytest web_admin/tests/test_watch_api.py::TestListHits -q
 
 Expected: list-hit API tests pass.
 
-- [ ] **Step 7: Commit**
+- [x] **Step 7: Commit**
 
 Run:
 
@@ -296,7 +296,7 @@ Expected: commit succeeds.
 - Modify: `watch_runtime/tests/test_ticks.py`
 - Modify: `watch_runtime/ticks.py`
 
-- [ ] **Step 1: Write failing runtime tests**
+- [x] **Step 1: Write failing runtime tests**
 
 Add tests for:
 
@@ -306,7 +306,7 @@ Add tests for:
 
 The same-topic test should use a semantic judge stub that returns different verdicts per rule call. The notify-channel test should use a push strategy stub with `dispatch_one(..., notify_channels=())` and assert the received tuple equals the rule's configured channels.
 
-- [ ] **Step 2: Run runtime tests to verify RED**
+- [x] **Step 2: Run runtime tests to verify RED**
 
 Run:
 
@@ -316,7 +316,7 @@ pytest watch_runtime/tests/test_ticks.py::test_run_scan_tick_pure_llm_first_rule
 
 Expected: at least the per-rule verdict or notify-channel test fails against current runtime behavior.
 
-- [ ] **Step 3: Implement per-rule runtime behavior**
+- [x] **Step 3: Implement per-rule runtime behavior**
 
 In `watch_runtime/ticks.py`:
 
@@ -326,7 +326,7 @@ In `watch_runtime/ticks.py`:
 - pass `notify_channels=verdict.rule.notify_channels` to `runtime["push_strategy"].dispatch_one(...)`;
 - store LLM-first verdicts using the same `(topic_id, rule_hash)` key.
 
-- [ ] **Step 4: Run runtime tests to verify GREEN**
+- [x] **Step 4: Run runtime tests to verify GREEN**
 
 Run:
 
@@ -336,7 +336,7 @@ pytest watch_runtime/tests/test_ticks.py -q
 
 Expected: runtime tick tests pass.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 Run:
 
@@ -353,7 +353,7 @@ Expected: commit succeeds.
 - Modify: `tests/test_check_web_monitor.py`
 - Modify: `scripts/check_web_monitor.py`
 
-- [ ] **Step 1: Write failing command test**
+- [x] **Step 1: Write failing command test**
 
 Update `tests/test_check_web_monitor.py` so `build_commands("python3")` includes focused keyword risk commands:
 
@@ -362,7 +362,7 @@ CommandSpec(["python3", "-m", "pytest", "watch_runtime/tests/test_ticks.py", "-q
 CommandSpec(["python3", "-m", "pytest", "content_watch/tests/test_store.py", "-q"]),
 ```
 
-- [ ] **Step 2: Run test to verify RED**
+- [x] **Step 2: Run test to verify RED**
 
 Run:
 
@@ -372,11 +372,11 @@ pytest tests/test_check_web_monitor.py -q
 
 Expected: fails until the command list includes the new focused checks.
 
-- [ ] **Step 3: Update regression command**
+- [x] **Step 3: Update regression command**
 
 Add the two commands to `scripts/check_web_monitor.py` near the existing watch runtime and content watch commands. Keep the frontend CDKey command and existing CDKey checks.
 
-- [ ] **Step 4: Run test to verify GREEN**
+- [x] **Step 4: Run test to verify GREEN**
 
 Run:
 
@@ -386,7 +386,7 @@ pytest tests/test_check_web_monitor.py -q
 
 Expected: test passes.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 Run:
 
@@ -403,7 +403,7 @@ Expected: commit succeeds.
 - Create: `.trellis/tasks/06-09-web-monitor-keyword-risk-closure/research/verification.md`
 - Modify: `docs/superpowers/plans/2026-06-09-web-monitor-keyword-risk-closure.md`
 
-- [ ] **Step 1: Run focused tests**
+- [x] **Step 1: Run focused tests**
 
 Run:
 
@@ -414,7 +414,7 @@ pytest web_admin/tests/test_watch_api.py web_admin/tests/test_settings_api.py -q
 
 Expected: all selected tests pass.
 
-- [ ] **Step 2: Run full focused regression**
+- [x] **Step 2: Run full focused regression**
 
 Run:
 
@@ -424,7 +424,7 @@ python3 scripts/check_web_monitor.py
 
 Expected: all command groups pass.
 
-- [ ] **Step 3: Dispatch check/review subagent**
+- [x] **Step 3: Dispatch check/review subagent**
 
 Ask a check/review subagent to verify:
 
@@ -437,11 +437,11 @@ Ask a check/review subagent to verify:
 
 Expected: no Critical or Important findings.
 
-- [ ] **Step 4: Write verification report**
+- [x] **Step 4: Write verification report**
 
 Create `.trellis/tasks/06-09-web-monitor-keyword-risk-closure/research/verification.md` with commands, results, review findings, and acceptance evidence.
 
-- [ ] **Step 5: Validate task and scan**
+- [x] **Step 5: Validate task and scan**
 
 Run:
 
@@ -457,7 +457,7 @@ Expected:
 - `rg` returns no matches.
 - `git diff --check` returns no output.
 
-- [ ] **Step 6: Mark plan checklist complete and commit verification**
+- [x] **Step 6: Mark plan checklist complete and commit verification**
 
 Change every actual task checklist item in this plan from `- [ ]` to `- [x]`, leaving the header's syntax example unchanged.
 
@@ -470,7 +470,7 @@ git commit -m "docs(task): verify keyword risk closure"
 
 Expected: commit succeeds.
 
-- [ ] **Step 7: Archive task**
+- [x] **Step 7: Archive task**
 
 Run:
 
