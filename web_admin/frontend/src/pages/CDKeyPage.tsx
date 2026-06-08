@@ -159,6 +159,10 @@ export function CDKeyPage() {
             <span>{settings.scan_interval_minutes} 分钟</span>
           </div>
           <div className="status-detail__row">
+            <span className="status-detail__label">实际扫描下限</span>
+            <span>{settings.effective_min_interval_minutes} 分钟</span>
+          </div>
+          <div className="status-detail__row">
             <span className="status-detail__label">历史命中</span>
             <span>{history.length} 条</span>
           </div>
@@ -204,6 +208,7 @@ export function CDKeyPage() {
                 disabled={!canEdit}
                 onChange={(e) => updateNumber('scan_interval_minutes', e.target.value)}
               />
+              <span className="form-help">{settings.cadence_note}</span>
             </div>
             <div className="form-group">
               <label className="form-label" htmlFor="cdkey-mode">模式</label>

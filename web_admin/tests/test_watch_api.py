@@ -972,6 +972,11 @@ class TestCDKeyAPI:
 
         assert resp.status_code == 200
         assert resp.json()["mode"] == "push_only"
+        assert resp.json()["configured_interval_minutes"] == 2
+        assert resp.json()["global_scan_interval_minutes"] == 10
+        assert resp.json()["effective_min_interval_minutes"] == 10
+        assert resp.json()["bounded_by_global_scan"] is True
+        assert "全局 watch 扫描周期" in resp.json()["cadence_note"]
         store.get_cdkey_settings.assert_called_once()
 
     def test_update_cdkey_settings_as_operator(self, client, operator_token, mock_assembly):

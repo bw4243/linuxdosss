@@ -46,6 +46,11 @@ describe('CDKeyPage', () => {
           daily_claim_limit: 5,
           dedup_cooldown_hours: 24,
           risk_acknowledged: false,
+          configured_interval_minutes: 2,
+          global_scan_interval_minutes: 10,
+          effective_min_interval_minutes: 10,
+          bounded_by_global_scan: true,
+          cadence_note: 'CDKey 配置周期为 2 分钟，但当前由全局 watch 扫描周期 10 分钟触发，因此实际最短约 10 分钟。',
         });
       }
       if (url.startsWith('/watch/cdkey/history')) {
@@ -89,6 +94,7 @@ describe('CDKeyPage', () => {
     expect(screen.getAllByText('只推送').length).toBeGreaterThan(0);
     expect(screen.getByText('已推送')).toBeInTheDocument();
     expect(screen.getByText('我理解自动领取会产生站点侧动作')).toBeInTheDocument();
+    expect(screen.getByText(/实际最短约 10 分钟/)).toBeInTheDocument();
   });
 
   it('saves edited settings', async () => {
@@ -103,6 +109,11 @@ describe('CDKeyPage', () => {
       daily_claim_limit: 5,
       dedup_cooldown_hours: 24,
       risk_acknowledged: false,
+      configured_interval_minutes: 1,
+      global_scan_interval_minutes: 10,
+      effective_min_interval_minutes: 10,
+      bounded_by_global_scan: true,
+      cadence_note: 'CDKey 配置周期为 1 分钟，但当前由全局 watch 扫描周期 10 分钟触发，因此实际最短约 10 分钟。',
     });
     renderPage();
 
@@ -146,6 +157,11 @@ describe('CDKeyPage', () => {
           daily_claim_limit: 5,
           dedup_cooldown_hours: 24,
           risk_acknowledged: true,
+          configured_interval_minutes: 2,
+          global_scan_interval_minutes: 10,
+          effective_min_interval_minutes: 10,
+          bounded_by_global_scan: true,
+          cadence_note: 'CDKey 配置周期为 2 分钟，但当前由全局 watch 扫描周期 10 分钟触发，因此实际最短约 10 分钟。',
         });
       }
       if (url === '/watch/cdkey/runs') {
@@ -196,6 +212,11 @@ describe('CDKeyPage', () => {
           daily_claim_limit: 5,
           dedup_cooldown_hours: 24,
           risk_acknowledged: true,
+          configured_interval_minutes: 2,
+          global_scan_interval_minutes: 10,
+          effective_min_interval_minutes: 10,
+          bounded_by_global_scan: true,
+          cadence_note: 'CDKey 配置周期为 2 分钟，但当前由全局 watch 扫描周期 10 分钟触发，因此实际最短约 10 分钟。',
         });
       }
       if (url.startsWith('/watch/cdkey/history')) {

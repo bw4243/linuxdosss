@@ -263,6 +263,11 @@ class CDKeySettingsResponse(BaseModel):
     daily_claim_limit: int
     dedup_cooldown_hours: int
     risk_acknowledged: bool
+    configured_interval_minutes: int
+    global_scan_interval_minutes: int
+    effective_min_interval_minutes: int
+    bounded_by_global_scan: bool
+    cadence_note: str
 
 
 class CDKeySettingsUpdate(BaseModel):
@@ -426,10 +431,27 @@ _admin_dep = require_role(Role.admin)
 # --- CDKey monitor ---
 
 
+def _with_cdkey_cadence(assembly, settings: dict) -> dict:
+    try:
+        profile = assembly.schedule_load()
+        global_scan = profile.schedule.scan_interval_minutes
+    except Exception:  # noqa: BLE001 - keep settings readable if profile is unavailable
+        global_scan = 10
+    from watch_runtime.cdkey_schedule import describe_cdkey_cadence
+
+    return {
+        **settings,
+        **describe_cdkey_cadence(
+            cdkey_scan_interval_minutes=settings.get("scan_interval_minutes", 2),
+            global_scan_interval_minutes=global_scan,
+        ),
+    }
+
+
 @router.get("/cdkey/settings", response_model=CDKeySettingsResponse)
 def get_cdkey_settings(request: Request, user: User = Depends(_read_dep)):
     assembly = _get_assembly(request)
-    return assembly.store().get_cdkey_settings()
+    return _with_cdkey_cadence(assembly, assembly.store().get_cdkey_settings())
 
 
 @router.put("/cdkey/settings", response_model=CDKeySettingsResponse)
@@ -452,7 +474,7 @@ def update_cdkey_settings(
                 detail="auto_claim requires risk_acknowledged=true",
             )
     try:
-        return store.save_cdkey_settings(payload)
+        return _with_cdkey_cadence(assembly, store.save_cdkey_settings(payload))
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 

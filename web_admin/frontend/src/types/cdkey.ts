@@ -9,6 +9,11 @@ export interface CDKeySettings {
   daily_claim_limit: number;
   dedup_cooldown_hours: number;
   risk_acknowledged: boolean;
+  configured_interval_minutes: number;
+  global_scan_interval_minutes: number;
+  effective_min_interval_minutes: number;
+  bounded_by_global_scan: boolean;
+  cadence_note: string;
 }
 
 export type CDKeySettingsUpdate = Partial<CDKeySettings>;
