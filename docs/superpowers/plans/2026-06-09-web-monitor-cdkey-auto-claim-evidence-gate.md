@@ -59,7 +59,7 @@ Out of scope:
 - Modify: `.trellis/tasks/06-09-web-monitor-cdkey-auto-claim-evidence-gate/implement.jsonl`
 - Modify: `.trellis/tasks/06-09-web-monitor-cdkey-auto-claim-evidence-gate/check.jsonl`
 
-- [ ] **Step 1: Create and start the Trellis task**
+- [x] **Step 1: Create and start the Trellis task**
 
 Run:
 
@@ -74,7 +74,7 @@ Expected:
 .trellis/tasks/06-09-web-monitor-cdkey-auto-claim-evidence-gate
 ```
 
-- [ ] **Step 2: Write the task PRD**
+- [x] **Step 2: Write the task PRD**
 
 Create `.trellis/tasks/06-09-web-monitor-cdkey-auto-claim-evidence-gate/prd.md`:
 
@@ -117,7 +117,7 @@ Out of scope:
 - `python3 scripts/check_web_monitor.py` passes.
 ```
 
-- [ ] **Step 3: Add Trellis context**
+- [x] **Step 3: Add Trellis context**
 
 Run:
 
@@ -130,7 +130,7 @@ python3 ./.trellis/scripts/task.py add-context 06-09-web-monitor-cdkey-auto-clai
 
 Expected: each command prints an added-file message.
 
-- [ ] **Step 4: Validate and commit task setup**
+- [x] **Step 4: Validate and commit task setup**
 
 Run:
 
@@ -148,7 +148,7 @@ Expected: validation and commit succeed.
 - Create: `tests/test_cdkey_auto_claim_gate.py`
 - Create: `scripts/check_cdkey_auto_claim_gate.py`
 
-- [ ] **Step 1: Write failing checker tests**
+- [x] **Step 1: Write failing checker tests**
 
 Create `tests/test_cdkey_auto_claim_gate.py` with tests that assert:
 
@@ -156,7 +156,7 @@ Create `tests/test_cdkey_auto_claim_gate.py` with tests that assert:
 - default settings are `push_only` and `risk_acknowledged is False`;
 - a synthetic live HAR marker flips `has_live_har` to `True` in an isolated temp directory.
 
-- [ ] **Step 2: Run tests to verify RED**
+- [x] **Step 2: Run tests to verify RED**
 
 Run:
 
@@ -166,7 +166,7 @@ pytest tests/test_cdkey_auto_claim_gate.py -q
 
 Expected: fails with `ModuleNotFoundError` until the checker exists.
 
-- [ ] **Step 3: Implement checker**
+- [x] **Step 3: Implement checker**
 
 Create `scripts/check_cdkey_auto_claim_gate.py` with:
 
@@ -187,7 +187,7 @@ The current repo should produce:
 }
 ```
 
-- [ ] **Step 4: Run checker tests to verify GREEN**
+- [x] **Step 4: Run checker tests to verify GREEN**
 
 Run:
 
@@ -197,7 +197,7 @@ pytest tests/test_cdkey_auto_claim_gate.py -q
 
 Expected: tests pass.
 
-- [ ] **Step 5: Run checker command**
+- [x] **Step 5: Run checker command**
 
 Run:
 
@@ -207,7 +207,7 @@ python3 scripts/check_cdkey_auto_claim_gate.py
 
 Expected: JSON output with `decision` equal to `no_go` and exit code 0.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 Run:
 
@@ -223,7 +223,7 @@ Expected: commit succeeds.
 **Files:**
 - Create: `docs/cdkey_auto_claim_evidence_gate.md`
 
-- [ ] **Step 1: Write decision document**
+- [x] **Step 1: Write decision document**
 
 Create a document containing:
 
@@ -235,7 +235,7 @@ Create a document containing:
 - push-only observation guidance;
 - explicit re-evaluation checklist.
 
-- [ ] **Step 2: Scan document**
+- [x] **Step 2: Scan document**
 
 Run:
 
@@ -249,7 +249,7 @@ Expected:
 - first command finds the required terms;
 - second command returns no matches.
 
-- [ ] **Step 3: Commit**
+- [x] **Step 3: Commit**
 
 Run:
 
@@ -266,7 +266,7 @@ Expected: commit succeeds.
 - Modify: `tests/test_check_web_monitor.py`
 - Modify: `scripts/check_web_monitor.py`
 
-- [ ] **Step 1: Write failing command test**
+- [x] **Step 1: Write failing command test**
 
 Update `tests/test_check_web_monitor.py` so `build_commands("python3")` includes:
 
@@ -274,7 +274,7 @@ Update `tests/test_check_web_monitor.py` so `build_commands("python3")` includes
 CommandSpec(["python3", "-m", "pytest", "tests/test_cdkey_auto_claim_gate.py", "-q"])
 ```
 
-- [ ] **Step 2: Run test to verify RED**
+- [x] **Step 2: Run test to verify RED**
 
 Run:
 
@@ -284,11 +284,11 @@ pytest tests/test_check_web_monitor.py -q
 
 Expected: fails until the command is added.
 
-- [ ] **Step 3: Update regression command**
+- [x] **Step 3: Update regression command**
 
 Add the command to `scripts/check_web_monitor.py` near the other CDKey focused checks.
 
-- [ ] **Step 4: Run test to verify GREEN**
+- [x] **Step 4: Run test to verify GREEN**
 
 Run:
 
@@ -298,7 +298,7 @@ pytest tests/test_check_web_monitor.py -q
 
 Expected: test passes.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 Run:
 
@@ -315,7 +315,7 @@ Expected: commit succeeds.
 - Create: `.trellis/tasks/06-09-web-monitor-cdkey-auto-claim-evidence-gate/research/verification.md`
 - Modify: `docs/superpowers/plans/2026-06-09-web-monitor-cdkey-auto-claim-evidence-gate.md`
 
-- [ ] **Step 1: Run focused tests**
+- [x] **Step 1: Run focused tests**
 
 Run:
 
@@ -326,7 +326,7 @@ python3 scripts/check_cdkey_auto_claim_gate.py
 
 Expected: tests pass and checker exits 0 with `decision: no_go`.
 
-- [ ] **Step 2: Run full focused regression**
+- [x] **Step 2: Run full focused regression**
 
 Run:
 
@@ -336,7 +336,7 @@ python3 scripts/check_web_monitor.py
 
 Expected: all command groups pass.
 
-- [ ] **Step 3: Dispatch check/review subagent**
+- [x] **Step 3: Dispatch check/review subagent**
 
 Ask a check/review subagent to verify:
 
@@ -348,11 +348,11 @@ Ask a check/review subagent to verify:
 
 Expected: no Critical or Important findings.
 
-- [ ] **Step 4: Write verification report**
+- [x] **Step 4: Write verification report**
 
 Create `.trellis/tasks/06-09-web-monitor-cdkey-auto-claim-evidence-gate/research/verification.md` with commands, results, review findings, and acceptance evidence.
 
-- [ ] **Step 5: Validate task and scan**
+- [x] **Step 5: Validate task and scan**
 
 Run:
 
@@ -368,7 +368,7 @@ Expected:
 - `rg` returns no matches.
 - `git diff --check` returns no output.
 
-- [ ] **Step 6: Mark plan checklist complete and commit verification**
+- [x] **Step 6: Mark plan checklist complete and commit verification**
 
 Change every actual task checklist item in this plan from `- [ ]` to `- [x]`, leaving the header's syntax example unchanged.
 
@@ -381,7 +381,7 @@ git commit -m "docs(task): verify cdkey auto-claim evidence gate"
 
 Expected: commit succeeds.
 
-- [ ] **Step 7: Archive task**
+- [x] **Step 7: Archive task**
 
 Run:
 
