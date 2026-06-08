@@ -1,0 +1,105 @@
+"""Tests for CDKey receive-link detection."""
+
+from __future__ import annotations
+
+from content_watch.cdkey import (
+    CDKeyDetection,
+    FoundIn,
+    extract_cdkey_links,
+    is_cdkey_candidate_text,
+    normalize_cdkey_receive_url,
+)
+
+
+UUID = "5efbf0cf-8db9-4e1a-9a93-454d05c33a0e"
+URL = f"https://cdk.linux.do/receive/{UUID}"
+OTHER_UUID = "11111111-2222-3333-4444-555555555555"
+OTHER_URL = f"https://cdk.linux.do/receive/{OTHER_UUID}"
+
+
+def test_found_in_accepts_expected_locations() -> None:
+    value: FoundIn = "body"
+
+    assert value == "body"
+
+
+def test_normalize_accepts_canonical_receive_url() -> None:
+    normalized = normalize_cdkey_receive_url(URL)
+
+    assert normalized == (UUID, URL)
+
+
+def test_normalize_removes_query_fragment_and_trailing_slash() -> None:
+    normalized = normalize_cdkey_receive_url(f"{URL}/?utm=x#frag")
+
+    assert normalized == (UUID, URL)
+
+
+def test_normalize_accepts_whitespace_after_scheme() -> None:
+    normalized = normalize_cdkey_receive_url(f"https:// cdk.linux.do/receive/{UUID}")
+
+    assert normalized == (UUID, URL)
+
+
+def test_normalize_rejects_http_scheme() -> None:
+    assert normalize_cdkey_receive_url(f"http://cdk.linux.do/receive/{UUID}") is None
+
+
+def test_normalize_rejects_non_cdkey_domain() -> None:
+    assert normalize_cdkey_receive_url(f"https://example.com/receive/{UUID}") is None
+
+
+def test_normalize_rejects_wrong_path() -> None:
+    assert normalize_cdkey_receive_url(f"https://cdk.linux.do/view/{UUID}") is None
+
+
+def test_normalize_rejects_malformed_uuid() -> None:
+    assert normalize_cdkey_receive_url("https://cdk.linux.do/receive/not-a-uuid") is None
+
+
+def test_extract_plain_markdown_html_and_multiple_links() -> None:
+    html = (
+        f"plain {URL} "
+        f"[领取]({URL}?x=1) "
+        f'<a href="{URL}#frag">href</a> '
+        f"{OTHER_URL}"
+    )
+    detections = extract_cdkey_links(html, found_in="body")
+
+    assert [d.receive_uuid for d in detections] == [UUID, OTHER_UUID]
+    assert detections[0] == CDKeyDetection(
+        receive_uuid=UUID,
+        receive_url=URL,
+        found_in="body",
+        raw_url=URL,
+    )
+
+
+def test_extract_decodes_html_href_entities() -> None:
+    text = f'<a href="{URL}?utm=x&amp;from=topic">领取</a>'
+
+    detections = extract_cdkey_links(text, found_in="href")
+
+    assert detections == (
+        CDKeyDetection(
+            receive_uuid=UUID,
+            receive_url=URL,
+            found_in="href",
+            raw_url=f"{URL}?utm=x&from=topic",
+        ),
+    )
+
+
+def test_extract_deduplicates_by_uuid_per_call() -> None:
+    text = f"{URL}?a=1 {URL}#again {OTHER_URL}"
+
+    detections = extract_cdkey_links(text, found_in="reply")
+
+    assert [d.receive_uuid for d in detections] == [UUID, OTHER_UUID]
+
+
+def test_candidate_text_prefilter() -> None:
+    assert is_cdkey_candidate_text("分享一个 cdk.linux.do 链接")
+    assert is_cdkey_candidate_text("这里有兑换码")
+    assert is_cdkey_candidate_text("CDKey 活动")
+    assert not is_cdkey_candidate_text("普通 Linux.do 讨论帖")
