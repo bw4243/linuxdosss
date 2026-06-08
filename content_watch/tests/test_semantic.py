@@ -263,6 +263,8 @@ class TestBatchJudge:
                 {"topic_id": 4, "is_relevant": True, "confidence": 0.9, "reason": "team product risk"},
                 {"topic_id": 5, "is_relevant": True, "confidence": 0.9, "reason": "relay security risk"},
                 {"topic_id": 6, "is_relevant": True, "confidence": 0.9, "reason": "ai side project story"},
+                {"topic_id": 7, "is_relevant": True, "confidence": 0.9, "reason": "ai workflow story"},
+                {"topic_id": 8, "is_relevant": True, "confidence": 0.9, "reason": "model tooling"},
             ]
         )
         judge = ContentSemanticJudge(service, relevance_threshold=0.7)
@@ -273,6 +275,8 @@ class TestBatchJudge:
             4: "GPT TEAM BUG潮？背后的动机与隐患",
             5: "国安官媒发文警示：AI中转站存在数据安全风险，建议注意防范",
             6: "【岛主】分享半年来我的AI 副业折腾之路",
+            7: "AI 视频做 IP 到独立 App 开发，我这半年的副业复盘",
+            8: "Claude、Cursor、Gemini 串起来做本地 Agent 工作流",
         }
         items = [
             (
@@ -290,6 +294,11 @@ class TestBatchJudge:
                         "Gemini 和大模型工作流经验分享。文中顺带提到账号登录经历。"
                     )
                     if tid == 6
+                    else (
+                        "期间也踩过账号登录、订阅和团队协作坑，但主线是 AI 视频、"
+                        "独立 App、Cursor、Claude 和大模型工作流。"
+                    )
+                    if tid == 7
                     else title
                 ),
                 self._score(tid),
@@ -306,6 +315,8 @@ class TestBatchJudge:
             4: True,
             5: True,
             6: True,
+            7: True,
+            8: True,
         }
         assert len(service.calls) == 1
 
