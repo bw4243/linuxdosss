@@ -1,0 +1,214 @@
+"""CDKey monitor ticks shared by GUI and Web Admin runtime."""
+
+from __future__ import annotations
+
+import logging
+from datetime import datetime, timezone
+from typing import Any, Iterable, Mapping
+
+from content_watch.cdkey import CDKeyDetection, extract_cdkey_links, is_cdkey_candidate_text
+from content_watch.notifier import render_cdkey_detection_payload
+
+logger = logging.getLogger(__name__)
+
+
+async def run_cdkey_scan_tick(
+    *,
+    runtime: Mapping[str, Any],
+    store: Any,
+    now: datetime | None = None,
+) -> None:
+    """Run one Stage 1 CDKey detection scan.
+
+    The scan has its own settings and per-source due checks, but reuses
+    the watch runtime dispatcher, collectors, and notifier.
+    """
+
+    settings = store.get_cdkey_settings()
+    if not settings.get("enabled", False):
+        logger.info("cdkey scan: disabled; skipping")
+        return
+
+    anchor = now or datetime.now(tz=timezone.utc)
+    sources = runtime["parse_sources"](settings.get("sources") or "latest")
+    if not sources:
+        logger.info("cdkey scan: no sources configured; skipping")
+        return
+
+    interval = int(settings.get("scan_interval_minutes", 2) or 2)
+    for source in sources:
+        source_key = getattr(source, "key", "")
+        if not store.is_cdkey_source_due(
+            source_key,
+            interval_minutes=interval,
+            now=anchor,
+        ):
+            logger.info("cdkey scan: source %s skipped; interval not due", source_key)
+            continue
+        await _scan_source(runtime=runtime, store=store, source=source, now=anchor)
+
+
+async def _scan_source(
+    *,
+    runtime: Mapping[str, Any],
+    store: Any,
+    source: Any,
+    now: datetime,
+) -> None:
+    source_key = getattr(source, "key", "")
+    collector_kind = _collector_kind(runtime, source)
+    fetched_count = 0
+    candidate_count = 0
+    detected_count = 0
+    pushed_count = 0
+    error: str | None = None
+
+    try:
+        dispatcher = runtime["dispatcher"]
+        items, _method, collector_kind = await dispatcher.fetch_topics(source)
+        fetched_count = len(items)
+        candidates = [
+            item
+            for item in items
+            if is_cdkey_candidate_text(getattr(item, "title", ""))
+            or is_cdkey_candidate_text(getattr(item, "excerpt", ""))
+        ]
+        candidate_count = len(candidates)
+
+        collector = dispatcher.get_collector(source)
+        max_replies = getattr(runtime["watch_settings"], "max_replies_per_topic", None)
+        for item in candidates:
+            content = await collector.fetch_topic_content(
+                item.topic_id,
+                max_replies=max_replies,
+            )
+            for detection in _detections_for_item(item, content):
+                detected_count += 1
+                detection_id, inserted = store.upsert_cdkey_detection(
+                    receive_uuid=detection.receive_uuid,
+                    receive_url=detection.receive_url,
+                    topic_id=item.topic_id,
+                    topic_url=item.url,
+                    topic_title=item.title,
+                    source_key=item.source_key,
+                    found_in=detection.found_in,
+                    seen_at=now,
+                )
+                if inserted and _push_detection(
+                    runtime=runtime,
+                    store=store,
+                    detection_id=detection_id,
+                    detection=detection,
+                    item=item,
+                    found_at=now,
+                ):
+                    pushed_count += 1
+    except Exception as exc:  # noqa: BLE001 - isolate source failures
+        logger.exception("cdkey scan: source %s failed", source_key or "<unknown>")
+        error = str(exc) or exc.__class__.__name__
+        collector_kind = getattr(exc, "collector_kind", collector_kind)
+    finally:
+        store.record_cdkey_run(
+            run_at=now,
+            task_key=f"cdkey::{source_key}",
+            source_key=source_key,
+            collector=collector_kind,
+            fetched_count=fetched_count,
+            candidate_count=candidate_count,
+            detected_count=detected_count,
+            pushed_count=pushed_count,
+            claimed_count=0,
+            error=error,
+        )
+
+
+def _detections_for_item(item: Any, content: Any) -> tuple[CDKeyDetection, ...]:
+    detections: list[CDKeyDetection] = [
+        *extract_cdkey_links(getattr(item, "title", ""), found_in="title"),
+        *extract_cdkey_links(getattr(item, "excerpt", ""), found_in="excerpt"),
+    ]
+    if content is not None:
+        detections.extend(
+            extract_cdkey_links(getattr(content, "title", ""), found_in="title")
+        )
+        detections.extend(
+            extract_cdkey_links(getattr(content, "content", ""), found_in="body")
+        )
+        for reply in getattr(content, "replies", ()) or ():
+            detections.extend(
+                extract_cdkey_links(_reply_content(reply), found_in="reply")
+            )
+    return _dedupe_detections(detections)
+
+
+def _dedupe_detections(
+    detections: Iterable[CDKeyDetection],
+) -> tuple[CDKeyDetection, ...]:
+    seen: set[str] = set()
+    unique: list[CDKeyDetection] = []
+    for detection in detections:
+        if detection.receive_uuid in seen:
+            continue
+        seen.add(detection.receive_uuid)
+        unique.append(detection)
+    return tuple(unique)
+
+
+def _reply_content(reply: Any) -> str:
+    if isinstance(reply, Mapping):
+        return str(reply.get("content", ""))
+    return str(getattr(reply, "content", ""))
+
+
+def _push_detection(
+    *,
+    runtime: Mapping[str, Any],
+    store: Any,
+    detection_id: int,
+    detection: CDKeyDetection,
+    item: Any,
+    found_at: datetime,
+) -> bool:
+    payload = render_cdkey_detection_payload(
+        topic_title=item.title,
+        topic_url=item.url,
+        receive_url=detection.receive_url,
+        source_key=item.source_key,
+        found_at=found_at.isoformat(),
+        is_repeat=False,
+    )
+    try:
+        result = runtime["notifier"].notify(payload)
+    except Exception as exc:  # noqa: BLE001 - push failure is row state
+        store.mark_cdkey_push_failed(detection_id, error=str(exc) or exc.__class__.__name__)
+        return False
+
+    if _notify_succeeded(result):
+        store.mark_cdkey_pushed(detection_id, pushed_at=found_at)
+        return True
+
+    store.mark_cdkey_push_failed(detection_id, error="notifier returned no delivery")
+    return False
+
+
+def _notify_succeeded(result: Any) -> bool:
+    any_delivered = getattr(result, "any_delivered", None)
+    if any_delivered is not None:
+        return bool(any_delivered) or bool(getattr(result, "all_delivered", False))
+    if hasattr(result, "delivered_count"):
+        return bool(getattr(result, "delivered_count", 0)) or bool(
+            getattr(result, "all_delivered", False)
+        )
+    if hasattr(result, "all_delivered"):
+        return bool(getattr(result, "all_delivered"))
+    return bool(result)
+
+
+def _collector_kind(runtime: Mapping[str, Any], source: Any) -> str:
+    try:
+        return str(getattr(runtime["dispatcher"].get_collector(source), "KIND", "api"))
+    except Exception:  # noqa: BLE001 - telemetry fallback only
+        return "api"
+
+
+__all__ = ["run_cdkey_scan_tick"]

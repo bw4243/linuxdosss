@@ -7,6 +7,7 @@ import sys
 import json
 import tempfile
 import unittest
+import asyncio
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -407,6 +408,51 @@ class TestRuntimeSettingsHotUpdate(unittest.TestCase):
             fake_judge.calls[-1]["user_prompt_template"],
             "user {count} {items_text}",
         )
+
+
+class TestServiceCallbackWiring(unittest.TestCase):
+    def test_service_scan_runs_watch_then_cdkey_and_keeps_push_callback(self):
+        assembly = WatchRuntimeAssembly(
+            WatchRuntimeConfig(
+                db_path="/tmp/test.db",
+                watch_profile_path=Path("/tmp/profile.json"),
+            )
+        )
+        assembly._runtime = {"fake": True}
+        assembly._store = MagicMock()
+        calls: list[str] = []
+
+        class FakeWatchService:
+            def __init__(
+                self,
+                *,
+                schedule_provider,
+                enabled_rule_count_provider,
+                scan_callback,
+                push_callback,
+            ):
+                self.scan_callback = scan_callback
+                self.push_callback = push_callback
+
+        async def fake_scan_tick(**kwargs):
+            calls.append("watch_scan")
+
+        async def fake_cdkey_tick(**kwargs):
+            calls.append("cdkey_scan")
+
+        def fake_push_tick(**kwargs):
+            calls.append("push")
+
+        with patch("content_watch.service.WatchService", FakeWatchService), patch(
+            "watch_runtime.ticks.run_scan_tick", fake_scan_tick
+        ), patch("watch_runtime.cdkey_tick.run_cdkey_scan_tick", fake_cdkey_tick), patch(
+            "watch_runtime.ticks.run_push_tick", fake_push_tick
+        ):
+            service = assembly.service()
+            asyncio.run(service.scan_callback())
+            service.push_callback()
+
+        self.assertEqual(calls, ["watch_scan", "cdkey_scan", "push"])
 
 
 if __name__ == "__main__":

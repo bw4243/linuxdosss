@@ -239,6 +239,18 @@ class WatchRuntimeAssembly:
                 debug_titles=self._config.debug_titles_provider,
             )
 
+        async def _cdkey_scan_tick() -> None:
+            from .cdkey_tick import run_cdkey_scan_tick
+
+            await run_cdkey_scan_tick(
+                runtime=runtime,
+                store=store,
+            )
+
+        async def _combined_scan_tick() -> None:
+            await _scan_tick()
+            await _cdkey_scan_tick()
+
         def _push_tick() -> None:
             from .ticks import run_push_tick
 
@@ -251,7 +263,7 @@ class WatchRuntimeAssembly:
         service = WatchService(
             schedule_provider=self.schedule_load,
             enabled_rule_count_provider=self.enabled_rule_count,
-            scan_callback=_scan_tick,
+            scan_callback=_combined_scan_tick,
             push_callback=_push_tick,
         )
         service_ref["service"] = service
