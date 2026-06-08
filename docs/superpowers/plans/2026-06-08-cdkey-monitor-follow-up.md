@@ -919,7 +919,7 @@ git commit -m "feat(watch): pace cdkey claim attempts"
 - Modify: `watch_runtime/cdkey_tick.py`
 - Modify: `watch_runtime/tests/test_cdkey_tick.py`
 
-- [ ] **Step 1: Write failing risk-stop test**
+- [x] **Step 1: Write failing risk-stop test**
 
 Append to `watch_runtime/tests/test_cdkey_tick.py`:
 
@@ -946,7 +946,7 @@ async def test_cdkey_claim_tick_stops_current_run_after_risk_control() -> None:
     assert calls == [1]
 ```
 
-- [ ] **Step 2: Run risk-stop test and verify red**
+- [x] **Step 2: Run risk-stop test and verify red**
 
 Run:
 
@@ -956,7 +956,7 @@ pytest watch_runtime/tests/test_cdkey_tick.py::test_cdkey_claim_tick_stops_curre
 
 Expected: FAIL because detection `2` is attempted.
 
-- [ ] **Step 3: Implement stop-on-risk**
+- [x] **Step 3: Implement stop-on-risk**
 
 In `run_cdkey_claim_tick`, after claim-result notification, add:
 
@@ -966,7 +966,7 @@ if status == "blocked_by_risk_control":
     break
 ```
 
-- [ ] **Step 4: Run risk-stop tests and verify green**
+- [x] **Step 4: Run risk-stop tests and verify green**
 
 Run:
 
@@ -976,7 +976,7 @@ pytest watch_runtime/tests/test_cdkey_tick.py -v
 
 Expected: PASS.
 
-- [ ] **Step 5: Commit risk stop**
+- [x] **Step 5: Commit risk stop**
 
 Run:
 

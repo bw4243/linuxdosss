@@ -118,6 +118,9 @@ async def run_cdkey_claim_tick(
         if status == "claimed":
             claimed_today += 1
         _push_claim_result(runtime=runtime, detection=detection, status=status, summary=summary)
+        if status == "blocked_by_risk_control":
+            logger.warning("cdkey claim: stopping current run after risk-control block")
+            break
 
 
 async def _scan_source(

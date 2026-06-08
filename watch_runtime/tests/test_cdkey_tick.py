@@ -450,3 +450,42 @@ async def test_cdkey_claim_tick_skips_recent_claim_failures_during_cooldown():
     assert cooldown_checks == [(1, NOW)]
     assert claim_calls == []
     assert store.claim_updates == []
+
+
+@pytest.mark.asyncio
+async def test_cdkey_claim_tick_stops_current_run_after_risk_control():
+    store = _ClaimStore()
+    store.settings["claim_delay_seconds_min"] = 0
+    store.settings["claim_delay_seconds_max"] = 0
+    store.claim_detections = [
+        {
+            "id": 1,
+            "receive_url": "https://cdk.linux.do/receive/11111111-2222-3333-4444-555555555555",
+            "topic_title": "First",
+            "topic_url": "https://linux.do/t/1",
+            "claim_status": "not_attempted",
+        },
+        {
+            "id": 2,
+            "receive_url": "https://cdk.linux.do/receive/22222222-2222-3333-4444-555555555555",
+            "topic_title": "Second",
+            "topic_url": "https://linux.do/t/2",
+            "claim_status": "not_attempted",
+        },
+    ]
+    calls: list[int] = []
+
+    async def claim(detection):
+        calls.append(detection["id"])
+        return "blocked_by_risk_control", "登录或风控拦截"
+
+    await run_cdkey_claim_tick(
+        runtime={
+            "cdkey_claim_executor": SimpleNamespace(claim=claim),
+            "notifier": _FakeNotifier(),
+        },
+        store=store,
+        now=NOW,
+    )
+
+    assert calls == [1]
