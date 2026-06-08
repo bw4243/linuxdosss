@@ -657,6 +657,34 @@ Manual labels for the 7 post-implementation no-op hits:
   relevant. Codex tool/plugin update; generic `API` in this title is not relay
   procurement.
 
+Real observation run on 2026-06-08:
+
+- Backed up the runtime database before the run:
+  `user_data/backups/web_admin_2026-06-08_102634_pre_real_observation.db`.
+- Ran one real scan tick. External notifications may have been sent.
+- Result:
+  - `fetched_count=30`
+  - `hit_count=8`
+  - `notify_count=5`
+  - `llm_rejected_count=2`
+- Labeled 22 new final or obvious observations. `first_pass_candidate` rows were
+  left unlabeled to avoid mixing candidate-stage samples into the quality
+  metric.
+- Updated quality snapshot:
+  - `feedback_total=133`
+  - `relevant=51`
+  - `irrelevant=82`
+  - `approved_precision=0.8214285714285714`
+  - `llm_false_reject_count=4`
+  - `unmatched_relevant_count=23`
+  - `irrelevant_keyword_hit_count=5`
+  - `candidate_to_hit_rate=0.7777777777777778`
+  - `llm_reject_rate=0.19444444444444445`
+- Key conclusion: the remaining problem is no longer recall. It is low-signal
+  approved hits from account-resource and login-verification topics. Do not
+  apply new keyword suggestions until final-stage filtering or prompt rejection
+  handles these cases.
+
 ## Implementation Decisions
 
 1. Suggestions should be persisted. A persisted suggestion ID is required for
