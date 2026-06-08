@@ -1,0 +1,18 @@
+{
+  "log": {
+    "entries": [
+      {
+        "request": {
+          "method": "GET",
+          "url": "https://cdk.linux.do/receive/5efbf0cf-8db9-4e1a-9a93-454d05c33a0e"
+        },
+        "response": {
+          "status": 200,
+          "content": {
+            "text": "领取成功，奖励已发放"
+          }
+        }
+      }
+    ]
+  }
+}
