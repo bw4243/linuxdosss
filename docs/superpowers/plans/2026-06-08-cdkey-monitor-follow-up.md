@@ -1075,7 +1075,7 @@ git commit -m "feat(web-admin): enqueue manual cdkey claims"
 - Modify: `watch_runtime/cdkey_tick.py`
 - Modify: `watch_runtime/tests/test_cdkey_tick.py`
 
-- [ ] **Step 1: Write failing queue drain test**
+- [x] **Step 1: Write failing queue drain test**
 
 Append to `watch_runtime/tests/test_cdkey_tick.py`:
 
@@ -1107,7 +1107,7 @@ async def test_cdkey_claim_tick_claims_manual_queue_even_in_push_only_mode() -> 
     assert calls == [1]
 ```
 
-- [ ] **Step 2: Run queue drain test and verify red**
+- [x] **Step 2: Run queue drain test and verify red**
 
 Run:
 
@@ -1117,7 +1117,7 @@ pytest watch_runtime/tests/test_cdkey_tick.py::test_cdkey_claim_tick_claims_manu
 
 Expected: FAIL because `run_cdkey_claim_tick` ignores `store.drain_cdkey_manual_claims(...)`.
 
-- [ ] **Step 3: Implement shared claim helper and queue drain**
+- [x] **Step 3: Implement shared claim helper and queue drain**
 
 Extract the existing claim block into `_attempt_claim(...)`, then add at the start of `run_cdkey_claim_tick` after executor availability:
 
@@ -1137,7 +1137,7 @@ Extract the existing claim block into `_attempt_claim(...)`, then add at the sta
             return
 ```
 
-- [ ] **Step 4: Run queue drain tests and verify green**
+- [x] **Step 4: Run queue drain tests and verify green**
 
 Run:
 
@@ -1147,7 +1147,7 @@ pytest watch_runtime/tests/test_cdkey_tick.py -v
 
 Expected: PASS.
 
-- [ ] **Step 5: Commit queue drain**
+- [x] **Step 5: Commit queue drain**
 
 Run:
 

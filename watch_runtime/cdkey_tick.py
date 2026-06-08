@@ -76,6 +76,25 @@ async def run_cdkey_claim_tick(
     failure_cooldown = timedelta(
         minutes=int(settings.get("claim_failure_cooldown_minutes", 0) or 0)
     )
+
+    for detection_id in store.drain_cdkey_manual_claims(limit=20):
+        detection = store.get_cdkey_detection(detection_id)
+        if detection is None:
+            continue
+        status, _summary = await _attempt_claim(
+            runtime=runtime,
+            store=store,
+            detection=detection,
+            now=anchor,
+            sleep=sleep,
+            random_uniform=random_uniform,
+            delay_min=delay_min,
+            delay_max=delay_max,
+        )
+        if status == "blocked_by_risk_control":
+            logger.warning("cdkey claim: stopping current run after risk-control block")
+            return
+
     claimed_today = store.count_cdkey_claimed_today(now=anchor)
     for detection in store.list_cdkey_detections(limit=50, offset=0):
         if _claim_failed_within_cooldown(
@@ -94,30 +113,18 @@ async def run_cdkey_claim_tick(
         if not decision.allowed:
             continue
 
-        if delay_max > 0:
-            await sleep(float(random_uniform(delay_min, delay_max)))
-
-        detection_id = int(detection["id"])
-        store.mark_cdkey_claim_status(
-            detection_id,
-            status="claim_pending",
-            attempted_at=anchor,
-            result_summary="attempting",
-        )
-        try:
-            status, summary = await executor.claim(detection)
-        except Exception as exc:  # noqa: BLE001 - claim outcome belongs in row state
-            status, summary = "claim_failed", str(exc) or exc.__class__.__name__
-
-        store.mark_cdkey_claim_status(
-            detection_id,
-            status=status,
-            attempted_at=anchor,
-            result_summary=summary,
+        status, _summary = await _attempt_claim(
+            runtime=runtime,
+            store=store,
+            detection=detection,
+            now=anchor,
+            sleep=sleep,
+            random_uniform=random_uniform,
+            delay_min=delay_min,
+            delay_max=delay_max,
         )
         if status == "claimed":
             claimed_today += 1
-        _push_claim_result(runtime=runtime, detection=detection, status=status, summary=summary)
         if status == "blocked_by_risk_control":
             logger.warning("cdkey claim: stopping current run after risk-control block")
             break
@@ -300,6 +307,43 @@ def _push_claim_result(
         notifier.notify(payload)
     except Exception:  # noqa: BLE001 - notification must not undo claim state
         logger.exception("cdkey claim: result notification failed")
+
+
+async def _attempt_claim(
+    *,
+    runtime: Mapping[str, Any],
+    store: Any,
+    detection: Mapping[str, Any],
+    now: datetime,
+    sleep: Any,
+    random_uniform: Any,
+    delay_min: float,
+    delay_max: float,
+) -> tuple[str, str]:
+    executor = runtime["cdkey_claim_executor"]
+    if delay_max > 0:
+        await sleep(float(random_uniform(delay_min, delay_max)))
+
+    detection_id = int(detection["id"])
+    store.mark_cdkey_claim_status(
+        detection_id,
+        status="claim_pending",
+        attempted_at=now,
+        result_summary="attempting",
+    )
+    try:
+        status, summary = await executor.claim(detection)
+    except Exception as exc:  # noqa: BLE001 - claim outcome belongs in row state
+        status, summary = "claim_failed", str(exc) or exc.__class__.__name__
+
+    store.mark_cdkey_claim_status(
+        detection_id,
+        status=status,
+        attempted_at=now,
+        result_summary=summary,
+    )
+    _push_claim_result(runtime=runtime, detection=detection, status=status, summary=summary)
+    return status, summary
 
 
 def _claim_failed_within_cooldown(

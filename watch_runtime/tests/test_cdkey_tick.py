@@ -163,6 +163,15 @@ class _ClaimStore(_FakeStore):
     def cdkey_claim_failed_within_cooldown(self, detection, *, now):
         return False
 
+    def drain_cdkey_manual_claims(self, *, limit=20):
+        return []
+
+    def get_cdkey_detection(self, detection_id):
+        for detection in self.claim_detections:
+            if detection["id"] == detection_id:
+                return dict(detection)
+        return None
+
     def mark_cdkey_claim_status(
         self,
         detection_id,
@@ -478,6 +487,38 @@ async def test_cdkey_claim_tick_stops_current_run_after_risk_control():
     async def claim(detection):
         calls.append(detection["id"])
         return "blocked_by_risk_control", "登录或风控拦截"
+
+    await run_cdkey_claim_tick(
+        runtime={
+            "cdkey_claim_executor": SimpleNamespace(claim=claim),
+            "notifier": _FakeNotifier(),
+        },
+        store=store,
+        now=NOW,
+    )
+
+    assert calls == [1]
+
+
+@pytest.mark.asyncio
+async def test_cdkey_claim_tick_claims_manual_queue_even_in_push_only_mode():
+    store = _ClaimStore()
+    store.settings["mode"] = "push_only"
+    store.settings["claim_delay_seconds_min"] = 0
+    store.settings["claim_delay_seconds_max"] = 0
+    store.drain_cdkey_manual_claims = lambda limit=20: [1]
+    store.get_cdkey_detection = lambda detection_id: {
+        "id": detection_id,
+        "receive_url": "https://cdk.linux.do/receive/11111111-2222-3333-4444-555555555555",
+        "topic_title": "Manual",
+        "topic_url": "https://linux.do/t/1",
+        "claim_status": "not_attempted",
+    }
+    calls: list[int] = []
+
+    async def claim(detection):
+        calls.append(detection["id"])
+        return "claimed", "领取成功"
 
     await run_cdkey_claim_tick(
         runtime={
