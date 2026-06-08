@@ -174,6 +174,27 @@
         "stage": "enriched_hit",
         "disposition": "hit",
         "reason": "real_scan_2026-06-07: GPT API/key 使用主题，命中合理"
+      },
+      {
+        "observation_id": 222,
+        "title": "【岛主】分享半年来我的AI 副业折腾之路",
+        "stage": "llm_rejected",
+        "disposition": "skipped",
+        "reason": "real_scan_2026-06-08: substantive AI side-project/model/tool workflow story; useful false-reject evidence."
+      },
+      {
+        "observation_id": 223,
+        "title": "第一次因为vibe coding这么高兴，很想和佬友们分享我的喜悦（大晚上很激动写的很长，如果吵到您的眼睛了我很抱歉QAQ）",
+        "stage": "enriched_hit",
+        "disposition": "hit",
+        "reason": "real_scan_2026-06-08: substantive vibe coding and AI coding-tool experience; notified."
+      },
+      {
+        "observation_id": 226,
+        "title": "如何使用Codex做出好的APP前端及UI？",
+        "stage": "enriched_hit",
+        "disposition": "hit",
+        "reason": "real_scan_2026-06-08: Codex app frontend/UI usage question; notified."
       }
     ],
     "irrelevant_no_keyword_match": [
@@ -293,6 +314,22 @@
         "disposition": "skipped",
         "reason": "real_scan_2026-06-07: LLM 已拒绝：GPT Plus 赠送，缺少深入 AI 主题",
         "expected_final_label": "irrelevant"
+      },
+      {
+        "observation_id": 224,
+        "title": "Figma 的 AI 工具，设计佬可以现在领取，有时效性，6/20 到期，抓紧。",
+        "stage": "llm_rejected",
+        "disposition": "skipped",
+        "reason": "real_scan_2026-06-08: Figma credit/freebie post; LLM rejected as not a core AI monitoring signal.",
+        "expected_final_label": "irrelevant"
+      },
+      {
+        "observation_id": 229,
+        "title": "codex无法使用",
+        "stage": "llm_rejected",
+        "disposition": "skipped",
+        "reason": "real_scan_2026-06-08: generic Codex unavailable support issue; LLM rejected as shallow support signal.",
+        "expected_final_label": "irrelevant"
       }
     ],
     "low_signal_keyword_hits": [
@@ -376,6 +413,42 @@
         "reason": "GPT keyword hit, but speed-run account phrasing is low-signal.",
         "expected_final_label": "review",
         "low_signal_category": "account_resource"
+      },
+      {
+        "observation_id": 221,
+        "title": "500个codex team来蹬",
+        "stage": "llm_rejected",
+        "disposition": "skipped",
+        "reason": "real_scan_2026-06-08: Codex Team access/relay phrasing is account-resource evidence and should be rejected before push.",
+        "expected_final_label": "irrelevant",
+        "low_signal_category": "account_resource"
+      },
+      {
+        "observation_id": 225,
+        "title": "RawChat codex公益站火力全开活动，从现在开始到明天早上8点，所有人不限额度，不限并发数量，不限速！",
+        "stage": "llm_rejected",
+        "disposition": "skipped",
+        "reason": "real_scan_2026-06-08: Codex public-station quota/access activity is account-resource evidence.",
+        "expected_final_label": "irrelevant",
+        "low_signal_category": "account_resource"
+      },
+      {
+        "observation_id": 227,
+        "title": "any 在 codex 里用gpt模型，为什么不能resume我之前个人plus账号的会话",
+        "stage": "llm_rejected",
+        "disposition": "skipped",
+        "reason": "real_scan_2026-06-08: Plus account/session resume support is account-resource evidence.",
+        "expected_final_label": "irrelevant",
+        "low_signal_category": "account_resource"
+      },
+      {
+        "observation_id": 228,
+        "title": "Codex 跳过二次手机号验证",
+        "stage": "llm_rejected",
+        "disposition": "skipped",
+        "reason": "real_scan_2026-06-08: Codex phone verification bypass is login/access support.",
+        "expected_final_label": "irrelevant",
+        "low_signal_category": "login_verification"
       }
     ]
   }
