@@ -1,4 +1,0 @@
-{"file": ".trellis/spec/backend/index.md", "reason": "Backend entry point for review of watch tuning service and fixture changes."}
-{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "Quality and test expectations for the focused check pass."}
-{"file": ".trellis/spec/guides/code-reuse-thinking-guide.md", "reason": "Review should check for duplicated or divergent low-signal heuristics."}
-{"file": "docs/superpowers/specs/2026-06-08-watch-low-signal-precision-design.md", "reason": "Review requirements and acceptance criteria for the follow-up."}

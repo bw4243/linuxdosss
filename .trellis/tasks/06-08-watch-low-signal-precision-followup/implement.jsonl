@@ -1,4 +1,0 @@
-{"file": ".trellis/spec/backend/index.md", "reason": "Backend entry point for watch tuning service and regression-test changes."}
-{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "Defines quality and testing expectations for backend watch changes."}
-{"file": ".trellis/spec/guides/code-reuse-thinking-guide.md", "reason": "Ensures the low-signal classifier reuses existing tuning boundaries instead of duplicating scoring logic."}
-{"file": "docs/superpowers/specs/2026-06-08-watch-low-signal-precision-design.md", "reason": "Approved design for low-signal precision follow-up."}
