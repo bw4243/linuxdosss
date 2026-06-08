@@ -9,6 +9,14 @@ import sys
 
 def build_commands(python_executable: str) -> list[list[str]]:
     return [
+        [python_executable, "-m", "pytest", "tests/test_watch_monitor_status.py", "-q"],
+        [
+            python_executable,
+            "-m",
+            "pytest",
+            "watch_runtime/tests/test_cdkey_schedule.py",
+            "-q",
+        ],
         [python_executable, "-m", "pytest", "content_watch/tests", "-q"],
         [python_executable, "-m", "pytest", "watch_runtime/tests", "-q"],
         [
