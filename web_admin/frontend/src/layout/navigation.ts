@@ -28,6 +28,14 @@ export const navItems: NavItem[] = [
     readOnlyForViewer: true,
   },
   {
+    key: 'cdkey',
+    label: 'CDKey',
+    path: '/cdkey',
+    icon: '🔑',
+    minRole: 'viewer',
+    readOnlyForViewer: true,
+  },
+  {
     key: 'rules',
     label: 'Rules',
     path: '/rules',

@@ -1,0 +1,38 @@
+export interface CDKeySettings {
+  enabled: boolean;
+  sources: string;
+  scan_interval_minutes: number;
+  mode: 'push_only' | 'auto_claim';
+  claim_delay_seconds_min: number;
+  claim_delay_seconds_max: number;
+  daily_claim_limit: number;
+  dedup_cooldown_hours: number;
+  risk_acknowledged: boolean;
+}
+
+export type CDKeySettingsUpdate = Partial<CDKeySettings>;
+
+export interface CDKeyDetection {
+  id: number;
+  receive_uuid: string;
+  receive_url: string;
+  topic_id: number;
+  topic_url: string;
+  topic_title: string;
+  source_key: string;
+  found_in: string;
+  first_seen_at: string;
+  last_seen_at: string;
+  push_status: string;
+  pushed_at: string | null;
+  claim_status: string;
+  claim_attempted_at: string | null;
+  claim_result_summary: string | null;
+  error: string | null;
+}
+
+export interface CDKeyHistoryResponse {
+  items: CDKeyDetection[];
+  offset: number;
+  limit: number;
+}

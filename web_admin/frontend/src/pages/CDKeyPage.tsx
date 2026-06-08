@@ -1,0 +1,285 @@
+import { useCallback, useEffect, useState } from 'react';
+import { api, ApiRequestError } from '../api/client';
+import { useAuth } from '../auth/AuthProvider';
+import { isOperator } from '../auth/roles';
+import { useToast } from '../components/Toast';
+import type { CDKeyDetection, CDKeyHistoryResponse, CDKeySettings } from '../types/cdkey';
+
+function formatTime(value: string | null | undefined): string {
+  if (!value) return '--';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '--';
+  return date.toLocaleString('zh-CN');
+}
+
+function modeLabel(mode: CDKeySettings['mode']): string {
+  return mode === 'auto_claim' ? '自动领取' : '只推送';
+}
+
+function statusLabel(value: string | null | undefined): string {
+  return value || '--';
+}
+
+export function CDKeyPage() {
+  const { user } = useAuth();
+  const { showToast } = useToast();
+  const canEdit = user ? isOperator(user.role) : false;
+
+  const [settings, setSettings] = useState<CDKeySettings | null>(null);
+  const [history, setHistory] = useState<CDKeyDetection[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const [settingsResp, historyResp] = await Promise.all([
+        api.get<CDKeySettings>('/watch/cdkey/settings'),
+        api.get<CDKeyHistoryResponse>('/watch/cdkey/history?limit=50'),
+      ]);
+      setSettings(settingsResp);
+      setHistory(historyResp.items);
+    } catch (err) {
+      showToast('error', '加载 CDKey 监控失败', {
+        detail: err instanceof ApiRequestError ? err.detail : undefined,
+        requestId: err instanceof ApiRequestError ? err.requestId : undefined,
+      });
+    } finally {
+      setLoading(false);
+    }
+  }, [showToast]);
+
+  useEffect(() => { load(); }, [load]);
+
+  const update = <K extends keyof CDKeySettings>(key: K, value: CDKeySettings[K]) => {
+    setSettings((prev) => prev ? { ...prev, [key]: value } : prev);
+  };
+
+  const updateNumber = <K extends keyof CDKeySettings>(key: K, value: string) => {
+    update(key, Number(value) as CDKeySettings[K]);
+  };
+
+  const save = async () => {
+    if (!settings) return;
+    setSaving(true);
+    try {
+      const saved = await api.put<CDKeySettings>('/watch/cdkey/settings', settings);
+      setSettings(saved);
+      showToast('success', 'CDKey 配置已保存');
+    } catch (err) {
+      showToast('error', err instanceof ApiRequestError ? err.message : '保存失败', {
+        detail: err instanceof ApiRequestError ? err.detail : undefined,
+        requestId: err instanceof ApiRequestError ? err.requestId : undefined,
+      });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  if (loading || !settings) {
+    return (
+      <div className="page">
+        <h1>CDKey 监控</h1>
+        <div className="card-loading"><div className="loading-spinner" /></div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="page">
+      <div className="page-header">
+        <div>
+          <h1>CDKey 监控</h1>
+          <p className="page-subtitle">独立监控 cdk.linux.do 领取链接，复用 Watch 采集与推送。</p>
+        </div>
+        <button className="btn btn--primary" onClick={save} disabled={!canEdit || saving}>
+          {saving ? '保存中...' : '保存配置'}
+        </button>
+      </div>
+
+      {!canEdit && (
+        <div className="info-alert" style={{ marginBottom: '1rem' }}>
+          当前账号为只读权限，无法修改 CDKey 配置。
+        </div>
+      )}
+
+      <div className="section">
+        <h2>状态</h2>
+        <div className="status-detail">
+          <div className="status-detail__row">
+            <span className="status-detail__label">运行状态</span>
+            <span>{settings.enabled ? '已启用' : '已停用'}</span>
+          </div>
+          <div className="status-detail__row">
+            <span className="status-detail__label">模式</span>
+            <span>{modeLabel(settings.mode)}</span>
+          </div>
+          <div className="status-detail__row">
+            <span className="status-detail__label">扫描周期</span>
+            <span>{settings.scan_interval_minutes} 分钟</span>
+          </div>
+          <div className="status-detail__row">
+            <span className="status-detail__label">历史命中</span>
+            <span>{history.length} 条</span>
+          </div>
+        </div>
+      </div>
+
+      <div className="section">
+        <h2>配置</h2>
+        <div className="form-section">
+          <label className="form-checkbox">
+            <input
+              type="checkbox"
+              checked={settings.enabled}
+              disabled={!canEdit}
+              onChange={(e) => update('enabled', e.target.checked)}
+            />
+            启用 CDKey 监控
+          </label>
+
+          <div className="form-grid">
+            <div className="form-group">
+              <label className="form-label" htmlFor="cdkey-sources">扫描源</label>
+              <input
+                id="cdkey-sources"
+                className="form-input"
+                value={settings.sources}
+                disabled={!canEdit}
+                onChange={(e) => update('sources', e.target.value)}
+              />
+            </div>
+            <div className="form-group">
+              <label className="form-label" htmlFor="cdkey-scan-interval">扫描周期（分钟）</label>
+              <input
+                id="cdkey-scan-interval"
+                type="number"
+                min={1}
+                className="form-input"
+                value={settings.scan_interval_minutes}
+                disabled={!canEdit}
+                onChange={(e) => updateNumber('scan_interval_minutes', e.target.value)}
+              />
+            </div>
+            <div className="form-group">
+              <label className="form-label" htmlFor="cdkey-mode">模式</label>
+              <select
+                id="cdkey-mode"
+                className="form-input"
+                value={settings.mode}
+                disabled={!canEdit}
+                onChange={(e) => update('mode', e.target.value as CDKeySettings['mode'])}
+              >
+                <option value="push_only">只推送</option>
+                <option value="auto_claim">自动领取</option>
+              </select>
+            </div>
+            <div className="form-group">
+              <label className="form-label" htmlFor="cdkey-daily-limit">每日领取上限</label>
+              <input
+                id="cdkey-daily-limit"
+                type="number"
+                min={0}
+                className="form-input"
+                value={settings.daily_claim_limit}
+                disabled={!canEdit}
+                onChange={(e) => updateNumber('daily_claim_limit', e.target.value)}
+              />
+            </div>
+            <div className="form-group">
+              <label className="form-label" htmlFor="cdkey-delay-min">领取延迟下限（秒）</label>
+              <input
+                id="cdkey-delay-min"
+                type="number"
+                min={0}
+                className="form-input"
+                value={settings.claim_delay_seconds_min}
+                disabled={!canEdit}
+                onChange={(e) => updateNumber('claim_delay_seconds_min', e.target.value)}
+              />
+            </div>
+            <div className="form-group">
+              <label className="form-label" htmlFor="cdkey-delay-max">领取延迟上限（秒）</label>
+              <input
+                id="cdkey-delay-max"
+                type="number"
+                min={0}
+                className="form-input"
+                value={settings.claim_delay_seconds_max}
+                disabled={!canEdit}
+                onChange={(e) => updateNumber('claim_delay_seconds_max', e.target.value)}
+              />
+            </div>
+            <div className="form-group">
+              <label className="form-label" htmlFor="cdkey-dedup-hours">去重冷却（小时）</label>
+              <input
+                id="cdkey-dedup-hours"
+                type="number"
+                min={0}
+                className="form-input"
+                value={settings.dedup_cooldown_hours}
+                disabled={!canEdit}
+                onChange={(e) => updateNumber('dedup_cooldown_hours', e.target.value)}
+              />
+            </div>
+          </div>
+
+          <label className="form-checkbox">
+            <input
+              type="checkbox"
+              checked={settings.risk_acknowledged}
+              disabled={!canEdit}
+              onChange={(e) => update('risk_acknowledged', e.target.checked)}
+            />
+            我理解自动领取会产生站点侧动作
+          </label>
+        </div>
+      </div>
+
+      <div className="section">
+        <h2>历史</h2>
+        <div className="table-wrapper">
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th>发现时间</th>
+                <th>帖子</th>
+                <th>领取链接</th>
+                <th>来源</th>
+                <th>位置</th>
+                <th>推送</th>
+                <th>领取</th>
+              </tr>
+            </thead>
+            <tbody>
+              {history.map((item) => (
+                <tr key={item.id}>
+                  <td className="td-nowrap">{formatTime(item.last_seen_at)}</td>
+                  <td>
+                    <a href={item.topic_url} target="_blank" rel="noreferrer">
+                      {item.topic_title}
+                    </a>
+                  </td>
+                  <td>
+                    <a href={item.receive_url} target="_blank" rel="noreferrer">
+                      {item.receive_uuid}
+                    </a>
+                  </td>
+                  <td>{item.source_key}</td>
+                  <td>{item.found_in}</td>
+                  <td>{statusLabel(item.push_status)}</td>
+                  <td title={item.claim_result_summary || undefined}>
+                    {statusLabel(item.claim_status)}
+                  </td>
+                </tr>
+              ))}
+              {history.length === 0 && (
+                <tr><td colSpan={7} className="td-muted">暂无 CDKey 命中</td></tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  );
+}
