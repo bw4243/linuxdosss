@@ -82,7 +82,7 @@ Out of scope:
 - Modify: `.trellis/tasks/06-09-web-monitor-observation-baseline-cdkey-scheduling/implement.jsonl`
 - Modify: `.trellis/tasks/06-09-web-monitor-observation-baseline-cdkey-scheduling/check.jsonl`
 
-- [ ] **Step 1: Create and start the Trellis task**
+- [x] **Step 1: Create and start the Trellis task**
 
 Run:
 
@@ -97,7 +97,7 @@ Expected:
 .trellis/tasks/06-09-web-monitor-observation-baseline-cdkey-scheduling
 ```
 
-- [ ] **Step 2: Write the task PRD**
+- [x] **Step 2: Write the task PRD**
 
 Create `.trellis/tasks/06-09-web-monitor-observation-baseline-cdkey-scheduling/prd.md` with:
 
@@ -142,7 +142,7 @@ Out of scope:
 - `python3 scripts/check_web_monitor.py` passes.
 ```
 
-- [ ] **Step 3: Add Trellis context**
+- [x] **Step 3: Add Trellis context**
 
 Run:
 
@@ -160,7 +160,7 @@ Added file: docs/superpowers/specs/2026-06-09-web-monitor-long-term-optimization
 Added file: docs/superpowers/plans/2026-06-09-web-monitor-observation-baseline-and-cdkey-scheduling.md
 ```
 
-- [ ] **Step 4: Validate the task**
+- [x] **Step 4: Validate the task**
 
 Run:
 
@@ -174,7 +174,7 @@ Expected:
 ✓ All validations passed
 ```
 
-- [ ] **Step 5: Commit task setup**
+- [x] **Step 5: Commit task setup**
 
 Run:
 
@@ -191,7 +191,7 @@ Expected: commit succeeds.
 - Create: `scripts/watch_monitor_status.py`
 - Create: `tests/test_watch_monitor_status.py`
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 Create `tests/test_watch_monitor_status.py`:
 
@@ -400,7 +400,7 @@ def test_main_prints_json(tmp_path: Path, capsys: pytest.CaptureFixture[str]) ->
     assert payload["cdkey"]["settings"]["mode"] == "push_only"
 ```
 
-- [ ] **Step 2: Run tests to verify RED**
+- [x] **Step 2: Run tests to verify RED**
 
 Run:
 
@@ -414,7 +414,7 @@ Expected:
 ModuleNotFoundError: No module named 'scripts.watch_monitor_status'
 ```
 
-- [ ] **Step 3: Implement the CLI**
+- [x] **Step 3: Implement the CLI**
 
 Create `scripts/watch_monitor_status.py`:
 
@@ -555,7 +555,7 @@ if __name__ == "__main__":
     raise SystemExit(main())
 ```
 
-- [ ] **Step 4: Run tests to verify GREEN**
+- [x] **Step 4: Run tests to verify GREEN**
 
 Run:
 
@@ -569,7 +569,7 @@ Expected:
 4 passed
 ```
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 Run:
 
@@ -586,7 +586,7 @@ Expected: commit succeeds.
 - Create: `watch_runtime/cdkey_schedule.py`
 - Create: `watch_runtime/tests/test_cdkey_schedule.py`
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 Create `watch_runtime/tests/test_cdkey_schedule.py`:
 
@@ -629,7 +629,7 @@ def test_invalid_values_are_clamped_to_one_minute() -> None:
     assert result["effective_min_interval_minutes"] == 1
 ```
 
-- [ ] **Step 2: Run tests to verify RED**
+- [x] **Step 2: Run tests to verify RED**
 
 Run:
 
@@ -643,7 +643,7 @@ Expected:
 ModuleNotFoundError: No module named 'watch_runtime.cdkey_schedule'
 ```
 
-- [ ] **Step 3: Implement the helper**
+- [x] **Step 3: Implement the helper**
 
 Create `watch_runtime/cdkey_schedule.py`:
 
@@ -699,7 +699,7 @@ def describe_cdkey_cadence(
 __all__ = ["describe_cdkey_cadence"]
 ```
 
-- [ ] **Step 4: Run tests to verify GREEN**
+- [x] **Step 4: Run tests to verify GREEN**
 
 Run:
 
@@ -713,7 +713,7 @@ Expected:
 3 passed
 ```
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 Run:
 
@@ -733,7 +733,7 @@ Expected: commit succeeds.
 - Modify: `web_admin/frontend/src/pages/CDKeyPage.tsx`
 - Modify: `web_admin/frontend/src/pages/__tests__/CDKeyPage.test.tsx`
 
-- [ ] **Step 1: Write the failing backend test**
+- [x] **Step 1: Write the failing backend test**
 
 Modify `web_admin/tests/test_watch_api.py` in `TestWatchAPI.test_get_cdkey_settings_as_viewer` so it asserts the scheduling fields:
 
@@ -745,7 +745,7 @@ Modify `web_admin/tests/test_watch_api.py` in `TestWatchAPI.test_get_cdkey_setti
         assert "全局 watch 扫描周期" in resp.json()["cadence_note"]
 ```
 
-- [ ] **Step 2: Run backend test to verify RED**
+- [x] **Step 2: Run backend test to verify RED**
 
 Run:
 
@@ -759,7 +759,7 @@ Expected:
 KeyError: 'configured_interval_minutes'
 ```
 
-- [ ] **Step 3: Implement backend fields**
+- [x] **Step 3: Implement backend fields**
 
 Modify `web_admin/routers/watch.py`:
 
@@ -825,7 +825,7 @@ Also update `update_cdkey_settings()` to return the same enriched shape after sa
         }
 ```
 
-- [ ] **Step 4: Run backend tests to verify GREEN**
+- [x] **Step 4: Run backend tests to verify GREEN**
 
 Run:
 
@@ -839,7 +839,7 @@ Expected:
 2 passed
 ```
 
-- [ ] **Step 5: Write failing frontend test**
+- [x] **Step 5: Write failing frontend test**
 
 Modify every mocked CDKey settings object in `web_admin/frontend/src/pages/__tests__/CDKeyPage.test.tsx` to include:
 
@@ -857,7 +857,7 @@ Then add this assertion to `renders settings and history`:
     expect(screen.getByText(/实际最短约 10 分钟/)).toBeInTheDocument();
 ```
 
-- [ ] **Step 6: Run frontend test to verify RED**
+- [x] **Step 6: Run frontend test to verify RED**
 
 Run:
 
@@ -872,7 +872,7 @@ Expected:
 Unable to find an element with the text: /实际最短约 10 分钟/
 ```
 
-- [ ] **Step 7: Implement frontend display**
+- [x] **Step 7: Implement frontend display**
 
 Modify `web_admin/frontend/src/types/cdkey.ts`:
 
@@ -899,7 +899,7 @@ Add a compact note near the CDKey scan interval input:
               <p className="form-help">{settings.cadence_note}</p>
 ```
 
-- [ ] **Step 8: Run frontend test to verify GREEN**
+- [x] **Step 8: Run frontend test to verify GREEN**
 
 Run:
 
@@ -914,7 +914,7 @@ Expected:
 5 passed
 ```
 
-- [ ] **Step 9: Commit**
+- [x] **Step 9: Commit**
 
 Run:
 
@@ -931,7 +931,7 @@ Expected: commit succeeds.
 - Create: `docs/web_monitor_observation_runbook.md`
 - Create: `docs/web_monitor_observation_report_template.md`
 
-- [ ] **Step 1: Write the runbook**
+- [x] **Step 1: Write the runbook**
 
 Create `docs/web_monitor_observation_runbook.md`:
 
@@ -986,7 +986,7 @@ Move beyond observation only after one of these is true:
 - a live HAR/fixture exists for CDKey claim protocol.
 ```
 
-- [ ] **Step 2: Write the report template**
+- [x] **Step 2: Write the report template**
 
 Create `docs/web_monitor_observation_report_template.md`:
 
@@ -1037,7 +1037,7 @@ latest_error=
 - Deferred tasks:
 ```
 
-- [ ] **Step 3: Verify docs render as plain Markdown**
+- [x] **Step 3: Verify docs render as plain Markdown**
 
 Run:
 
@@ -1047,7 +1047,7 @@ rg -n "TO""DO|TB""D|fill in ""details" docs/web_monitor_observation_runbook.md d
 
 Expected: no matches, exit code 1.
 
-- [ ] **Step 4: Commit**
+- [x] **Step 4: Commit**
 
 Run:
 
@@ -1064,7 +1064,7 @@ Expected: commit succeeds.
 - Modify: `scripts/check_web_monitor.py`
 - Modify: `tests/test_check_web_monitor.py`
 
-- [ ] **Step 1: Write failing regression command test**
+- [x] **Step 1: Write failing regression command test**
 
 Modify `tests/test_check_web_monitor.py`:
 
@@ -1091,7 +1091,7 @@ def test_build_commands_lists_keyword_and_cdkey_monitor_suites() -> None:
     ]
 ```
 
-- [ ] **Step 2: Run test to verify RED**
+- [x] **Step 2: Run test to verify RED**
 
 Run:
 
@@ -1105,7 +1105,7 @@ Expected:
 AssertionError
 ```
 
-- [ ] **Step 3: Update regression command**
+- [x] **Step 3: Update regression command**
 
 Modify `scripts/check_web_monitor.py`:
 
@@ -1127,7 +1127,7 @@ def build_commands(python_executable: str) -> list[list[str]]:
     ]
 ```
 
-- [ ] **Step 4: Run test to verify GREEN**
+- [x] **Step 4: Run test to verify GREEN**
 
 Run:
 
@@ -1141,7 +1141,7 @@ Expected:
 1 passed
 ```
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 Run:
 
@@ -1158,7 +1158,7 @@ Expected: commit succeeds.
 - Modify: `.trellis/tasks/06-09-web-monitor-observation-baseline-cdkey-scheduling/prd.md`
 - Create: `.trellis/tasks/06-09-web-monitor-observation-baseline-cdkey-scheduling/research/verification.md`
 
-- [ ] **Step 1: Run focused tests**
+- [x] **Step 1: Run focused tests**
 
 Run:
 
@@ -1173,7 +1173,7 @@ Expected:
 all selected tests pass
 ```
 
-- [ ] **Step 2: Run full focused regression**
+- [x] **Step 2: Run full focused regression**
 
 Run:
 
@@ -1189,7 +1189,7 @@ watch_runtime/tests: passed
 web_admin watch/settings API tests: passed
 ```
 
-- [ ] **Step 3: Run frontend CDKey page test**
+- [x] **Step 3: Run frontend CDKey page test**
 
 Run:
 
@@ -1204,7 +1204,7 @@ Expected:
 5 passed
 ```
 
-- [ ] **Step 4: Dispatch check/review subagent**
+- [x] **Step 4: Dispatch check/review subagent**
 
 Ask a check/review subagent to verify:
 
@@ -1217,7 +1217,7 @@ Ask a check/review subagent to verify:
 
 Expected: subagent returns no blocking findings.
 
-- [ ] **Step 5: Write verification report**
+- [x] **Step 5: Write verification report**
 
 Create `.trellis/tasks/06-09-web-monitor-observation-baseline-cdkey-scheduling/research/verification.md` with:
 
@@ -1251,7 +1251,7 @@ cd web_admin/frontend && npm test -- src/pages/__tests__/CDKeyPage.test.tsx
 Weeks 1-2 slice is complete if all commands pass and review has no blocking findings.
 ```
 
-- [ ] **Step 6: Validate Trellis task**
+- [x] **Step 6: Validate Trellis task**
 
 Run:
 
@@ -1268,7 +1268,7 @@ Expected:
 
 The `rg` command should return no matches.
 
-- [ ] **Step 7: Commit verification**
+- [x] **Step 7: Commit verification**
 
 Run:
 
@@ -1279,7 +1279,7 @@ git commit -m "docs(task): verify web monitor observation baseline"
 
 Expected: commit succeeds.
 
-- [ ] **Step 8: Archive task**
+- [x] **Step 8: Archive task**
 
 Run:
 
