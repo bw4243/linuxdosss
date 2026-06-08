@@ -20,6 +20,9 @@ _GENERIC_TERMS = {
     "api",
     "model",
     "agent",
+    "plus",
+    "sso",
+    "team",
     "中转",
     "模型",
 }

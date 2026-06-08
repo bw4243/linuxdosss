@@ -248,6 +248,23 @@ class TestSuggestionGeneration:
         assert can_apply is False
         assert "generic" in reason.lower() or "broad" in reason.lower()
 
+    def test_marks_team_account_tokens_high_risk(self, migrated_db):
+        from web_admin.services.watch_tuning import WatchTuningService
+
+        service = WatchTuningService(migrated_db)
+
+        for token in ("team", "plus", "sso"):
+            risk, can_apply, _reason = service.classify_risk(
+                {
+                    "suggestion_type": "add_keyword",
+                    "proposed_change": {"include_keyword": token},
+                    "support_count": 3,
+                }
+            )
+
+            assert risk == "high"
+            assert can_apply is False
+
     def test_generates_medium_phrase_suggestion_for_unmatched_relevant(self, migrated_db):
         from web_admin.services.watch_tuning import WatchTuningService
 
