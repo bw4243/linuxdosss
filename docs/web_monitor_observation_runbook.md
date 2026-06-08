@@ -1,0 +1,92 @@
+# Web Monitor Observation Runbook
+
+This runbook is for the weeks 1-2 observation baseline of Web monitor keyword
+and CDKey monitoring. It is read-only by default and must not trigger a live
+scan, browser session, notification push, or CDKey claim.
+
+## Scope
+
+Use this workflow when you need to understand current Web monitor health before
+changing keyword rules, CDKey cadence, or claim behavior.
+
+In scope:
+
+- keyword watch run and hit counts;
+- pending, notified, and skipped keyword hit counts;
+- CDKey settings, detections, run counts, manual claim queue count, and latest
+  errors;
+- CDKey scheduling interpretation.
+
+Out of scope:
+
+- live scan execution;
+- browser validation;
+- notification push tests;
+- manual or automatic CDKey claim attempts.
+
+## Read-Only Snapshot
+
+Run the status command against the persisted Web Admin SQLite database:
+
+```bash
+python3 scripts/watch_monitor_status.py --db user_data/web_admin.db
+```
+
+The command opens SQLite with `mode=ro`. If the database does not exist, it
+fails instead of creating or migrating a new database.
+
+Expected top-level sections:
+
+- `database`: database path and `read_only=true`;
+- `keyword`: total watch runs, total hits, pending/notified/skipped counts,
+  latest run, and latest error;
+- `cdkey`: settings, detection count, manual claim queue count, CDKey run count,
+  latest CDKey run, latest detection, and latest error.
+
+## CDKey Cadence
+
+CDKey has its own configured `scan_interval_minutes`, but the current runtime
+checks CDKey due state from the global watch scan tick. Therefore the actual
+minimum CDKey scan cadence is:
+
+```text
+max(cdkey.scan_interval_minutes, watch.scan_interval_minutes)
+```
+
+Example:
+
+- global watch scan interval: `10` minutes;
+- CDKey configured scan interval: `2` minutes;
+- actual minimum CDKey scan cadence: `10` minutes.
+
+The CDKey settings API and Web Admin CDKey page expose the same interpretation:
+
+- `configured_interval_minutes`;
+- `global_scan_interval_minutes`;
+- `effective_min_interval_minutes`;
+- `bounded_by_global_scan`;
+- `cadence_note`.
+
+Do not treat a shorter CDKey interval as an independent timer in this slice.
+Adding an independent CDKey scheduler is a later design decision.
+
+## Weekly Observation Steps
+
+1. Run the read-only status command.
+2. Copy the JSON summary into the weekly observation report.
+3. Review `keyword.latest_error` and `cdkey.latest_error`.
+4. Check whether `keyword.pending_count` is growing across observations.
+5. Check whether `cdkey.manual_claim_queue_count` is stuck above zero.
+6. Confirm the CDKey cadence note matches the intended operational expectation.
+7. Record any proposed changes as observations, not immediate rule changes.
+
+## Acceptance Gates
+
+Before changing keyword rules or CDKey behavior, the report should answer:
+
+- Are keyword runs executing on the expected schedule?
+- Are pending hits accumulating without notification?
+- Are CDKey detections appearing when shared receive links are present?
+- Is the effective CDKey cadence acceptable for the current phase?
+- Is auto-claim still disabled unless explicitly acknowledged and configured?
+
