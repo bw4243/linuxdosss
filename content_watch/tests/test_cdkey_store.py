@@ -72,6 +72,7 @@ class TestCDKeySettings(_CDKeyStoreCase):
     def test_save_settings_rejects_invalid_mode_and_negative_numbers(self) -> None:
         invalid_payloads = [
             {"mode": "claim_first"},
+            {"scan_interval_minutes": 0},
             {"scan_interval_minutes": -1},
             {"claim_delay_seconds_min": -1},
             {"claim_delay_seconds_max": -1},

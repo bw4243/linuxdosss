@@ -849,8 +849,8 @@ class WatchStore:
         claim_delay_seconds_max = int(merged["claim_delay_seconds_max"])
         daily_claim_limit = int(merged["daily_claim_limit"])
         dedup_cooldown_hours = int(merged["dedup_cooldown_hours"])
-        if scan_interval_minutes < 0:
-            raise WatchStoreError("cdkey scan_interval_minutes must be >= 0")
+        if scan_interval_minutes < 1:
+            raise WatchStoreError("cdkey scan_interval_minutes must be >= 1")
         if claim_delay_seconds_min < 0:
             raise WatchStoreError("cdkey claim_delay_seconds_min must be >= 0")
         if claim_delay_seconds_max < 0:
