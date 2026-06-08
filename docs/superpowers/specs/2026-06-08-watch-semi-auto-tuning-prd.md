@@ -594,6 +594,36 @@ Operational decision:
 - Treat single-sample phrase suggestions and broad account/API tokens as
   evidence, not durable rule changes.
 
+Follow-up labeling on 2026-06-08:
+
+- Added labels for the remaining obvious `unmatched_sample` observations.
+- Updated production DB quality snapshot:
+  - `feedback_total=111`
+  - `relevant=47`
+  - `irrelevant=64`
+  - `approved_precision=1.0`
+  - `llm_false_reject_count=2`
+  - `unmatched_relevant_count=22`
+  - `candidate_to_hit_rate=0.7857142857142857`
+  - `llm_reject_rate=0.17857142857142858`
+- Remaining unlabeled rows are `first_pass_candidate` observations only; do not
+  bulk-label them until the metric design explicitly needs candidate-stage
+  labels.
+- Fixture candidate export was refreshed at
+  `/tmp/ai_rule_regression_export.json` with:
+  - `relevant=45`
+  - `irrelevant_no_keyword_match=61`
+  - `llm_rejected_keyword_hits=5`
+
+No-op validation scan on 2026-06-08:
+
+- Ran against a copied SQLite database with no-op push strategy.
+- Result: `fetched_count=30`, `hit_count=9`, `llm_rejected_count=0`,
+  `notify_count=0`.
+- New hit titles included a mix of useful AI/Codex/Figma topics and lower-signal
+  account or "速蹬" topics. This indicates the next tuning pass should review
+  account-resource false positives before any real push expansion.
+
 ## Implementation Decisions
 
 1. Suggestions should be persisted. A persisted suggestion ID is required for
