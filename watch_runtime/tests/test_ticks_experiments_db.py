@@ -181,7 +181,7 @@ class _PushStrategy:
     def __init__(self):
         self.dispatched: list[int] = []
 
-    def dispatch_one(self, *, hit_id, item, score, reasons):
+    def dispatch_one(self, *, hit_id, item, score, reasons, notify_channels=()):
         self.dispatched.append(hit_id)
         return SimpleNamespace(total_pushed=1)
 
