@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
-from datetime import datetime, timezone
+import random
+from datetime import datetime, timedelta, timezone
 from typing import Any, Iterable, Mapping
 
 from content_watch.cdkey import CDKeyDetection, extract_cdkey_links, is_cdkey_candidate_text
@@ -67,8 +69,22 @@ async def run_cdkey_claim_tick(
         logger.info("cdkey claim: executor unavailable; skipping")
         return
 
+    sleep = runtime.get("cdkey_claim_sleep", asyncio.sleep)
+    random_uniform = runtime.get("cdkey_claim_random_uniform", random.uniform)
+    delay_min = float(settings.get("claim_delay_seconds_min", 0) or 0)
+    delay_max = float(settings.get("claim_delay_seconds_max", delay_min) or delay_min)
+    failure_cooldown = timedelta(
+        minutes=int(settings.get("claim_failure_cooldown_minutes", 0) or 0)
+    )
     claimed_today = store.count_cdkey_claimed_today(now=anchor)
     for detection in store.list_cdkey_detections(limit=50, offset=0):
+        if _claim_failed_within_cooldown(
+            store=store,
+            detection=detection,
+            now=anchor,
+            cooldown=failure_cooldown,
+        ):
+            continue
         decision = should_attempt_claim(
             settings=settings,
             detection=detection,
@@ -77,6 +93,9 @@ async def run_cdkey_claim_tick(
         )
         if not decision.allowed:
             continue
+
+        if delay_max > 0:
+            await sleep(float(random_uniform(delay_min, delay_max)))
 
         detection_id = int(detection["id"])
         store.mark_cdkey_claim_status(
@@ -278,6 +297,41 @@ def _push_claim_result(
         notifier.notify(payload)
     except Exception:  # noqa: BLE001 - notification must not undo claim state
         logger.exception("cdkey claim: result notification failed")
+
+
+def _claim_failed_within_cooldown(
+    *,
+    store: Any,
+    detection: Mapping[str, Any],
+    now: datetime,
+    cooldown: timedelta,
+) -> bool:
+    if str(detection.get("claim_status") or "") != "claim_failed":
+        return False
+    if cooldown <= timedelta(0):
+        return False
+    checker = getattr(store, "cdkey_claim_failed_within_cooldown", None)
+    if checker is not None:
+        return bool(checker(detection, now=now))
+    attempted_at = _parse_datetime(detection.get("claim_attempted_at"))
+    if attempted_at is None:
+        return False
+    return now - attempted_at < cooldown
+
+
+def _parse_datetime(value: Any) -> datetime | None:
+    if isinstance(value, datetime):
+        parsed = value
+    elif value:
+        try:
+            parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        except ValueError:
+            return None
+    else:
+        return None
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
 
 
 def _collector_kind(runtime: Mapping[str, Any], source: Any) -> str:

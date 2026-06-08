@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -143,9 +143,7 @@ class _ClaimStore(_FakeStore):
         self.settings["risk_acknowledged"] = True
         self.settings["daily_claim_limit"] = 5
         self.claim_updates: list[tuple[int, str, str]] = []
-
-    def list_cdkey_detections(self, *, limit=50, offset=0):
-        return [
+        self.claim_detections = [
             {
                 "id": 1,
                 "receive_url": "https://cdk.linux.do/receive/11111111-2222-3333-4444-555555555555",
@@ -155,9 +153,15 @@ class _ClaimStore(_FakeStore):
             }
         ]
 
+    def list_cdkey_detections(self, *, limit=50, offset=0):
+        return list(self.claim_detections)
+
     def count_cdkey_claimed_today(self, *, now):
         assert now == NOW
         return 0
+
+    def cdkey_claim_failed_within_cooldown(self, detection, *, now):
+        return False
 
     def mark_cdkey_claim_status(
         self,
@@ -328,3 +332,121 @@ async def test_cdkey_claim_tick_records_executor_failure():
         (1, "claim_pending", "attempting"),
         (1, "claim_failed", "claim boom"),
     ]
+
+
+@pytest.mark.asyncio
+async def test_cdkey_claim_tick_paces_multiple_claims_with_configured_delay():
+    store = _ClaimStore()
+    store.claim_detections = [
+        {
+            "id": 1,
+            "receive_url": "https://cdk.linux.do/receive/11111111-2222-3333-4444-555555555555",
+            "topic_title": "CDKey 1",
+            "topic_url": "https://linux.do/t/1",
+            "claim_status": "not_attempted",
+        },
+        {
+            "id": 2,
+            "receive_url": "https://cdk.linux.do/receive/22222222-3333-4444-5555-666666666666",
+            "topic_title": "CDKey 2",
+            "topic_url": "https://linux.do/t/2",
+            "claim_status": "not_attempted",
+        },
+    ]
+    calls: list[tuple[str, int]] = []
+    sleeps: list[float] = []
+    random_ranges: list[tuple[float, float]] = []
+
+    async def claim(detection):
+        calls.append(("claim", detection["id"]))
+        return "claimed", "领取成功"
+
+    async def sleep(delay):
+        sleeps.append(delay)
+
+    def random_uniform(min_seconds, max_seconds):
+        random_ranges.append((min_seconds, max_seconds))
+        return 4.5
+
+    await run_cdkey_claim_tick(
+        runtime={
+            "cdkey_claim_executor": SimpleNamespace(claim=claim),
+            "cdkey_claim_sleep": sleep,
+            "cdkey_claim_random_uniform": random_uniform,
+            "notifier": _FakeNotifier(),
+        },
+        store=store,
+        now=NOW,
+    )
+
+    assert calls == [("claim", 1), ("claim", 2)]
+    assert random_ranges == [(3, 9), (3, 9)]
+    assert sleeps == [4.5, 4.5]
+
+
+@pytest.mark.asyncio
+async def test_cdkey_claim_tick_waits_configured_delay_before_claim():
+    store = _ClaimStore()
+    store.settings["claim_delay_seconds_min"] = 4
+    store.settings["claim_delay_seconds_max"] = 4
+    sleeps: list[float] = []
+
+    async def sleep(delay):
+        sleeps.append(delay)
+
+    async def claim(detection):
+        return "claimed", "领取成功"
+
+    await run_cdkey_claim_tick(
+        runtime={
+            "cdkey_claim_executor": SimpleNamespace(claim=claim),
+            "cdkey_claim_sleep": sleep,
+            "cdkey_claim_random_uniform": lambda low, high: high,
+            "notifier": _FakeNotifier(),
+        },
+        store=store,
+        now=NOW,
+    )
+
+    assert sleeps == [4]
+
+
+@pytest.mark.asyncio
+async def test_cdkey_claim_tick_skips_recent_claim_failures_during_cooldown():
+    store = _ClaimStore()
+    store.settings["claim_failure_cooldown_minutes"] = 60
+    store.claim_detections = [
+        {
+            "id": 1,
+            "receive_url": "https://cdk.linux.do/receive/11111111-2222-3333-4444-555555555555",
+            "topic_title": "CDKey",
+            "topic_url": "https://linux.do/t/1",
+            "claim_status": "claim_failed",
+            "claim_attempted_at": NOW - timedelta(minutes=10),
+        }
+    ]
+    cooldown_checks: list[tuple[int, datetime]] = []
+    claim_calls: list[int] = []
+
+    def failed_within_cooldown(detection, *, now):
+        cooldown_checks.append((detection["id"], now))
+        return True
+
+    async def claim(detection):
+        claim_calls.append(detection["id"])
+        return "claimed", "领取成功"
+
+    store.cdkey_claim_failed_within_cooldown = failed_within_cooldown
+
+    await run_cdkey_claim_tick(
+        runtime={
+            "cdkey_claim_executor": SimpleNamespace(claim=claim),
+            "notifier": _FakeNotifier(),
+        },
+        store=store,
+        now=NOW,
+    )
+
+    assert cooldown_checks == [(1, NOW)]
+    assert claim_calls == []
+    assert store.claim_updates == []

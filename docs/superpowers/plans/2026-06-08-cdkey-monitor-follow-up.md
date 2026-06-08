@@ -787,7 +787,7 @@ git commit -m "feat(watch): persist cdkey manual claim queue"
 - Modify: `watch_runtime/cdkey_tick.py`
 - Modify: `watch_runtime/tests/test_cdkey_tick.py`
 
-- [ ] **Step 1: Write failing pacing tests**
+- [x] **Step 1: Write failing pacing tests**
 
 Append to `watch_runtime/tests/test_cdkey_tick.py`:
 
@@ -846,7 +846,7 @@ async def test_cdkey_claim_tick_uses_configured_failure_cooldown() -> None:
     assert calls == []
 ```
 
-- [ ] **Step 2: Run pacing tests and verify red**
+- [x] **Step 2: Run pacing tests and verify red**
 
 Run:
 
@@ -857,7 +857,7 @@ pytest watch_runtime/tests/test_cdkey_tick.py::test_cdkey_claim_tick_waits_confi
 
 Expected: FAIL because `run_cdkey_claim_tick` does not use delay hooks or configurable cooldown.
 
-- [ ] **Step 3: Implement pacing helpers**
+- [x] **Step 3: Implement pacing helpers**
 
 In `watch_runtime/cdkey_tick.py`, import `asyncio`, `random`, and `timedelta`. Add:
 
@@ -894,7 +894,7 @@ async def _sleep_before_claim(runtime: Mapping[str, Any], settings: Mapping[str,
 
 Use `_claim_failure_in_cooldown(..., cooldown_minutes=settings.get("claim_failure_cooldown_minutes", 60))` before `should_attempt_claim`, and call `_sleep_before_claim(...)` immediately before `executor.claim(detection)`.
 
-- [ ] **Step 4: Run pacing tests and verify green**
+- [x] **Step 4: Run pacing tests and verify green**
 
 Run:
 
@@ -904,7 +904,7 @@ pytest watch_runtime/tests/test_cdkey_tick.py -v
 
 Expected: PASS.
 
-- [ ] **Step 5: Commit pacing**
+- [x] **Step 5: Commit pacing**
 
 Run:
 
