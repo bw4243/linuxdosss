@@ -45,3 +45,52 @@ Harden the `ai` watch final-stage filter so documented false approvals are rejec
   - Kimi model capability
   - Gemini usage
   - AI side-project story
+
+## No-Op Gate
+
+- Suggestion queue precheck: `{'pending': 0, 'validated': 0}`.
+- First quick no-op summary:
+  - `fetched_count`: 30
+  - `hit_count`: 5
+  - `llm_rejected_count`: 2
+  - `notify_count=0`
+- First detailed no-op summary:
+  - `fetched_count`: 30
+  - `hit_count`: 6
+  - `llm_rejected_count`: 3
+  - `notify_count=0`
+- First detailed no-op reviewed titles:
+  - `codex team来蹬 还有位置 -> skipped/llm_rejected/irrelevant; semantic reason: low-signal final-stage guardrail: account_resource term '来蹬'`
+  - `codex 频繁 cyber，求助 -> pending/enriched_hit/review; semantic reason: codex usage/support issue`
+  - `理解在AI时代还有价值吗？ -> skipped/llm_rejected/review; semantic reason: philosophy/reflection topic`
+  - `any大善人的gpt怎么蹬不动？ -> pending/enriched_hit/irrelevant; semantic reason: service/account availability issue`
+  - `CC-switch新版本，cc或者codex开启路由后不显示实际使用的模型咋整，显示的是开启路由前最后使用的模型 -> pending/enriched_hit/relevant; semantic reason: model/router display technical issue`
+  - `codex team的bug sso是怎么弄的(附13codex积分脚本) -> skipped/llm_rejected/irrelevant; semantic reason: low-signal final-stage guardrail: account_resource term 'team'`
+- Follow-up action from first detailed no-op:
+  - Added RED/GREEN coverage for `any大善人的gpt怎么蹬不动？`.
+  - Preserved positive control for the CC-switch model display support topic.
+- Second quick no-op summary:
+  - `fetched_count`: 30
+  - `hit_count`: 5
+  - `llm_rejected_count`: 4
+  - `notify_count=0`
+- Second detailed no-op summary:
+  - `fetched_count`: 30
+  - `hit_count`: 8
+  - `llm_rejected_count`: 7
+  - `notify_count=0`
+- Second detailed no-op reviewed titles:
+  - `开Codex空间 13积分以及长连接教程 -> skipped/llm_rejected/irrelevant; semantic reason: low-signal final-stage guardrail: account_resource term 'team'`
+  - `理解在AI时代还有价值吗？ -> pending/enriched_hit/review; semantic reason: AI philosophy/reflection topic`
+  - `AI PPT赛道终结者，史上最最最强 PPT Skill：图片PPT转可编辑PPTX文档 -> skipped/llm_rejected/review; semantic reason: low-signal final-stage guardrail: account_resource term 'plus'`
+  - `针对鸿蒙系统的app开发。有哪个大模型支持的比较好。有佬清楚吗？ -> skipped/llm_rejected/review; semantic reason: shallow model-support question`
+  - `基于B站大佬【Codex 跳过手机号验证从零开始全程无剪辑】分析 -> skipped/llm_rejected/irrelevant; semantic reason: low-signal final-stage guardrail: login_verification term '手机号验证'`
+  - `[富可敌国]gpt纯Pro号池低至0.13！中转界pdd来袭！更有阿里满血直连 token plan。评论送送送～ -> skipped/llm_rejected/irrelevant; semantic reason: low-signal final-stage guardrail: account_resource term '号池'`
+  - `6.8大笑脸证券万1免5开户！【联名】[合租巴士]gpt-5.5低至0.07/刀，评论留id送额度！新老用户都送！ -> skipped/llm_rejected/irrelevant; semantic reason: low-signal final-stage guardrail: account_resource term '额度'`
+  - `没得玩了gpt-free 感觉不用注册了，一个月只有1刀左右的额度，还要接码 -> skipped/llm_rejected/irrelevant; semantic reason: shallow quota/registration complaint`
+
+Decision:
+
+- Real scan allowed in this task: no.
+- No additional keyword expansion needed.
+- `理解在AI时代还有价值吗？` remains a review-boundary item rather than a deterministic guardrail target in this iteration.
