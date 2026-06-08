@@ -504,5 +504,22 @@ class TestServiceCallbackWiring(unittest.TestCase):
         self.assertEqual(calls, ["watch_scan", "cdkey_scan", "cdkey_claim"])
 
 
+class TestCDKeyOnlyStartup(unittest.TestCase):
+    def test_enabled_rule_count_includes_enabled_cdkey_monitor(self):
+        assembly = WatchRuntimeAssembly(
+            WatchRuntimeConfig(
+                db_path="/tmp/test.db",
+                watch_profile_path=Path("/tmp/profile.json"),
+            )
+        )
+        store = MagicMock()
+        store.summarize_status.return_value = SimpleNamespace(active_rule_count=0)
+        store.list_rules.return_value = []
+        store.get_cdkey_settings.return_value = {"enabled": True}
+        assembly._store = store
+
+        self.assertEqual(assembly.enabled_rule_count(), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

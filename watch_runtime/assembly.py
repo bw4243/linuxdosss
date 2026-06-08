@@ -295,13 +295,16 @@ class WatchRuntimeAssembly:
             return self._service
 
     def enabled_rule_count(self) -> int:
-        """Return the active rule count, or 0 when the store is unavailable."""
+        """Return enabled keyword-rule count plus enabled built-in monitors."""
         try:
             store = self.store()
         except WatchRuntimeError:
             return 0
         try:
-            return int(store.summarize_status().active_rule_count)
+            rules = store.list_rules()
+            normal_count = sum(1 for rule in rules if getattr(rule, "enabled", False))
+            cdkey_enabled = bool(store.get_cdkey_settings().get("enabled", False))
+            return normal_count + (1 if cdkey_enabled else 0)
         except Exception:  # noqa: BLE001
             return 0
 

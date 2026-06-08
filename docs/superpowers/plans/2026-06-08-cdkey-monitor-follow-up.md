@@ -1274,7 +1274,7 @@ git commit -m "feat(web-admin): refine cdkey claim actions"
 - Modify: `watch_runtime/assembly.py`
 - Modify: `watch_runtime/tests/test_assembly.py`
 
-- [ ] **Step 1: Write failing startup tests**
+- [x] **Step 1: Write failing startup tests**
 
 Append to `watch_runtime/tests/test_assembly.py`:
 
@@ -1290,7 +1290,7 @@ class TestCDKeyOnlyStartup(unittest.TestCase):
         self.assertEqual(assembly.enabled_rule_count(), 1)
 ```
 
-- [ ] **Step 2: Run startup tests and verify red**
+- [x] **Step 2: Run startup tests and verify red**
 
 Run:
 
@@ -1300,7 +1300,7 @@ pytest watch_runtime/tests/test_assembly.py::TestCDKeyOnlyStartup -v
 
 Expected: FAIL because `enabled_rule_count()` only counts enabled normal watch rules.
 
-- [ ] **Step 3: Include CDKey in enabled count**
+- [x] **Step 3: Include CDKey in enabled count**
 
 Replace `WatchRuntimeAssembly.enabled_rule_count()` with:
 
@@ -1320,7 +1320,7 @@ Replace `WatchRuntimeAssembly.enabled_rule_count()` with:
             return 0
 ```
 
-- [ ] **Step 4: Run startup tests and verify green**
+- [x] **Step 4: Run startup tests and verify green**
 
 Run:
 
@@ -1330,7 +1330,7 @@ pytest watch_runtime/tests/test_assembly.py content_watch/tests/test_watch_sched
 
 Expected: PASS.
 
-- [ ] **Step 5: Commit startup fix**
+- [x] **Step 5: Commit startup fix**
 
 Run:
 
