@@ -94,3 +94,17 @@ Decision:
 - Real scan allowed in this task: no.
 - No additional keyword expansion needed.
 - `理解在AI时代还有价值吗？` remains a review-boundary item rather than a deterministic guardrail target in this iteration.
+
+## Final Decision
+
+- Cumulative metrics: `{'rule_name': 'ai', 'rule_hash': '2ee889a9ae1ae80c', 'source_key': 'latest', 'feedback_total': 152, 'relevant': 58, 'irrelevant': 94, 'approved_hits_relevant': 29, 'approved_hits_irrelevant': 7, 'approved_precision': 0.8055555555555556, 'llm_false_reject_count': 5, 'unmatched_relevant_count': 23, 'irrelevant_keyword_hit_count': 7, 'candidate_count': 55, 'hit_count': 36, 'candidate_to_hit_rate': 0.6545454545454545, 'llm_reject_rate': 0.32727272727272727}`.
+- Recent-window metrics: `{'rule_name': 'ai', 'rule_hash': '346d36b34c0e3cf6', 'source_key': 'latest', 'feedback_total': 30, 'relevant': 10, 'irrelevant': 20, 'approved_hits_relevant': 7, 'approved_hits_irrelevant': 5, 'approved_precision': 0.5833333333333334, 'llm_false_reject_count': 3, 'unmatched_relevant_count': 0, 'irrelevant_keyword_hit_count': 5, 'candidate_count': 25, 'hit_count': 12, 'candidate_to_hit_rate': 0.48, 'llm_reject_rate': 0.52}`.
+- Suggestion queue: `pending=0`, `validated=0`.
+- Real scan run during this task: no.
+
+Decision:
+
+- Deterministic final-stage filtering is now stronger for social-hook GPT posts, service-status threads, shallow support/availability posts, and Any/GPT service availability false approvals.
+- Focused regression and no-op validation passed with `notify_count=0`.
+- A future real scan can be considered only after explicit user approval and DB backup.
+- If the next real observation shows `理解在AI时代还有价值吗？` or similar philosophy/reflection topics are unwanted pushes, handle them in a separate no-op-only hardening loop with a dedicated positive/negative boundary set.
