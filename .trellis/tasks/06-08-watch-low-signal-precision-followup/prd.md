@@ -100,3 +100,24 @@ The runbook must say:
   - `pytest content_watch/tests/test_rules.py -q`
 - `generate_suggestions("ai")` does not create new pending suggestions from low-signal account-resource evidence.
 - The worktree contains no committed runtime DB, `.env`, cache, or browser artifacts.
+
+## 2026-06-08 Completion Evidence
+
+- Added `samples.low_signal_keyword_hits` fixture coverage and regression assertions.
+- Added deterministic title classification in `web_admin.services.watch_tuning.classify_low_signal_title`.
+- Suppressed durable phrase and repeated-entity keyword suggestions from low-signal unmatched feedback.
+- Documented low-signal no-op review in `docs/watch_tuning_runbook.md`.
+- Recorded implementation status in `docs/superpowers/specs/2026-06-08-watch-semi-auto-tuning-prd.md`.
+- Verified focused tests:
+  - `pytest content_watch/tests/test_ai_rule_regression.py web_admin/tests/test_watch_tuning.py content_watch/tests/test_rules.py -q`
+  - Result: `64 passed, 6 warnings`.
+- Verified production suggestion queue:
+  - `pending=0`
+  - `validated=0`
+- Verified ignored runtime/cache artifacts are not staged.
+
+Decision:
+
+- Follow-up is complete.
+- Keep low-signal evidence visible in fixtures and feedback.
+- Do not create durable tuning suggestions from account-resource or login-verification rows without repeated non-account model/tool evidence.
