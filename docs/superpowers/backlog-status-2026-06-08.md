@@ -8,6 +8,9 @@
 - Keyword false-reject research for short Codex/tool capability questions found that current rules already match the candidate titles.
 - CDKey production observation found no current local CDKey production rows; default next state remains push-only observation.
 - Runtime health and GUI/API usability reviews found no implementation work justified by current evidence.
+- A Web monitoring production observation window ran on 2026-06-08:
+  - keyword `latest`: fetched 30, hit 5, notified 2 after one batch push tick, with no implementation evidence.
+  - CDKey `latest` push-only: fetched 30, candidate 1, detected 0, claimed 0.
 - Watch quality tuning, low-signal follow-up, next-week quality, and final-stage precision hardening have archived Trellis evidence.
 - Watch AI rule regression is implemented and covered by `content_watch/tests/test_ai_rule_regression.py`.
 - Watch keyword scoring accuracy Slice 1 is implemented/stale and covered by source-scope, eval, runtime, Web Admin, and frontend tests.
@@ -23,7 +26,7 @@
 
 ## Recommended Next Tasks
 
-1. Run a production observation window for Web monitoring with current keyword rules and CDKey push-only mode, then collect repeated real evidence before any rule, claim-path, or UI implementation.
+1. Continue natural production monitoring with the current keyword rule and CDKey push-only settings; review accumulated evidence only after repeated keyword misses/false approvals or the first real CDKey detection.
 
 ## Do Not Start Yet
 
