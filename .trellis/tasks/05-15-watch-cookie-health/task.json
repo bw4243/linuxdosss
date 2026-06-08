@@ -1,8 +1,0 @@
-{
-  "title": "watch-cookie-health: Cookie 失效检测与健康监控",
-  "status": "done",
-  "created": "2026-05-15",
-  "slug": "watch-cookie-health",
-  "complexity": "moderate",
-  "tags": ["watch-runtime", "reliability", "observability"]
-}
