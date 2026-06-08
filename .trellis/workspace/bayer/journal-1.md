@@ -292,3 +292,36 @@ Added semantic final-stage low-signal guardrails for account-resource/login-veri
 ### Next Steps
 
 - None - task complete
+
+
+## Session 9: Watch final-stage real observation and fixture sync
+
+**Date**: 2026-06-08
+**Task**: Watch final-stage real observation and fixture sync
+**Branch**: `cloakBrowser`
+
+### Summary
+
+Ran one backed-up real watch scan, labeled final-stage observations, fixed an incidental body-account false reject, synced stable real-scan fixtures, recomputed quality metrics, and recorded the Day 5-7 decision.
+
+### Main Changes
+
+(Add details)
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `abacd88` | (see git log) |
+
+### Testing
+
+- [OK] (Add test results)
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- None - task complete
