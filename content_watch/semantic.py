@@ -99,6 +99,57 @@ _LOW_SIGNAL_ACCOUNT_CONTEXT_TERMS = (
 _LOW_SIGNAL_RELAY_TERMS = ("中转", "反代", "sub2api")
 _LOW_SIGNAL_RELAY_CONTEXT_TERMS = ("api", "获取", "稳定", "好用", "求", "有无", "公益站", "额度", "接入")
 
+_FINAL_STAGE_SOCIAL_HOOK_TERMS = (
+    "失业",
+    "离婚",
+    "婚姻",
+    "前女友",
+    "人生",
+    "生活压力",
+    "情感",
+)
+_FINAL_STAGE_SOCIAL_HOOK_AI_TERMS = ("gpt说", "chatgpt说", "ai说", "gpt 说", "chatgpt 说", "ai 说")
+_FINAL_STAGE_SERVICE_STATUS_TERMS = ("挂了吗", "挂没挂", "挂了", "检测站", "状态反馈", "互相确认")
+_FINAL_STAGE_SERVICE_SUBJECT_TERMS = ("any", "公益站", "中转站")
+_FINAL_STAGE_GENERIC_SUPPORT_TERMS = (
+    "无法使用",
+    "不能使用",
+    "用不了",
+    "不能跑",
+    "拒绝继续跑",
+    "报错",
+    "打不开",
+)
+_FINAL_STAGE_SUBSTANTIVE_TERMS = (
+    "工作流",
+    "workflow",
+    "agent",
+    "模型能力",
+    "能力怎么样",
+    "开源",
+    "项目",
+    "app",
+    "前端",
+    "ui",
+    "cursor",
+    "claude code",
+    "codex",
+    "gemini",
+    "kimi",
+)
+_FINAL_STAGE_TOOL_ONLY_TERMS = ("codex", "gpt", "chatgpt", "gemini", "kimi", "claude")
+_FINAL_STAGE_NEGATED_SUBSTANTIVE_PHRASES = (
+    "没有模型能力",
+    "没有稳定的模型、工具或工作流",
+    "没有具体工作流、模型能力、工具链",
+    "没有具体工作流",
+    "没有工作流",
+    "没有工具链",
+    "没有解决方案",
+    "没有 ai 使用经验",
+    "没有ai使用经验",
+)
+
 
 def _low_signal_reason(item: WatchItem, content: TopicContent) -> str | None:
     text = f"{item.title or ''}\n{content.title or ''}\n{content.content or ''}".casefold()
@@ -119,6 +170,48 @@ def _low_signal_reason(item: WatchItem, content: TopicContent) -> str | None:
     for term in _LOW_SIGNAL_RELAY_TERMS:
         if term.casefold() in text and any(ctx in text for ctx in _LOW_SIGNAL_RELAY_CONTEXT_TERMS):
             return f"low-signal final-stage guardrail: relay_api_access term '{term}'"
+    return None
+
+
+def _final_stage_false_approval_reason(item: WatchItem, content: TopicContent) -> str | None:
+    title_text = f"{item.title or ''}\n{content.title or ''}".casefold()
+    body_text = (content.content or "").casefold()
+    full_text = f"{title_text}\n{body_text}".casefold()
+    if not full_text.strip():
+        return None
+
+    substantive_text = full_text
+    for phrase in _FINAL_STAGE_NEGATED_SUBSTANTIVE_PHRASES:
+        substantive_text = substantive_text.replace(phrase.casefold(), "")
+    has_substantive_signal = any(term.casefold() in substantive_text for term in _FINAL_STAGE_SUBSTANTIVE_TERMS)
+
+    if (
+        any(term.casefold() in title_text for term in _FINAL_STAGE_SOCIAL_HOOK_AI_TERMS)
+        and any(term.casefold() in full_text for term in _FINAL_STAGE_SOCIAL_HOOK_TERMS)
+        and not has_substantive_signal
+    ):
+        return "final-stage guardrail: social_hook"
+
+    if (
+        any(term.casefold() in title_text for term in _FINAL_STAGE_SERVICE_SUBJECT_TERMS)
+        and any(term.casefold() in full_text for term in _FINAL_STAGE_SERVICE_STATUS_TERMS)
+        and not has_substantive_signal
+    ):
+        return "final-stage guardrail: service_status"
+
+    generic_support = any(term.casefold() in title_text for term in _FINAL_STAGE_GENERIC_SUPPORT_TERMS)
+    tool_only_text = substantive_text
+    for term in _FINAL_STAGE_TOOL_ONLY_TERMS:
+        tool_only_text = tool_only_text.replace(term.casefold(), "")
+    has_non_tool_substantive_signal = any(
+        term.casefold() in tool_only_text for term in _FINAL_STAGE_SUBSTANTIVE_TERMS
+    )
+    if (
+        generic_support
+        and not has_non_tool_substantive_signal
+    ):
+        return "final-stage guardrail: generic_support"
+
     return None
 
 
@@ -492,6 +585,10 @@ class ContentSemanticJudge:
                 if low_signal_reason is not None:
                     approved = False
                     reason = low_signal_reason
+                final_stage_reason = _final_stage_false_approval_reason(item, content)
+                if final_stage_reason is not None:
+                    approved = False
+                    reason = final_stage_reason
             results[tid] = SemanticVerdict(approved=approved, confidence=confidence, reason=reason)
 
         # Missing items

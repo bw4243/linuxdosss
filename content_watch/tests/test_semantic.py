@@ -254,6 +254,56 @@ class TestBatchJudge:
         }
         assert all("low-signal" in verdict.reason for verdict in results.values())
 
+    def test_batch_rejects_final_stage_false_approvals_even_if_llm_approves(self) -> None:
+        service = _FakeAIService(
+            response=[
+                {"topic_id": 10, "is_relevant": True, "confidence": 0.95, "reason": "gpt social analysis"},
+                {"topic_id": 11, "is_relevant": True, "confidence": 0.9, "reason": "any service status"},
+                {"topic_id": 12, "is_relevant": True, "confidence": 0.9, "reason": "generic support"},
+            ]
+        )
+        judge = ContentSemanticJudge(service, relevance_threshold=0.7)
+        samples = {
+            10: (
+                "GPT说，男人失业两年后，平均离婚概率高达25%-40%",
+                "用 GPT 的回答做引子，正文主要讨论失业、婚姻和生活压力，没有模型能力、工具流程或 AI 使用经验。",
+            ),
+            11: (
+                "【any 今天挂了吗】检测站也不上any了，干脆整个长期帖专门反馈互相确认any挂没挂吧",
+                "长期收集 any 是否可用、是否挂了、检测站状态，没有稳定的模型、工具或工作流讨论。",
+            ),
+            12: (
+                "codex无法使用",
+                "只有无法使用和报错求助，没有具体工作流、模型能力、工具链或解决方案内容。",
+            ),
+        }
+        items = [
+            (
+                WatchItem(
+                    topic_id=tid,
+                    source_key="latest",
+                    title=title,
+                    url=f"https://linux.do/t/x/{tid}",
+                    author="alice",
+                    created_at=datetime(2026, 5, 7, tzinfo=timezone.utc),
+                ),
+                _content(body=body),
+                self._score(tid),
+            )
+            for tid, (title, body) in samples.items()
+        ]
+
+        results = _run(judge.batch_judge(items))
+
+        assert {tid: verdict.approved for tid, verdict in results.items()} == {
+            10: False,
+            11: False,
+            12: False,
+        }
+        assert "social_hook" in results[10].reason
+        assert "service_status" in results[11].reason
+        assert "generic_support" in results[12].reason
+
     def test_batch_keeps_positive_controls_eligible_for_llm_approval(self) -> None:
         service = _FakeAIService(
             response=[
