@@ -42,6 +42,7 @@ describe('CDKeyPage', () => {
           mode: 'push_only',
           claim_delay_seconds_min: 3,
           claim_delay_seconds_max: 9,
+          claim_failure_cooldown_minutes: 60,
           daily_claim_limit: 5,
           dedup_cooldown_hours: 24,
           risk_acknowledged: false,
@@ -83,7 +84,7 @@ describe('CDKeyPage', () => {
     expect(await screen.findByText('分享 CDKey')).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'CDKey 监控' })).toBeInTheDocument();
     expect(screen.getAllByText('只推送').length).toBeGreaterThan(0);
-    expect(screen.getByText('pushed')).toBeInTheDocument();
+    expect(screen.getByText('已推送')).toBeInTheDocument();
     expect(screen.getByText('我理解自动领取会产生站点侧动作')).toBeInTheDocument();
   });
 
@@ -95,6 +96,7 @@ describe('CDKeyPage', () => {
       mode: 'push_only',
       claim_delay_seconds_min: 3,
       claim_delay_seconds_max: 9,
+      claim_failure_cooldown_minutes: 60,
       daily_claim_limit: 5,
       dedup_cooldown_hours: 24,
       risk_acknowledged: false,
@@ -125,5 +127,52 @@ describe('CDKeyPage', () => {
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/watch/cdkey/1/claim'));
     expect(showToast).toHaveBeenCalledWith('success', 'CDKey 领取已入队');
     expect(api.get).toHaveBeenCalledWith('/watch/cdkey/history?limit=50');
+  });
+
+  it('shows cooldown setting and disables completed claims', async () => {
+    vi.mocked(api.get).mockImplementation((url: string) => {
+      if (url === '/watch/cdkey/settings') {
+        return Promise.resolve({
+          enabled: true,
+          sources: 'latest',
+          scan_interval_minutes: 2,
+          mode: 'auto_claim',
+          claim_delay_seconds_min: 3,
+          claim_delay_seconds_max: 9,
+          claim_failure_cooldown_minutes: 60,
+          daily_claim_limit: 5,
+          dedup_cooldown_hours: 24,
+          risk_acknowledged: true,
+        });
+      }
+      return Promise.resolve({
+        items: [{
+          id: 1,
+          receive_uuid: '11111111-2222-3333-4444-555555555555',
+          receive_url: 'https://cdk.linux.do/receive/11111111-2222-3333-4444-555555555555',
+          topic_id: 1,
+          topic_url: 'https://linux.do/t/1',
+          topic_title: '分享 CDKey',
+          source_key: 'latest',
+          found_in: 'body',
+          first_seen_at: '2026-06-08T10:00:00+00:00',
+          last_seen_at: '2026-06-08T10:00:00+00:00',
+          push_status: 'pushed',
+          pushed_at: '2026-06-08T10:00:00+00:00',
+          claim_status: 'claimed',
+          claim_attempted_at: '2026-06-08T10:01:00+00:00',
+          claim_result_summary: '领取成功',
+          error: null,
+        }],
+        offset: 0,
+        limit: 50,
+      });
+    });
+
+    renderPage();
+
+    expect(await screen.findByLabelText('失败冷却（分钟）')).toBeInTheDocument();
+    expect(screen.getByText('已领取')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '领取' })).toBeDisabled();
   });
 });

@@ -5,6 +5,7 @@ export interface CDKeySettings {
   mode: 'push_only' | 'auto_claim';
   claim_delay_seconds_min: number;
   claim_delay_seconds_max: number;
+  claim_failure_cooldown_minutes: number;
   daily_claim_limit: number;
   dedup_cooldown_hours: number;
   risk_acknowledged: boolean;

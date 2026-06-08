@@ -259,6 +259,7 @@ class CDKeySettingsResponse(BaseModel):
     mode: str
     claim_delay_seconds_min: int
     claim_delay_seconds_max: int
+    claim_failure_cooldown_minutes: int
     daily_claim_limit: int
     dedup_cooldown_hours: int
     risk_acknowledged: bool
@@ -271,6 +272,7 @@ class CDKeySettingsUpdate(BaseModel):
     mode: Optional[str] = None
     claim_delay_seconds_min: Optional[int] = Field(default=None, ge=0)
     claim_delay_seconds_max: Optional[int] = Field(default=None, ge=0)
+    claim_failure_cooldown_minutes: Optional[int] = Field(default=None, ge=0)
     daily_claim_limit: Optional[int] = Field(default=None, ge=0)
     dedup_cooldown_hours: Optional[int] = Field(default=None, ge=0)
     risk_acknowledged: Optional[bool] = None

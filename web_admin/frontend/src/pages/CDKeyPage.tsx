@@ -17,7 +17,24 @@ function modeLabel(mode: CDKeySettings['mode']): string {
 }
 
 function statusLabel(value: string | null | undefined): string {
-  return value || '--';
+  const labels: Record<string, string> = {
+    not_attempted: '未领取',
+    claim_pending: '领取中',
+    claimed: '已领取',
+    claim_failed: '领取失败',
+    expired_or_unavailable: '已过期',
+    duplicate_or_already_claimed: '已领过',
+    blocked_by_risk_control: '风控拦截',
+    pending: '待推送',
+    pushed: '已推送',
+    push_failed: '推送失败',
+  };
+  if (!value) return '--';
+  return labels[value] || value;
+}
+
+function canClaimStatus(value: string | null | undefined): boolean {
+  return value === 'not_attempted' || value === 'claim_failed';
 }
 
 export function CDKeyPage() {
@@ -240,6 +257,18 @@ export function CDKeyPage() {
                 onChange={(e) => updateNumber('dedup_cooldown_hours', e.target.value)}
               />
             </div>
+            <div className="form-group">
+              <label className="form-label" htmlFor="cdkey-failure-cooldown">失败冷却（分钟）</label>
+              <input
+                id="cdkey-failure-cooldown"
+                type="number"
+                min={0}
+                className="form-input"
+                value={settings.claim_failure_cooldown_minutes}
+                disabled={!canEdit}
+                onChange={(e) => updateNumber('claim_failure_cooldown_minutes', e.target.value)}
+              />
+            </div>
           </div>
 
           <label className="form-checkbox">
@@ -293,7 +322,7 @@ export function CDKeyPage() {
                   <td>
                     <button
                       className="btn btn--small btn--secondary"
-                      disabled={!canEdit || claimingId === item.id}
+                      disabled={!canEdit || claimingId === item.id || !canClaimStatus(item.claim_status)}
                       onClick={() => claimOnce(item)}
                     >
                       {claimingId === item.id ? '入队中' : '领取'}

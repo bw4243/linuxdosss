@@ -1163,7 +1163,7 @@ git commit -m "feat(watch): process manual cdkey claim queue"
 - Modify: `web_admin/frontend/src/pages/CDKeyPage.tsx`
 - Modify: `web_admin/frontend/src/pages/__tests__/CDKeyPage.test.tsx`
 
-- [ ] **Step 1: Write failing UI tests**
+- [x] **Step 1: Write failing UI tests**
 
 Append to `web_admin/frontend/src/pages/__tests__/CDKeyPage.test.tsx`:
 
@@ -1216,7 +1216,7 @@ it('shows cooldown setting and disables completed claims', async () => {
 });
 ```
 
-- [ ] **Step 2: Run UI tests and verify red**
+- [x] **Step 2: Run UI tests and verify red**
 
 Run:
 
@@ -1227,7 +1227,7 @@ npm test -- CDKeyPage.test.tsx
 
 Expected: FAIL because cooldown input and Chinese status labels do not exist.
 
-- [ ] **Step 3: Implement UI changes**
+- [x] **Step 3: Implement UI changes**
 
 Add `claim_failure_cooldown_minutes: number` to `CDKeySettings`. Add a number input labeled `失败冷却（分钟）`. Replace raw status display with a label map:
 
@@ -1248,7 +1248,7 @@ const labels: Record<string, string> = {
 
 Disable the claim button unless `claim_status` is `not_attempted` or `claim_failed`.
 
-- [ ] **Step 4: Run UI tests and verify green**
+- [x] **Step 4: Run UI tests and verify green**
 
 Run:
 
@@ -1259,7 +1259,7 @@ npm test -- CDKeyPage.test.tsx
 
 Expected: PASS.
 
-- [ ] **Step 5: Commit UI changes**
+- [x] **Step 5: Commit UI changes**
 
 Run:
 
