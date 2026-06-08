@@ -107,6 +107,27 @@ def test_llm_rejected_samples_are_documented_keyword_hits(
         assert sample["expected_final_label"] == "irrelevant"
 
 
+def test_irrelevant_approved_keyword_hits_are_documented_for_final_filtering(
+    fixture_payload: dict[str, Any],
+    ai_rule: WatchRule,
+    watch_settings: WatchSettings,
+) -> None:
+    samples = _samples(fixture_payload, "irrelevant_approved_keyword_hits")
+    assert samples
+
+    misses: list[str] = []
+    invalid_labels: list[str] = []
+    for sample in samples:
+        score = _score_title(ai_rule, watch_settings, sample["title"])
+        if not score.matched_rules:
+            misses.append(sample["title"])
+        if sample.get("expected_final_label") != "irrelevant":
+            invalid_labels.append(sample["title"])
+
+    assert misses == []
+    assert invalid_labels == []
+
+
 def test_low_signal_keyword_hits_are_documented_for_final_review(
     fixture_payload: dict[str, Any],
     ai_rule: WatchRule,

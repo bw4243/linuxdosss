@@ -195,6 +195,34 @@
         "stage": "enriched_hit",
         "disposition": "hit",
         "reason": "real_scan_2026-06-08: Codex app frontend/UI usage question; notified."
+      },
+      {
+        "observation_id": 260,
+        "title": "codex使用",
+        "stage": "enriched_hit",
+        "disposition": "hit",
+        "reason": "real_scan_2026-06-08-next-week: Codex usage/support topic; substantive tool usage signal."
+      },
+      {
+        "observation_id": 262,
+        "title": "any站的gemini使用",
+        "stage": "enriched_hit",
+        "disposition": "hit",
+        "reason": "real_scan_2026-06-08-next-week: Gemini usage on Any site; direct AI service/tool usage question."
+      },
+      {
+        "observation_id": 268,
+        "title": "kimi的模型能力怎么样？",
+        "stage": "enriched_hit",
+        "disposition": "hit",
+        "reason": "real_scan_2026-06-08-next-week: direct comparison/discussion of Kimi model capability."
+      },
+      {
+        "observation_id": 269,
+        "title": "vivgrid是啥？发现君の公益GPT模型来自vivgrid",
+        "stage": "enriched_hit",
+        "disposition": "hit",
+        "reason": "real_scan_2026-06-08-next-week: GPT model provider/source trust discussion."
       }
     ],
     "irrelevant_no_keyword_match": [
@@ -329,6 +357,56 @@
         "stage": "llm_rejected",
         "disposition": "skipped",
         "reason": "real_scan_2026-06-08: generic Codex unavailable support issue; LLM rejected as shallow support signal.",
+        "expected_final_label": "irrelevant"
+      },
+      {
+        "observation_id": 261,
+        "title": "心累，我的gpt拒绝继续跑grok-reg",
+        "stage": "llm_rejected",
+        "disposition": "skipped",
+        "reason": "real_scan_2026-06-08-next-week: emotional task-failure post; GPT mentioned but not substantive model/tool discussion.",
+        "expected_final_label": "irrelevant"
+      },
+      {
+        "observation_id": 263,
+        "title": "claude-sonnet-4-6 1m 逆向渠道",
+        "stage": "llm_rejected",
+        "disposition": "skipped",
+        "reason": "real_scan_2026-06-08-next-week: reverse-channel/access procurement topic rather than model/tool workflow.",
+        "expected_final_label": "irrelevant"
+      },
+      {
+        "observation_id": 264,
+        "title": "暂时畅享无限gpt",
+        "stage": "llm_rejected",
+        "disposition": "skipped",
+        "reason": "real_scan_2026-06-08-next-week: account/resource access topic; low-signal team/unlimited GPT wording.",
+        "expected_final_label": "irrelevant"
+      },
+      {
+        "observation_id": 267,
+        "title": "codex token滞销了求速蹬",
+        "stage": "llm_rejected",
+        "disposition": "skipped",
+        "reason": "real_scan_2026-06-08-next-week: account/resource access topic; speed-login/token resale wording.",
+        "expected_final_label": "irrelevant"
+      }
+    ],
+    "irrelevant_approved_keyword_hits": [
+      {
+        "observation_id": 265,
+        "title": "GPT说，男人失业两年后，平均离婚概率高达25%-40%",
+        "stage": "enriched_hit",
+        "disposition": "hit",
+        "reason": "real_scan_2026-06-08-next-week: GPT used as a hook for unemployment/divorce discussion; not AI tool/model workflow.",
+        "expected_final_label": "irrelevant"
+      },
+      {
+        "observation_id": 266,
+        "title": "【any 今天挂了吗】检测站也不上any了，干脆整个长期帖专门反馈互相确认any挂没挂吧",
+        "stage": "enriched_hit",
+        "disposition": "hit",
+        "reason": "real_scan_2026-06-08-next-week: long-running Any service status thread; availability chatter rather than durable model/tool content.",
         "expected_final_label": "irrelevant"
       }
     ],
