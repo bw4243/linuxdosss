@@ -1,0 +1,8 @@
+{"file":"content_watch/store.py","reason":"Store 层 list_recent_hits_with_details 需要加 offset 参数和 count_hits 方法。"}
+{"file":"web_admin/routers/watch.py","reason":"API 端点 list_hits 需要加 offset 参数，改返回格式为 PaginatedHitsResponse。"}
+{"file":"web_admin/frontend/src/pages/HitsPage.tsx","reason":"前端页面需要集成分页状态和 Pagination 组件。"}
+{"file":"web_admin/frontend/src/types/hits.ts","reason":"需要新增 PaginatedResponse 泛型类型定义。"}
+{"file":"web_admin/frontend/src/hooks/useFetch.ts","reason":"可能需要改造以支持依赖变化时重新 fetch。"}
+{"file":"web_admin/frontend/src/api/client.ts","reason":"API client 参考，确保分页请求走统一 client。"}
+{"file":".trellis/spec/frontend/index.md","reason":"前端开发规范，新组件需遵循目录结构和命名约定。"}
+{"file":".trellis/spec/backend/quality-guidelines.md","reason":"后端质量规范，确保分页实现符合项目标准。"}

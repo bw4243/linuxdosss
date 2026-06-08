@@ -1,0 +1,7 @@
+{"file":"content_watch/store.py","reason":"验证 list_recent_hits_with_details 的 offset 参数和 count_hits 方法实现正确。"}
+{"file":"web_admin/routers/watch.py","reason":"验证 API 端点返回 PaginatedHitsResponse 格式，offset/limit 参数生效。"}
+{"file":"web_admin/frontend/src/pages/HitsPage.tsx","reason":"验证前端分页集成：状态管理、API 调用、loading 状态。"}
+{"file":"web_admin/frontend/src/components/Pagination.tsx","reason":"验证 Pagination 组件：禁用逻辑、页码计算、可复用性。"}
+{"file":"web_admin/tests/test_watch_api.py","reason":"验证分页 API 测试覆盖：offset=0、offset>0、超出范围。"}
+{"file":".trellis/spec/frontend/index.md","reason":"确认新组件符合前端规范。"}
+{"file":".trellis/spec/backend/quality-guidelines.md","reason":"确认后端实现符合质量标准。"}

@@ -1,0 +1,4 @@
+{"_example": "Fill with {\"file\": \"<path>\", \"reason\": \"<why>\"}. Put spec/research files only — no code paths. Run `python3 .trellis/scripts/get_context.py --mode packages` to list available specs. Delete this line once real entries are added."}
+{"file": ".trellis/workflow.md", "reason": "Trellis lifecycle and archive command rules for project-management cleanup."}
+{"file": "docs/cdkey_release_notes.md", "reason": "CDKey completion and acceptance evidence."}
+{"file": ".trellis/tasks/archive/2026-06/06-08-watch-second-real-observation-research/research/second-real-observation-report.md", "reason": "Latest Watch quality recommendation against more precision hardening."}
