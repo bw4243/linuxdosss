@@ -27,6 +27,9 @@ def build_commands(python_executable: str) -> list[CommandSpec]:
             ]
         ),
         CommandSpec(
+            [python_executable, "-m", "pytest", "tests/test_cdkey_auto_claim_gate.py", "-q"]
+        ),
+        CommandSpec(
             [
                 python_executable,
                 "-m",
