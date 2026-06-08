@@ -273,6 +273,25 @@ class TestCDKeyRuns(_CDKeyStoreCase):
             )
         )
 
+    def test_list_recent_cdkey_runs(self) -> None:
+        self.store.record_cdkey_run(
+            run_at=_utc(10),
+            task_key="cdkey::latest",
+            source_key="latest",
+            collector="api",
+            fetched_count=5,
+            candidate_count=2,
+            detected_count=1,
+            pushed_count=1,
+            claimed_count=1,
+            error=None,
+        )
+
+        rows = self.store.list_recent_cdkey_runs(limit=5)
+
+        self.assertEqual(rows[0]["source_key"], "latest")
+        self.assertEqual(rows[0]["claimed_count"], 1)
+
 
 class TestCDKeyManualQueue(_CDKeyStoreCase):
     def test_cdkey_settings_include_failure_cooldown(self) -> None:

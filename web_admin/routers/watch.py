@@ -303,6 +303,19 @@ class PaginatedCDKeyHistoryResponse(BaseModel):
     limit: int
 
 
+class CDKeyRunResponse(BaseModel):
+    run_at: str
+    task_key: str
+    source_key: str
+    collector: str
+    fetched_count: int
+    candidate_count: int
+    detected_count: int
+    pushed_count: int
+    claimed_count: int
+    error: Optional[str] = None
+
+
 class CDKeyClaimActionResponse(BaseModel):
     id: int
     status: str
@@ -454,6 +467,16 @@ def list_cdkey_history(
     assembly = _get_assembly(request)
     rows = assembly.store().list_cdkey_detections(limit=limit, offset=offset)
     return {"items": rows, "offset": offset, "limit": limit}
+
+
+@router.get("/cdkey/runs", response_model=list[CDKeyRunResponse])
+def list_cdkey_runs(
+    request: Request,
+    user: User = Depends(_read_dep),
+    limit: int = Query(20, ge=1, le=100),
+):
+    assembly = _get_assembly(request)
+    return assembly.store().list_recent_cdkey_runs(limit=limit)
 
 
 @router.post("/cdkey/{detection_id}/claim", response_model=CDKeyClaimActionResponse)

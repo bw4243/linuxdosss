@@ -1347,7 +1347,7 @@ git commit -m "fix(watch): allow cdkey-only service startup"
 - Modify: `content_watch/tests/test_cdkey_store.py`
 - Modify: `web_admin/tests/test_watch_api.py`
 
-- [ ] **Step 1: Write failing store and API tests**
+- [x] **Step 1: Write failing store and API tests**
 
 Append to `content_watch/tests/test_cdkey_store.py` inside `TestCDKeyRuns`:
 
@@ -1397,7 +1397,7 @@ Append to `web_admin/tests/test_watch_api.py` inside `TestCDKeyAPI`:
         store.list_recent_cdkey_runs.assert_called_once_with(limit=20)
 ```
 
-- [ ] **Step 2: Run observability tests and verify red**
+- [x] **Step 2: Run observability tests and verify red**
 
 Run:
 
@@ -1408,7 +1408,7 @@ pytest content_watch/tests/test_cdkey_store.py::TestCDKeyRuns::test_list_recent_
 
 Expected: FAIL because store query and route do not exist.
 
-- [ ] **Step 3: Implement store query and API route**
+- [x] **Step 3: Implement store query and API route**
 
 Add to `content_watch/store.py` near `record_cdkey_run`:
 
@@ -1456,7 +1456,7 @@ def list_cdkey_runs(
     return assembly.store().list_recent_cdkey_runs(limit=limit)
 ```
 
-- [ ] **Step 4: Run observability tests and verify green**
+- [x] **Step 4: Run observability tests and verify green**
 
 Run:
 
@@ -1466,7 +1466,7 @@ pytest content_watch/tests/test_cdkey_store.py web_admin/tests/test_watch_api.py
 
 Expected: PASS.
 
-- [ ] **Step 5: Commit observability API**
+- [x] **Step 5: Commit observability API**
 
 Run:
 

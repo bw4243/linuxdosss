@@ -1167,6 +1167,27 @@ class TestCDKeyAPI:
         assert data["limit"] == 25
         store.list_cdkey_detections.assert_called_once_with(limit=25, offset=10)
 
+    def test_list_cdkey_runs_as_viewer(self, client, viewer_token, mock_assembly):
+        store = mock_assembly.store.return_value
+        store.list_recent_cdkey_runs.return_value = [{
+            "run_at": "2026-06-08T10:00:00+00:00",
+            "task_key": "cdkey::latest",
+            "source_key": "latest",
+            "collector": "api",
+            "fetched_count": 5,
+            "candidate_count": 2,
+            "detected_count": 1,
+            "pushed_count": 1,
+            "claimed_count": 1,
+            "error": None,
+        }]
+
+        resp = client.get("/watch/cdkey/runs", headers=_auth(viewer_token))
+
+        assert resp.status_code == 200
+        assert resp.json()[0]["claimed_count"] == 1
+        store.list_recent_cdkey_runs.assert_called_once_with(limit=20)
+
     def test_manual_cdkey_claim_requires_operator(self, client, viewer_token):
         resp = client.post("/watch/cdkey/1/claim", headers=_auth(viewer_token))
 

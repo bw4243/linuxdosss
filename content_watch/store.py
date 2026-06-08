@@ -1139,6 +1139,21 @@ class WatchStore:
             )
         return int(cursor.lastrowid)
 
+    def list_recent_cdkey_runs(self, *, limit: int = 20) -> list[dict]:
+        if limit <= 0:
+            return []
+        with self._lock:
+            rows = self._conn.execute(
+                """
+                SELECT *
+                  FROM cdkey_runs
+              ORDER BY run_at DESC, id DESC
+                 LIMIT ?
+                """,
+                (int(limit),),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
     def is_cdkey_source_due(
         self,
         source_key: str,
