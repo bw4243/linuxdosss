@@ -36,7 +36,7 @@ import os
 import sqlite3
 import threading
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Iterable, Iterator, List, Optional, Sequence, Tuple
 
@@ -415,6 +415,78 @@ class WatchStore:
             );
             CREATE INDEX IF NOT EXISTS idx_watch_eval_feedback_observation
               ON watch_eval_feedback(observation_id);
+
+            CREATE TABLE IF NOT EXISTS cdkey_settings (
+              id INTEGER PRIMARY KEY CHECK (id = 1),
+              enabled INTEGER NOT NULL DEFAULT 0,
+              sources TEXT NOT NULL DEFAULT 'latest',
+              scan_interval_minutes INTEGER NOT NULL DEFAULT 2,
+              mode TEXT NOT NULL DEFAULT 'push_only'
+                CHECK (mode IN ('push_only', 'auto_claim')),
+              claim_delay_seconds_min INTEGER NOT NULL DEFAULT 3,
+              claim_delay_seconds_max INTEGER NOT NULL DEFAULT 9,
+              daily_claim_limit INTEGER NOT NULL DEFAULT 5,
+              dedup_cooldown_hours INTEGER NOT NULL DEFAULT 24,
+              risk_acknowledged INTEGER NOT NULL DEFAULT 0,
+              created_at TEXT NOT NULL,
+              updated_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS cdkey_detections (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              receive_uuid TEXT NOT NULL UNIQUE,
+              receive_url TEXT NOT NULL,
+              topic_id INTEGER NOT NULL,
+              topic_url TEXT NOT NULL,
+              topic_title TEXT NOT NULL,
+              source_key TEXT NOT NULL,
+              found_in TEXT NOT NULL
+                CHECK (found_in IN ('title','excerpt','body','reply','href')),
+              first_seen_at TEXT NOT NULL,
+              last_seen_at TEXT NOT NULL,
+              push_status TEXT NOT NULL DEFAULT 'pending'
+                CHECK (push_status IN ('pending','pushed','push_failed','handled')),
+              pushed_at TEXT,
+              claim_status TEXT NOT NULL DEFAULT 'not_attempted'
+                CHECK (claim_status IN (
+                  'not_attempted',
+                  'claim_pending',
+                  'claimed',
+                  'claim_failed',
+                  'expired_or_unavailable',
+                  'duplicate_or_already_claimed',
+                  'blocked_by_risk_control'
+                )),
+              claim_attempted_at TEXT,
+              claim_result_summary TEXT,
+              error TEXT,
+              created_at TEXT NOT NULL,
+              updated_at TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_cdkey_detections_last_seen
+              ON cdkey_detections(last_seen_at DESC);
+            CREATE INDEX IF NOT EXISTS idx_cdkey_detections_push_status
+              ON cdkey_detections(push_status, last_seen_at DESC);
+            CREATE INDEX IF NOT EXISTS idx_cdkey_detections_claim_status
+              ON cdkey_detections(claim_status, last_seen_at DESC);
+
+            CREATE TABLE IF NOT EXISTS cdkey_runs (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              run_at TEXT NOT NULL,
+              task_key TEXT NOT NULL,
+              source_key TEXT NOT NULL,
+              collector TEXT NOT NULL CHECK (collector IN ('api', 'gui')),
+              fetched_count INTEGER NOT NULL DEFAULT 0,
+              candidate_count INTEGER NOT NULL DEFAULT 0,
+              detected_count INTEGER NOT NULL DEFAULT 0,
+              pushed_count INTEGER NOT NULL DEFAULT 0,
+              claimed_count INTEGER NOT NULL DEFAULT 0,
+              error TEXT
+            );
+            CREATE INDEX IF NOT EXISTS idx_cdkey_runs_task_source_run_at
+              ON cdkey_runs(task_key, source_key, run_at DESC);
+            CREATE INDEX IF NOT EXISTS idx_cdkey_runs_run_at
+              ON cdkey_runs(run_at DESC);
         """
         with self._lock:
             self._conn.executescript(ddl)
@@ -732,6 +804,323 @@ class WatchStore:
             notify_count=int(row["notify_count"]),
             error=row["error"],
         )
+
+    # ----- CDKey monitor ----------------------------------------------
+
+    def get_cdkey_settings(self) -> dict:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM cdkey_settings WHERE id = 1"
+            ).fetchone()
+        if row is None:
+            return {
+                "enabled": False,
+                "sources": "latest",
+                "scan_interval_minutes": 2,
+                "mode": "push_only",
+                "claim_delay_seconds_min": 3,
+                "claim_delay_seconds_max": 9,
+                "daily_claim_limit": 5,
+                "dedup_cooldown_hours": 24,
+                "risk_acknowledged": False,
+            }
+        return {
+            "enabled": bool(row["enabled"]),
+            "sources": row["sources"],
+            "scan_interval_minutes": int(row["scan_interval_minutes"]),
+            "mode": row["mode"],
+            "claim_delay_seconds_min": int(row["claim_delay_seconds_min"]),
+            "claim_delay_seconds_max": int(row["claim_delay_seconds_max"]),
+            "daily_claim_limit": int(row["daily_claim_limit"]),
+            "dedup_cooldown_hours": int(row["dedup_cooldown_hours"]),
+            "risk_acknowledged": bool(row["risk_acknowledged"]),
+        }
+
+    def save_cdkey_settings(self, settings: dict) -> dict:
+        current = self.get_cdkey_settings()
+        merged = {**current, **settings}
+
+        mode = str(merged["mode"])
+        if mode not in {"push_only", "auto_claim"}:
+            raise WatchStoreError(f"invalid cdkey mode: {mode!r}")
+
+        scan_interval_minutes = int(merged["scan_interval_minutes"])
+        claim_delay_seconds_min = int(merged["claim_delay_seconds_min"])
+        claim_delay_seconds_max = int(merged["claim_delay_seconds_max"])
+        daily_claim_limit = int(merged["daily_claim_limit"])
+        dedup_cooldown_hours = int(merged["dedup_cooldown_hours"])
+        if scan_interval_minutes < 0:
+            raise WatchStoreError("cdkey scan_interval_minutes must be >= 0")
+        if claim_delay_seconds_min < 0:
+            raise WatchStoreError("cdkey claim_delay_seconds_min must be >= 0")
+        if claim_delay_seconds_max < 0:
+            raise WatchStoreError("cdkey claim_delay_seconds_max must be >= 0")
+        if claim_delay_seconds_max < claim_delay_seconds_min:
+            raise WatchStoreError("cdkey claim_delay_seconds_max must be >= min")
+        if daily_claim_limit < 0:
+            raise WatchStoreError("cdkey daily_claim_limit must be >= 0")
+        if dedup_cooldown_hours < 0:
+            raise WatchStoreError("cdkey dedup_cooldown_hours must be >= 0")
+
+        now = _iso(datetime.now(tz=timezone.utc))
+        with self._txn() as conn:
+            conn.execute(
+                """
+                INSERT INTO cdkey_settings
+                  (id, enabled, sources, scan_interval_minutes, mode,
+                   claim_delay_seconds_min, claim_delay_seconds_max,
+                   daily_claim_limit, dedup_cooldown_hours, risk_acknowledged,
+                   created_at, updated_at)
+                VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    enabled=excluded.enabled,
+                    sources=excluded.sources,
+                    scan_interval_minutes=excluded.scan_interval_minutes,
+                    mode=excluded.mode,
+                    claim_delay_seconds_min=excluded.claim_delay_seconds_min,
+                    claim_delay_seconds_max=excluded.claim_delay_seconds_max,
+                    daily_claim_limit=excluded.daily_claim_limit,
+                    dedup_cooldown_hours=excluded.dedup_cooldown_hours,
+                    risk_acknowledged=excluded.risk_acknowledged,
+                    updated_at=excluded.updated_at
+                """,
+                (
+                    1 if merged["enabled"] else 0,
+                    str(merged["sources"] or "latest"),
+                    scan_interval_minutes,
+                    mode,
+                    claim_delay_seconds_min,
+                    claim_delay_seconds_max,
+                    daily_claim_limit,
+                    dedup_cooldown_hours,
+                    1 if merged["risk_acknowledged"] else 0,
+                    now,
+                    now,
+                ),
+            )
+        return self.get_cdkey_settings()
+
+    def upsert_cdkey_detection(
+        self,
+        *,
+        receive_uuid: str,
+        receive_url: str,
+        topic_id: int,
+        topic_url: str,
+        topic_title: str,
+        source_key: str,
+        found_in: str,
+        seen_at: datetime,
+    ) -> tuple[int, bool]:
+        if found_in not in {"title", "excerpt", "body", "reply", "href"}:
+            raise WatchStoreError(f"invalid cdkey found_in: {found_in!r}")
+        seen = _iso(seen_at)
+        with self._txn() as conn:
+            existing = conn.execute(
+                "SELECT id FROM cdkey_detections WHERE receive_uuid = ?",
+                (receive_uuid,),
+            ).fetchone()
+            inserted = existing is None
+            conn.execute(
+                """
+                INSERT INTO cdkey_detections
+                  (receive_uuid, receive_url, topic_id, topic_url, topic_title,
+                   source_key, found_in, first_seen_at, last_seen_at,
+                   push_status, claim_status, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 'not_attempted', ?, ?)
+                ON CONFLICT(receive_uuid) DO UPDATE SET
+                    receive_url=excluded.receive_url,
+                    topic_id=excluded.topic_id,
+                    topic_url=excluded.topic_url,
+                    topic_title=excluded.topic_title,
+                    source_key=excluded.source_key,
+                    found_in=excluded.found_in,
+                    last_seen_at=excluded.last_seen_at,
+                    updated_at=excluded.updated_at
+                """,
+                (
+                    receive_uuid,
+                    receive_url,
+                    int(topic_id),
+                    topic_url,
+                    topic_title,
+                    source_key,
+                    found_in,
+                    seen,
+                    seen,
+                    seen,
+                    seen,
+                ),
+            )
+            row = conn.execute(
+                "SELECT id FROM cdkey_detections WHERE receive_uuid = ?",
+                (receive_uuid,),
+            ).fetchone()
+            if row is None:
+                raise WatchStoreError("failed to resolve cdkey detection id")
+            return int(row["id"]), inserted
+
+    def list_cdkey_detections(
+        self, *, limit: int = 50, offset: int = 0
+    ) -> list[dict]:
+        if limit <= 0:
+            return []
+        with self._lock:
+            rows = self._conn.execute(
+                """
+                SELECT *
+                  FROM cdkey_detections
+              ORDER BY last_seen_at DESC, id DESC
+                 LIMIT ? OFFSET ?
+                """,
+                (int(limit), int(offset)),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def mark_cdkey_pushed(self, detection_id: int, *, pushed_at: datetime) -> bool:
+        when = _iso(pushed_at)
+        with self._txn() as conn:
+            cursor = conn.execute(
+                """
+                UPDATE cdkey_detections
+                   SET push_status = 'pushed',
+                       pushed_at = ?,
+                       error = NULL,
+                       updated_at = ?
+                 WHERE id = ?
+                """,
+                (when, when, int(detection_id)),
+            )
+        return cursor.rowcount > 0
+
+    def mark_cdkey_push_failed(self, detection_id: int, *, error: str) -> bool:
+        now = _iso(datetime.now(tz=timezone.utc))
+        with self._txn() as conn:
+            cursor = conn.execute(
+                """
+                UPDATE cdkey_detections
+                   SET push_status = 'push_failed',
+                       error = ?,
+                       updated_at = ?
+                 WHERE id = ?
+                """,
+                (str(error), now, int(detection_id)),
+            )
+        return cursor.rowcount > 0
+
+    def mark_cdkey_claim_status(
+        self,
+        detection_id: int,
+        *,
+        status: str,
+        attempted_at: datetime,
+        result_summary: str = "",
+    ) -> bool:
+        valid_statuses = {
+            "not_attempted",
+            "claim_pending",
+            "claimed",
+            "claim_failed",
+            "expired_or_unavailable",
+            "duplicate_or_already_claimed",
+            "blocked_by_risk_control",
+        }
+        if status not in valid_statuses:
+            raise WatchStoreError(f"invalid cdkey claim status: {status!r}")
+        when = _iso(attempted_at)
+        with self._txn() as conn:
+            cursor = conn.execute(
+                """
+                UPDATE cdkey_detections
+                   SET claim_status = ?,
+                       claim_attempted_at = ?,
+                       claim_result_summary = ?,
+                       updated_at = ?
+                 WHERE id = ?
+                """,
+                (status, when, result_summary, when, int(detection_id)),
+            )
+        return cursor.rowcount > 0
+
+    def record_cdkey_run(
+        self,
+        *,
+        run_at: datetime,
+        task_key: str,
+        source_key: str,
+        collector: str,
+        fetched_count: int,
+        candidate_count: int,
+        detected_count: int,
+        pushed_count: int,
+        claimed_count: int,
+        error: Optional[str],
+    ) -> int:
+        if collector not in {"api", "gui"}:
+            raise WatchStoreError(f"invalid cdkey collector: {collector!r}")
+        with self._txn() as conn:
+            cursor = conn.execute(
+                """
+                INSERT INTO cdkey_runs
+                  (run_at, task_key, source_key, collector, fetched_count,
+                   candidate_count, detected_count, pushed_count, claimed_count, error)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    _iso(run_at),
+                    task_key,
+                    source_key,
+                    collector,
+                    int(fetched_count),
+                    int(candidate_count),
+                    int(detected_count),
+                    int(pushed_count),
+                    int(claimed_count),
+                    error,
+                ),
+            )
+        return int(cursor.lastrowid)
+
+    def is_cdkey_source_due(
+        self,
+        source_key: str,
+        *,
+        interval_minutes: int,
+        now: datetime,
+    ) -> bool:
+        task_key = f"cdkey::{source_key}"
+        with self._lock:
+            row = self._conn.execute(
+                """
+                SELECT run_at
+                  FROM cdkey_runs
+                 WHERE task_key = ? AND source_key = ?
+              ORDER BY run_at DESC, id DESC
+                 LIMIT 1
+                """,
+                (task_key, source_key),
+            ).fetchone()
+        if row is None:
+            return True
+        last_run = _parse_iso_required(row["run_at"])
+        return now - last_run >= timedelta(minutes=int(interval_minutes))
+
+    def count_cdkey_claimed_today(self, *, now: datetime) -> int:
+        anchor = now if now.tzinfo is not None else now.replace(tzinfo=timezone.utc)
+        start = anchor.replace(hour=0, minute=0, second=0, microsecond=0)
+        end = start + timedelta(days=1)
+        with self._lock:
+            row = self._conn.execute(
+                """
+                SELECT COUNT(*) AS claimed_count
+                  FROM cdkey_detections
+                 WHERE claim_status = 'claimed'
+                   AND claim_attempted_at >= ?
+                   AND claim_attempted_at < ?
+                """,
+                (_iso(start), _iso(end)),
+            ).fetchone()
+        return int(row["claimed_count"] or 0) if row else 0
 
     # ----- items -------------------------------------------------------
 
