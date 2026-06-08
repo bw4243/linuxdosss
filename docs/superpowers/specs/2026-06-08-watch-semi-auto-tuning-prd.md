@@ -624,6 +624,12 @@ No-op validation scan on 2026-06-08:
   account or "速蹬" topics. This indicates the next tuning pass should review
   account-resource false positives before any real push expansion.
 
+Low-signal precision follow-up:
+
+- Added fixture coverage for low-signal keyword hits.
+- Added deterministic low-signal title classification.
+- Suppressed durable tuning suggestions from account-resource evidence.
+
 ## Implementation Decisions
 
 1. Suggestions should be persisted. A persisted suggestion ID is required for

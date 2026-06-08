@@ -356,7 +356,7 @@ git commit -m "fix(watch): suppress low-signal durable suggestions"
 - Modify: `docs/watch_tuning_runbook.md`
 - Modify: `docs/superpowers/specs/2026-06-08-watch-semi-auto-tuning-prd.md`
 
-- [ ] **Step 1: Update runbook**
+- [x] **Step 1: Update runbook**
 
 Add this section to `docs/watch_tuning_runbook.md`:
 
@@ -375,7 +375,7 @@ or apply phrase suggestions from these titles unless repeated non-account
 model/tool evidence exists.
 ```
 
-- [ ] **Step 2: Update PRD status**
+- [x] **Step 2: Update PRD status**
 
 Append a short implementation-status note to `docs/superpowers/specs/2026-06-08-watch-semi-auto-tuning-prd.md` after the no-op validation scan note:
 
@@ -387,7 +387,7 @@ Low-signal precision follow-up:
 - Suppressed durable tuning suggestions from account-resource evidence.
 ```
 
-- [ ] **Step 3: Commit**
+- [x] **Step 3: Commit**
 
 ```bash
 git add docs/watch_tuning_runbook.md docs/superpowers/specs/2026-06-08-watch-semi-auto-tuning-prd.md
