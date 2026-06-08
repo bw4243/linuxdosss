@@ -44,6 +44,7 @@ class WatchRuntimeComponents(TypedDict, total=False):
     push_strategy: Any
     watch_run_cls: Any
     semantic_judge: Any
+    cdkey_claim_executor: Any
 
 
 def normalize_watch_sources_raw(raw_sources: Optional[str]) -> str:
@@ -94,6 +95,20 @@ def _build_budget_checker(store: WatchStore, watch_settings: Any):
         return used >= budget
 
     return _checker
+
+
+def _build_cdkey_claim_executor(store: WatchStore, api_client: Any):
+    settings = store.get_cdkey_settings()
+    if not settings.get("enabled", False):
+        return None
+    if settings.get("mode") != "auto_claim":
+        return None
+    if not settings.get("risk_acknowledged", False):
+        return None
+
+    from content_watch.cdkey_claim import CDKeyClaimExecutor, build_cdkey_claim_transport
+
+    return CDKeyClaimExecutor(build_cdkey_claim_transport(api_client))
 
 
 def build_watch_runtime(
@@ -274,6 +289,7 @@ def build_watch_runtime(
         ),
         "watch_run_cls": WatchRun,
         "semantic_judge": semantic_judge,
+        "cdkey_claim_executor": _build_cdkey_claim_executor(store, api_client),
         "marginal_only": bool(getattr(watch_settings, "llm_marginal_only", False)),
         "marginal_band": float(getattr(watch_settings, "llm_marginal_band", 2.0)),
         "relevance_threshold": relevance_threshold,
