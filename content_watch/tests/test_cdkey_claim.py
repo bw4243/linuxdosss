@@ -9,6 +9,7 @@ import pytest
 from content_watch.cdkey_claim import (
     CDKeyClaimExecutor,
     ClaimDecision,
+    build_cdkey_claim_transport,
     classify_claim_response,
     should_attempt_claim,
 )
@@ -34,6 +35,23 @@ class _Response:
         self.status_code = status_code
         self.text = text
         self.url = url
+
+
+class _Client:
+    def __init__(self, response: _Response) -> None:
+        self.response = response
+        self.calls: list[tuple[str, str, dict]] = []
+        self.cookies = {"_t": "token", "_forum_session": "session"}
+
+    def has_valid_auth_cookies(self) -> bool:
+        return bool(self.cookies.get("_t") and self.cookies.get("_forum_session"))
+
+    def build_request_headers(self, **kwargs) -> dict[str, str]:
+        return {"Accept": "text/html", "Referer": "https://linux.do/"}
+
+    def _make_request(self, method: str, url: str, **kwargs):
+        self.calls.append((method, url, kwargs))
+        return self.response
 
 
 def test_disabled_monitor_blocks_claim() -> None:
@@ -210,3 +228,28 @@ def test_classify_unknown_failure_sanitizes_summary() -> None:
     assert status == "claim_failed"
     assert len(summary) <= 120
     assert "<html>" not in summary
+
+
+@pytest.mark.asyncio
+async def test_transport_gets_receive_url_with_existing_client_headers() -> None:
+    client = _Client(_Response(text="领取成功"))
+    transport = build_cdkey_claim_transport(client)
+
+    result = await transport(URL)
+
+    assert result == {"status": "claimed", "summary": "领取成功"}
+    assert client.calls[0][0] == "GET"
+    assert client.calls[0][1] == URL
+    assert client.calls[0][2]["headers"]["Accept"] == "text/html"
+
+
+@pytest.mark.asyncio
+async def test_transport_blocks_without_auth_cookies() -> None:
+    client = _Client(_Response(text="领取成功"))
+    client.cookies = {}
+    transport = build_cdkey_claim_transport(client)
+
+    result = await transport(URL)
+
+    assert result == {"status": "blocked_by_risk_control", "summary": "登录或风控拦截"}
+    assert client.calls == []

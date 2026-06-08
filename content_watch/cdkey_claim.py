@@ -59,6 +59,36 @@ def classify_claim_response(response: Any, *, receive_url: str) -> tuple[str, st
     return "claim_failed", _compact_summary(body or f"HTTP {status_code}")
 
 
+def build_cdkey_claim_transport(api_client: Any) -> ClaimTransport:
+    async def _transport(receive_url: str) -> Mapping[str, Any]:
+        if not api_client.has_valid_auth_cookies():
+            return {"status": "blocked_by_risk_control", "summary": "登录或风控拦截"}
+
+        try:
+            headers = api_client.build_request_headers(
+                flow="document",
+                method="GET",
+                url=receive_url,
+                referer="https://linux.do/",
+                accept="text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+            )
+            response = api_client._make_request(
+                "GET",
+                receive_url,
+                headers=headers,
+                timeout=20,
+                allow_redirects=True,
+                header_flow="document",
+            )
+        except Exception as exc:  # noqa: BLE001
+            return {"status": "claim_failed", "summary": str(exc) or exc.__class__.__name__}
+
+        status, summary = classify_claim_response(response, receive_url=receive_url)
+        return {"status": status, "summary": summary}
+
+    return _transport
+
+
 def should_attempt_claim(
     *,
     settings: Mapping[str, Any],
@@ -117,6 +147,7 @@ __all__ = [
     "CDKeyClaimExecutor",
     "ClaimDecision",
     "ClaimTransport",
+    "build_cdkey_claim_transport",
     "classify_claim_response",
     "should_attempt_claim",
 ]
