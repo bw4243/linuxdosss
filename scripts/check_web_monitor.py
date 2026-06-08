@@ -17,6 +17,20 @@ def build_commands(python_executable: str) -> list[list[str]]:
             "watch_runtime/tests/test_cdkey_schedule.py",
             "-q",
         ],
+        [
+            python_executable,
+            "-m",
+            "pytest",
+            "content_watch/tests/test_cdkey_store.py",
+            "-q",
+        ],
+        [
+            python_executable,
+            "-m",
+            "pytest",
+            "watch_runtime/tests/test_cdkey_tick.py",
+            "-q",
+        ],
         [python_executable, "-m", "pytest", "content_watch/tests", "-q"],
         [python_executable, "-m", "pytest", "watch_runtime/tests", "-q"],
         [
