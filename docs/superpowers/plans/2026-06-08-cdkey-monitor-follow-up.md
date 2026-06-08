@@ -1679,7 +1679,7 @@ git commit -m "feat(gui): link to cdkey monitor page"
 **Files:**
 - Create: `docs/cdkey_monitor.md`
 
-- [ ] **Step 1: Write runbook**
+- [x] **Step 1: Write runbook**
 
 Create `docs/cdkey_monitor.md`:
 
@@ -1715,7 +1715,7 @@ Set mode to `push_only` from Web Admin CDKey settings. To stop all CDKey detecti
 `blocked_by_risk_control` means login, captcha, Cloudflare, or rate control blocked claiming. The current claim run stops after this status.
 ```
 
-- [ ] **Step 2: Verify runbook terms**
+- [x] **Step 2: Verify runbook terms**
 
 Run:
 
@@ -1725,7 +1725,7 @@ rg -n "push_only|auto_claim|risk_acknowledged|daily_claim_limit|claim_failure_co
 
 Expected: all terms are found.
 
-- [ ] **Step 3: Commit runbook**
+- [x] **Step 3: Commit runbook**
 
 Run:
 
