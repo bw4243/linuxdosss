@@ -325,3 +325,36 @@ Ran one backed-up real watch scan, labeled final-stage observations, fixed an in
 ### Next Steps
 
 - None - task complete
+
+
+## Session 10: Watch precision task archive completion
+
+**Date**: 2026-06-08
+**Task**: Watch precision task archive completion
+**Branch**: `cloakBrowser`
+
+### Summary
+
+Completed the remaining known watch precision follow-up work: validated both archived Trellis tasks, confirmed tests and suggestion queue, archived final-stage precision and low-signal follow-up tasks, and left no active task pointer or dirty worktree.
+
+### Main Changes
+
+(Add details)
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `0f8ca30` | (see git log) |
+
+### Testing
+
+- [OK] (Add test results)
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- None - task complete
