@@ -727,6 +727,85 @@ class WatchStore:
             _parse_iso(row["last_seen_at"]),
         )
 
+    def _rule_hash_name_map(self) -> dict[str, str]:
+        """Map current and historical rule hashes to stable rule names."""
+        mapping: dict[str, str] = {}
+        with self._lock:
+            current_rows = self._conn.execute(
+                "SELECT name, rule_hash FROM watch_rules"
+            ).fetchall()
+            version_rows = self._conn.execute(
+                "SELECT rule_name, snapshot FROM watch_rule_versions"
+            ).fetchall()
+        for row in current_rows:
+            mapping[str(row["rule_hash"])] = str(row["name"])
+        for row in version_rows:
+            try:
+                rule_hash = compute_rule_hash(_rule_from_snapshot_json(row["snapshot"]))
+            except Exception:  # noqa: BLE001 - ignore corrupt legacy snapshots
+                continue
+            mapping.setdefault(rule_hash, str(row["rule_name"]))
+        return mapping
+
+    def _rule_hashes_for_name(self, rule_name: str) -> tuple[str, ...]:
+        clean = rule_name.strip()
+        if not clean:
+            return ()
+        hashes: list[str] = []
+        with self._lock:
+            current_rows = self._conn.execute(
+                "SELECT rule_hash FROM watch_rules WHERE name = ?",
+                (clean,),
+            ).fetchall()
+            version_rows = self._conn.execute(
+                "SELECT snapshot FROM watch_rule_versions WHERE rule_name = ?",
+                (clean,),
+            ).fetchall()
+        for row in current_rows:
+            value = str(row["rule_hash"])
+            if value not in hashes:
+                hashes.append(value)
+        for row in version_rows:
+            try:
+                value = compute_rule_hash(_rule_from_snapshot_json(row["snapshot"]))
+            except Exception:  # noqa: BLE001 - ignore corrupt legacy snapshots
+                continue
+            if value not in hashes:
+                hashes.append(value)
+        return tuple(hashes)
+
+    def _rule_hit_stats_for_hashes(
+        self,
+        rule_hashes: Sequence[str],
+    ) -> tuple[int, int, int, int, Optional[datetime]]:
+        hashes = tuple(str(value) for value in rule_hashes if str(value).strip())
+        if not hashes:
+            return 0, 0, 0, 0, None
+        placeholders = ",".join("?" for _ in hashes)
+        with self._lock:
+            row = self._conn.execute(
+                f"""
+                SELECT
+                    COUNT(id) AS hits_total,
+                    SUM(CASE WHEN status = 'pending' THEN 1 ELSE 0 END) AS pending_count,
+                    SUM(CASE WHEN status = 'notified' THEN 1 ELSE 0 END) AS notified_count,
+                    SUM(CASE WHEN status = 'skipped' THEN 1 ELSE 0 END) AS skipped_count,
+                    MAX(last_seen_at) AS last_seen_at
+                  FROM watch_hits
+                 WHERE rule_id IN ({placeholders})
+                """,
+                hashes,
+            ).fetchone()
+        if row is None:
+            return 0, 0, 0, 0, None
+        return (
+            int(row["hits_total"] or 0),
+            int(row["pending_count"] or 0),
+            int(row["notified_count"] or 0),
+            int(row["skipped_count"] or 0),
+            _parse_iso(row["last_seen_at"]),
+        )
+
     @staticmethod
     def _row_to_rule(row: sqlite3.Row) -> WatchRule:
         notify_channels_raw = row["notify_channels"] if "notify_channels" in row.keys() else "[]"
@@ -1683,6 +1762,7 @@ class WatchStore:
         intentionally shaped for direct JSON serialisation in the API
         layer — Pydantic models do the final coercion.
         """
+        rule_names = self._rule_hash_name_map()
         with self._lock:
             row = self._conn.execute(
                 """
@@ -1703,11 +1783,9 @@ class WatchStore:
                        i.title           AS i_title,
                        i.url             AS i_url,
                        i.author          AS i_author,
-                       i.excerpt         AS i_excerpt,
-                       r.name            AS r_name
+                       i.excerpt         AS i_excerpt
                   FROM watch_hits h
                   JOIN watch_items i ON i.id = h.item_id
-             LEFT JOIN watch_rules r ON r.rule_hash = h.rule_id
                  WHERE h.id = ?
                 """,
                 (int(hit_id),),
@@ -1720,7 +1798,7 @@ class WatchStore:
             reasons = []
         return {
             "id": int(row["h_id"]),
-            "rule_name": (row["r_name"] or "") if row["r_name"] is not None else "",
+            "rule_name": rule_names.get(str(row["h_rule_id"]), ""),
             "rule_hash": row["h_rule_id"],
             "topic_id": int(row["i_topic_id"]),
             "source_key": row["i_source_key"],
@@ -2060,41 +2138,41 @@ class WatchStore:
         """
         with self._lock:
             query = """
-                SELECT
-                    r.name AS rule_name,
-                    r.enabled AS enabled,
-                    r.source_expr AS source_expr,
-                    COUNT(h.id) AS hits_total,
-                    SUM(CASE WHEN h.status = 'pending' THEN 1 ELSE 0 END) AS pending_count,
-                    SUM(CASE WHEN h.status = 'notified' THEN 1 ELSE 0 END) AS notified_count,
-                    SUM(CASE WHEN h.status = 'skipped' THEN 1 ELSE 0 END) AS skipped_count,
-                    MAX(h.last_seen_at) AS last_seen_at
-                  FROM watch_rules r
-                  LEFT JOIN watch_hits h
-                    ON h.rule_id = r.rule_hash
-              GROUP BY r.id
-              ORDER BY hits_total DESC, pending_count DESC, r.updated_at DESC, r.name ASC
+                SELECT name, enabled, source_expr, updated_at
+                  FROM watch_rules
+                 ORDER BY updated_at DESC, name ASC
             """
-            params: tuple[object, ...] = ()
             if limit is not None:
                 if limit <= 0:
                     return []
-                query += " LIMIT ?"
-                params = (int(limit),)
-            rows = self._conn.execute(query, params).fetchall()
-        return [
-            WatchRuleSummary(
-                rule_name=row["rule_name"],
-                enabled=bool(row["enabled"]),
-                source_expr=row["source_expr"],
-                hits_total=int(row["hits_total"]),
-                pending_count=int(row["pending_count"] or 0),
-                notified_count=int(row["notified_count"] or 0),
-                skipped_count=int(row["skipped_count"] or 0),
-                last_seen_at=_parse_iso(row["last_seen_at"]),
+            rows = self._conn.execute(query).fetchall()
+        summaries: List[WatchRuleSummary] = []
+        for row in rows:
+            stats = self._rule_hit_stats_for_hashes(
+                self._rule_hashes_for_name(str(row["name"]))
             )
-            for row in rows
-        ]
+            summaries.append(
+                WatchRuleSummary(
+                    rule_name=row["name"],
+                    enabled=bool(row["enabled"]),
+                    source_expr=row["source_expr"],
+                    hits_total=stats[0],
+                    pending_count=stats[1],
+                    notified_count=stats[2],
+                    skipped_count=stats[3],
+                    last_seen_at=stats[4],
+                )
+            )
+        epoch = datetime.min.replace(tzinfo=timezone.utc)
+        summaries.sort(
+            key=lambda item: (
+                -item.hits_total,
+                -item.pending_count,
+                -(item.last_seen_at or epoch).timestamp(),
+                item.rule_name,
+            )
+        )
+        return summaries if limit is None else summaries[: int(limit)]
 
     def list_recent_hit_titles(
         self,
@@ -2110,18 +2188,21 @@ class WatchStore:
         """
         if not rule_name.strip() or limit <= 0:
             return []
+        rule_hashes = self._rule_hashes_for_name(rule_name)
+        if not rule_hashes:
+            return []
+        placeholders = ",".join("?" for _ in rule_hashes)
         with self._lock:
             rows = self._conn.execute(
-                """
+                f"""
                 SELECT i.title
                   FROM watch_hits h
                   JOIN watch_items i ON i.id = h.item_id
-                  JOIN watch_rules r ON r.rule_hash = h.rule_id
-                 WHERE r.name = ?
+                 WHERE h.rule_id IN ({placeholders})
               ORDER BY h.last_seen_at DESC, h.id DESC
                  LIMIT ?
                 """,
-                (rule_name, int(limit)),
+                (*rule_hashes, int(limit)),
             ).fetchall()
         return [str(row["title"]) for row in rows if str(row["title"]).strip()]
 
@@ -2129,11 +2210,12 @@ class WatchStore:
         self, *, limit: int = 50, offset: int = 0
     ) -> List[dict]:
         """Return recent hits with rule name, item title, score, status."""
+        rule_names = self._rule_hash_name_map()
         with self._lock:
             rows = self._conn.execute(
                 """
                 SELECT h.id AS id,
-                       r.name AS rule_name,
+                       h.rule_id,
                        i.topic_id,
                        i.source_key,
                        i.title,
@@ -2144,7 +2226,6 @@ class WatchStore:
                        h.judge_status
                   FROM watch_hits h
                   JOIN watch_items i ON i.id = h.item_id
-                  JOIN watch_rules r ON r.rule_hash = h.rule_id
               ORDER BY h.last_seen_at DESC, h.id DESC
                  LIMIT ? OFFSET ?
                 """,
@@ -2152,7 +2233,7 @@ class WatchStore:
             ).fetchall()
         return [
             {
-                "rule_name": row["rule_name"],
+                "rule_name": rule_names.get(str(row["rule_id"]), ""),
                 "id": int(row["id"]),
                 "topic_id": int(row["topic_id"]),
                 "source_key": str(row["source_key"]),
@@ -2172,9 +2253,7 @@ class WatchStore:
             row = self._conn.execute(
                 """
                 SELECT COUNT(*) AS cnt
-                  FROM watch_hits h
-                  JOIN watch_items i ON i.id = h.item_id
-                  JOIN watch_rules r ON r.rule_hash = h.rule_id
+                  FROM watch_hits
                 """
             ).fetchone()
         return int(row["cnt"]) if row else 0

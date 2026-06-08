@@ -396,6 +396,30 @@ class TestHitHistory:
         assert data["items"][0]["score"] == 3.5
         assert data["items"][0]["judge_status"] == "approved"
 
+    def test_list_hits_preserves_historical_rule_name(self, client, viewer_token, mock_assembly):
+        mock_assembly.store().list_recent_hits_with_details.return_value = [
+            {
+                "id": 8,
+                "rule_name": "edited-rule",
+                "topic_id": 43,
+                "source_key": "latest",
+                "title": "Old Hash Topic",
+                "first_seen_at": "2026-01-01T10:00:00+00:00",
+                "last_seen_at": "2026-01-01T11:00:00+00:00",
+                "status": "pending",
+                "score": 2.5,
+                "judge_status": None,
+            }
+        ]
+        mock_assembly.store().count_hits.return_value = 1
+
+        resp = client.get("/watch/hits", headers=_auth(viewer_token))
+
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["items"][0]["rule_name"] == "edited-rule"
+        assert data["items"][0]["id"] == 8
+
     def test_list_hits_with_offset(self, client, viewer_token, mock_assembly):
         mock_assembly.store().list_recent_hits_with_details.return_value = [
             {

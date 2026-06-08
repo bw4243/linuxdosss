@@ -307,6 +307,54 @@ class TestStoreRuleSummaries(_StoreCase):
         self.assertEqual(titles[0], "second title")
         self.assertEqual(titles[1], "first title")
 
+    def test_rule_summary_counts_old_hash_hits_after_edit(self) -> None:
+        original = _make_rule("hot", include_keywords=("foo",))
+        updated = _make_rule("hot", include_keywords=("foo", "new-term"))
+        self.store.upsert_rule(original)
+        item = _make_item(topic_id=41, matched_rules=(original.name,))
+        item_id = self.store.upsert_item(item)
+        self.store.record_hit(
+            _make_verdict(
+                item,
+                original,
+                DedupAction.NEW,
+                first_seen=_utc(2026, 5, 4, 10, 0),
+                last_seen=_utc(2026, 5, 4, 10, 0),
+            ),
+            item_id=item_id,
+            score=2.0,
+            reasons=("title:foo",),
+        )
+
+        self.store.upsert_rule(updated)
+
+        summary = next(s for s in self.store.list_rule_summaries(limit=10) if s.rule_name == "hot")
+        self.assertEqual(summary.hits_total, 1)
+        self.assertEqual(summary.pending_count, 1)
+
+    def test_recent_hit_titles_include_old_hash_hits_after_edit(self) -> None:
+        original = _make_rule("hot", include_keywords=("foo",))
+        updated = _make_rule("hot", include_keywords=("foo", "new-term"))
+        self.store.upsert_rule(original)
+        item = _make_item(topic_id=42, title="old hash title", matched_rules=(original.name,))
+        item_id = self.store.upsert_item(item)
+        self.store.record_hit(
+            _make_verdict(
+                item,
+                original,
+                DedupAction.NEW,
+                first_seen=_utc(2026, 5, 4, 10, 0),
+                last_seen=_utc(2026, 5, 4, 10, 0),
+            ),
+            item_id=item_id,
+            score=2.0,
+            reasons=("title:foo",),
+        )
+
+        self.store.upsert_rule(updated)
+
+        self.assertEqual(self.store.list_recent_hit_titles("hot", limit=10), ["old hash title"])
+
 
 class TestStoreRuns(_StoreCase):
     def test_record_and_list_recent_runs(self) -> None:
@@ -404,6 +452,51 @@ class TestStoreHits(_StoreCase):
         assert round_trip is not None
         self.assertEqual(round_trip.status, "pending")
         self.assertIsNone(round_trip.notified_at)
+
+    def test_recent_hits_survive_rule_hash_change(self) -> None:
+        original = self.rule
+        updated = _make_rule(include_keywords=("foo", "new-term"))
+        hit_id = self.store.record_hit(
+            _make_verdict(
+                self.item,
+                original,
+                DedupAction.NEW,
+                first_seen=_utc(2026, 5, 4, 10, 0),
+                last_seen=_utc(2026, 5, 4, 10, 0),
+            ),
+            item_id=self.item_id,
+            score=2.0,
+            reasons=("title:foo",),
+        )
+
+        self.store.upsert_rule(updated)
+        page = self.store.list_recent_hits_with_details(limit=10, offset=0)
+
+        self.assertEqual(self.store.count_hits(), 1)
+        self.assertEqual(page[0]["id"], hit_id)
+        self.assertEqual(page[0]["rule_name"], "rule-1")
+
+    def test_hit_detail_resolves_rule_name_after_hash_change(self) -> None:
+        original = self.rule
+        updated = _make_rule(include_keywords=("foo", "new-term"))
+        hit_id = self.store.record_hit(
+            _make_verdict(
+                self.item,
+                original,
+                DedupAction.NEW,
+                first_seen=_utc(2026, 5, 4, 10, 0),
+                last_seen=_utc(2026, 5, 4, 10, 0),
+            ),
+            item_id=self.item_id,
+            score=2.0,
+            reasons=("title:foo",),
+        )
+
+        self.store.upsert_rule(updated)
+        detail = self.store.get_hit_detail(hit_id)
+
+        assert detail is not None
+        self.assertEqual(detail["rule_name"], "rule-1")
 
     def test_record_hit_coerces_reason_objects_to_text(self) -> None:
         verdict = _make_verdict(
