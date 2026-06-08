@@ -260,6 +260,7 @@ class TestBatchJudge:
                 {"topic_id": 10, "is_relevant": True, "confidence": 0.95, "reason": "gpt social analysis"},
                 {"topic_id": 11, "is_relevant": True, "confidence": 0.9, "reason": "any service status"},
                 {"topic_id": 12, "is_relevant": True, "confidence": 0.9, "reason": "generic support"},
+                {"topic_id": 13, "is_relevant": True, "confidence": 0.96, "reason": "any gpt support"},
             ]
         )
         judge = ContentSemanticJudge(service, relevance_threshold=0.7)
@@ -275,6 +276,10 @@ class TestBatchJudge:
             12: (
                 "codex无法使用",
                 "只有无法使用和报错求助，没有具体工作流、模型能力、工具链或解决方案内容。",
+            ),
+            13: (
+                "any大善人的gpt怎么蹬不动？",
+                "讨论 any 提供的 GPT 服务怎么蹬不动、子代理启动不了，主线是服务可用性和账号登录状态。",
             ),
         }
         items = [
@@ -299,10 +304,12 @@ class TestBatchJudge:
             10: False,
             11: False,
             12: False,
+            13: False,
         }
         assert "social_hook" in results[10].reason
         assert "service_status" in results[11].reason
         assert "generic_support" in results[12].reason
+        assert "service_status" in results[13].reason
 
     def test_batch_keeps_positive_controls_eligible_for_llm_approval(self) -> None:
         service = _FakeAIService(
@@ -316,6 +323,7 @@ class TestBatchJudge:
                 {"topic_id": 7, "is_relevant": True, "confidence": 0.9, "reason": "ai workflow story"},
                 {"topic_id": 8, "is_relevant": True, "confidence": 0.9, "reason": "model tooling"},
                 {"topic_id": 9, "is_relevant": True, "confidence": 0.98, "reason": "open source ai tool"},
+                {"topic_id": 10, "is_relevant": True, "confidence": 0.97, "reason": "router model display bug"},
             ]
         )
         judge = ContentSemanticJudge(service, relevance_threshold=0.7)
@@ -329,6 +337,7 @@ class TestBatchJudge:
             7: "AI 视频做 IP 到独立 App 开发，我这半年的副业复盘",
             8: "Claude、Cursor、Gemini 串起来做本地 Agent 工作流",
             9: "【开源自荐】Chat Bridge - 搓了个 Copilot / Codex / Claude Code 互相接力小工具",
+            10: "CC-switch新版本，cc或者codex开启路由后不显示实际使用的模型咋整，显示的是开启路由前最后使用的模型",
         }
         items = [
             (
@@ -375,6 +384,7 @@ class TestBatchJudge:
             7: True,
             8: True,
             9: True,
+            10: True,
         }
         assert len(service.calls) == 1
 

@@ -89,6 +89,7 @@ _LOW_SIGNAL_ACCOUNT_CONTEXT_TERMS = (
     "签到",
     "号",
     "账号",
+    "账号登录",
     "服务器",
     "直连",
     "订阅",
@@ -109,7 +110,17 @@ _FINAL_STAGE_SOCIAL_HOOK_TERMS = (
     "情感",
 )
 _FINAL_STAGE_SOCIAL_HOOK_AI_TERMS = ("gpt说", "chatgpt说", "ai说", "gpt 说", "chatgpt 说", "ai 说")
-_FINAL_STAGE_SERVICE_STATUS_TERMS = ("挂了吗", "挂没挂", "挂了", "检测站", "状态反馈", "互相确认")
+_FINAL_STAGE_SERVICE_STATUS_TERMS = (
+    "挂了吗",
+    "挂没挂",
+    "挂了",
+    "检测站",
+    "状态反馈",
+    "互相确认",
+    "蹬不动",
+    "启动不了",
+    "服务可用性",
+)
 _FINAL_STAGE_SERVICE_SUBJECT_TERMS = ("any", "公益站", "中转站")
 _FINAL_STAGE_GENERIC_SUPPORT_TERMS = (
     "无法使用",
