@@ -1,0 +1,3 @@
+{"_example": "Fill with {\"file\": \"<path>\", \"reason\": \"<why>\"}. Put spec/research files only — no code paths. Run `python3 .trellis/scripts/get_context.py --mode packages` to list available specs. Delete this line once real entries are added."}
+{"file": "docs/superpowers/specs/2026-06-08-watch-final-stage-precision-hardening-design.md", "reason": "Check no real scan, fixture/no-op gate, and final-stage categories."}
+{"file": "docs/watch_tuning_runbook.md", "reason": "Check no-op workflow and runtime artifact constraints."}
