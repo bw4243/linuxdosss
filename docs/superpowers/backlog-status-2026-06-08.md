@@ -3,6 +3,11 @@
 ## Current State
 
 - CDKey monitor is implemented, accepted, and documented in `docs/cdkey_release_notes.md`.
+- The Web monitor two-week roadmap is completed and archived at `docs/superpowers/plans/archive/2026-06/2026-06-08-web-monitor-two-week-roadmap.md`.
+- A focused Web monitoring regression command exists: `python3 scripts/check_web_monitor.py`.
+- Keyword false-reject research for short Codex/tool capability questions found that current rules already match the candidate titles.
+- CDKey production observation found no current local CDKey production rows; default next state remains push-only observation.
+- Runtime health and GUI/API usability reviews found no implementation work justified by current evidence.
 - Watch quality tuning, low-signal follow-up, next-week quality, and final-stage precision hardening have archived Trellis evidence.
 - Watch AI rule regression is implemented and covered by `content_watch/tests/test_ai_rule_regression.py`.
 - Watch keyword scoring accuracy Slice 1 is implemented/stale and covered by source-scope, eval, runtime, Web Admin, and frontend tests.
@@ -12,16 +17,13 @@
 
 ## Active Future Work
 
-- `docs/superpowers/plans/2026-06-08-web-monitor-two-week-roadmap.md`: current two-week focus for Web monitoring only, covering keyword monitoring and CDKey.
+- No active Superpowers implementation plan remains after the Web monitor two-week roadmap closeout.
 - CloakBrowser live linux.do validation is a gated future task only if the user explicitly approves browser access to linux.do; it is not part of the current Web monitoring focus.
 - Watch Admin long-term platform tasks for work-area collaboration, high-availability, or web-admin expansion are not scheduled now.
 
 ## Recommended Next Tasks
 
-1. Add or document a focused Web monitoring regression command.
-2. Run keyword false-reject research for short Codex/tool capability questions.
-3. Observe CDKey production behavior before adding new CDKey features.
-4. Review Web monitoring runtime health for keyword/CDKey scheduling and failure isolation.
+1. Run a production observation window for Web monitoring with current keyword rules and CDKey push-only mode, then collect repeated real evidence before any rule, claim-path, or UI implementation.
 
 ## Do Not Start Yet
 
