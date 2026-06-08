@@ -61,6 +61,18 @@ from linux_do_gui_watch_tab import (  # noqa: E402
 )
 
 
+def test_cdkey_web_admin_entry_helpers() -> None:
+    from linux_do_gui_watch_tab import (
+        CDKEY_WEB_ADMIN_PATH,
+        cdkey_web_admin_label,
+        cdkey_web_admin_url,
+    )
+
+    assert CDKEY_WEB_ADMIN_PATH == "/cdkey"
+    assert cdkey_web_admin_label() == "CDKey 监控"
+    assert cdkey_web_admin_url("http://localhost:8080") == "http://localhost:8080/cdkey"
+
+
 def _store() -> WatchStore:
     return WatchStore(":memory:")
 

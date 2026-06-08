@@ -35,7 +35,19 @@ from watch_tab_widgets import (
     init_watch_tab,
 )
 
+CDKEY_WEB_ADMIN_PATH = "/cdkey"
+
+
+def cdkey_web_admin_label() -> str:
+    return "CDKey 监控"
+
+
+def cdkey_web_admin_url(base_url: str) -> str:
+    return f"{base_url.rstrip('/')}{CDKEY_WEB_ADMIN_PATH}"
+
+
 __all__ = [
+    "CDKEY_WEB_ADMIN_PATH",
     "_STATE_LABELS",
     "_WATCH_LOGGER_NAMES",
     "_WatchLogQueueHandler",
@@ -49,6 +61,8 @@ __all__ = [
     "WatchRuleFormDraft",
     "WatchTabController",
     "WatchTabLifecycle",
+    "cdkey_web_admin_label",
+    "cdkey_web_admin_url",
     "format_csv",
     "import_rules_json",
     "init_watch_tab",

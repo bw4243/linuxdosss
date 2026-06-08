@@ -1614,7 +1614,7 @@ git commit -m "feat(web-admin): show cdkey claim observability"
 - Modify: `linux_do_gui_watch_tab.py`
 - Modify: `content_watch/tests/test_watch_tab.py`
 
-- [ ] **Step 1: Write failing GUI helper test**
+- [x] **Step 1: Write failing GUI helper test**
 
 Append to `content_watch/tests/test_watch_tab.py`:
 
@@ -1627,7 +1627,7 @@ def test_cdkey_web_admin_entry_helpers() -> None:
     assert cdkey_web_admin_url("http://localhost:8080") == "http://localhost:8080/cdkey"
 ```
 
-- [ ] **Step 2: Run GUI test and verify red**
+- [x] **Step 2: Run GUI test and verify red**
 
 Run:
 
@@ -1637,7 +1637,7 @@ pytest content_watch/tests/test_watch_tab.py::test_cdkey_web_admin_entry_helpers
 
 Expected: FAIL because helpers are not defined.
 
-- [ ] **Step 3: Implement helpers and use them in UI construction**
+- [x] **Step 3: Implement helpers and use them in UI construction**
 
 Add:
 
@@ -1655,7 +1655,7 @@ def cdkey_web_admin_url(base_url: str) -> str:
 
 Use `cdkey_web_admin_label()` for the watch tab button text and `cdkey_web_admin_url(...)` for the button command target.
 
-- [ ] **Step 4: Run GUI tests and verify green**
+- [x] **Step 4: Run GUI tests and verify green**
 
 Run:
 
@@ -1665,7 +1665,7 @@ pytest content_watch/tests/test_watch_tab.py -v
 
 Expected: PASS.
 
-- [ ] **Step 5: Commit GUI entry**
+- [x] **Step 5: Commit GUI entry**
 
 Run:
 
