@@ -7,7 +7,11 @@ from datetime import datetime, timezone
 from typing import Any, Iterable, Mapping
 
 from content_watch.cdkey import CDKeyDetection, extract_cdkey_links, is_cdkey_candidate_text
-from content_watch.notifier import render_cdkey_detection_payload
+from content_watch.cdkey_claim import should_attempt_claim
+from content_watch.notifier import (
+    render_cdkey_claim_payload,
+    render_cdkey_detection_payload,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -46,6 +50,55 @@ async def run_cdkey_scan_tick(
             logger.info("cdkey scan: source %s skipped; interval not due", source_key)
             continue
         await _scan_source(runtime=runtime, store=store, source=source, now=anchor)
+
+
+async def run_cdkey_claim_tick(
+    *,
+    runtime: Mapping[str, Any],
+    store: Any,
+    now: datetime | None = None,
+) -> None:
+    """Run one Stage 2 CDKey auto-claim pass over persisted detections."""
+
+    settings = store.get_cdkey_settings()
+    anchor = now or datetime.now(tz=timezone.utc)
+    executor = runtime.get("cdkey_claim_executor")
+    if executor is None:
+        logger.info("cdkey claim: executor unavailable; skipping")
+        return
+
+    claimed_today = store.count_cdkey_claimed_today(now=anchor)
+    for detection in store.list_cdkey_detections(limit=50, offset=0):
+        decision = should_attempt_claim(
+            settings=settings,
+            detection=detection,
+            claimed_today=claimed_today,
+            now=anchor,
+        )
+        if not decision.allowed:
+            continue
+
+        detection_id = int(detection["id"])
+        store.mark_cdkey_claim_status(
+            detection_id,
+            status="claim_pending",
+            attempted_at=anchor,
+            result_summary="attempting",
+        )
+        try:
+            status, summary = await executor.claim(detection)
+        except Exception as exc:  # noqa: BLE001 - claim outcome belongs in row state
+            status, summary = "claim_failed", str(exc) or exc.__class__.__name__
+
+        store.mark_cdkey_claim_status(
+            detection_id,
+            status=status,
+            attempted_at=anchor,
+            result_summary=summary,
+        )
+        if status == "claimed":
+            claimed_today += 1
+        _push_claim_result(runtime=runtime, detection=detection, status=status, summary=summary)
 
 
 async def _scan_source(
@@ -204,6 +257,29 @@ def _notify_succeeded(result: Any) -> bool:
     return bool(result)
 
 
+def _push_claim_result(
+    *,
+    runtime: Mapping[str, Any],
+    detection: Mapping[str, Any],
+    status: str,
+    summary: str,
+) -> None:
+    notifier = runtime.get("notifier")
+    if notifier is None:
+        return
+    payload = render_cdkey_claim_payload(
+        topic_title=str(detection.get("topic_title", "")),
+        topic_url=str(detection.get("topic_url", "")),
+        receive_url=str(detection.get("receive_url", "")),
+        claim_status=status,
+        result_summary=summary,
+    )
+    try:
+        notifier.notify(payload)
+    except Exception:  # noqa: BLE001 - notification must not undo claim state
+        logger.exception("cdkey claim: result notification failed")
+
+
 def _collector_kind(runtime: Mapping[str, Any], source: Any) -> str:
     try:
         return str(getattr(runtime["dispatcher"].get_collector(source), "KIND", "api"))
@@ -211,4 +287,4 @@ def _collector_kind(runtime: Mapping[str, Any], source: Any) -> str:
         return "api"
 
 
-__all__ = ["run_cdkey_scan_tick"]
+__all__ = ["run_cdkey_claim_tick", "run_cdkey_scan_tick"]

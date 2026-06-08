@@ -17,6 +17,13 @@ _RETRYABLE_CLAIM_STATUSES: set[RetryableClaimStatus] = {
     "not_attempted",
     "claim_failed",
 }
+_FINAL_CLAIM_STATUSES = {
+    "claimed",
+    "claim_failed",
+    "expired_or_unavailable",
+    "duplicate_or_already_claimed",
+    "blocked_by_risk_control",
+}
 
 
 @dataclass(frozen=True)
@@ -63,6 +70,20 @@ class CDKeyClaimExecutor:
     """Shell for future claim execution using an injected async transport."""
 
     transport: ClaimTransport
+
+    async def claim(self, detection: Mapping[str, Any]) -> tuple[str, str]:
+        receive_url = str(detection.get("receive_url", ""))
+        normalized = normalize_cdkey_receive_url(receive_url)
+        if normalized is None:
+            raise ValueError("invalid cdkey receive URL")
+
+        _receive_uuid, canonical_url = normalized
+        result = await self.transport(canonical_url)
+        status = str(result.get("status", "claim_failed"))
+        if status not in _FINAL_CLAIM_STATUSES:
+            raise ValueError(f"invalid cdkey claim status: {status!r}")
+        summary = str(result.get("summary", "") or result.get("message", "") or "")
+        return status, summary
 
 
 __all__ = [

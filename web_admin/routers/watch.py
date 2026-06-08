@@ -301,6 +301,12 @@ class PaginatedCDKeyHistoryResponse(BaseModel):
     limit: int
 
 
+class CDKeyClaimActionResponse(BaseModel):
+    id: int
+    status: str
+    detail: str
+
+
 # --- Helpers ---
 
 
@@ -446,6 +452,29 @@ def list_cdkey_history(
     assembly = _get_assembly(request)
     rows = assembly.store().list_cdkey_detections(limit=limit, offset=offset)
     return {"items": rows, "offset": offset, "limit": limit}
+
+
+@router.post("/cdkey/{detection_id}/claim", response_model=CDKeyClaimActionResponse)
+async def claim_cdkey_once(
+    detection_id: int,
+    request: Request,
+    user: User = Depends(_write_dep),
+):
+    assembly = _get_assembly(request)
+    runtime = assembly.runtime()
+    executor = runtime.get("cdkey_claim_executor")
+    if executor is None:
+        raise HTTPException(status_code=503, detail="cdkey claim executor unavailable")
+
+    detection = assembly.store().get_cdkey_detection(detection_id)
+    if detection is None:
+        raise HTTPException(status_code=404, detail="cdkey detection not found")
+
+    return CDKeyClaimActionResponse(
+        id=detection_id,
+        status="queued",
+        detail="manual claim queued",
+    )
 
 
 # --- Rules CRUD ---

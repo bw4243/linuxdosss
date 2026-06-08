@@ -8,7 +8,7 @@ import pytest
 
 from ai_comment_core.api_scraper import Reply, TopicContent
 from content_watch.models import WatchItem
-from watch_runtime.cdkey_tick import run_cdkey_scan_tick
+from watch_runtime.cdkey_tick import run_cdkey_claim_tick, run_cdkey_scan_tick
 
 
 UUID = "5efbf0cf-8db9-4e1a-9a93-454d05c33a0e"
@@ -136,6 +136,42 @@ def _runtime(*, dispatcher=None, notifier=None):
     }
 
 
+class _ClaimStore(_FakeStore):
+    def __init__(self) -> None:
+        super().__init__()
+        self.settings["mode"] = "auto_claim"
+        self.settings["risk_acknowledged"] = True
+        self.settings["daily_claim_limit"] = 5
+        self.claim_updates: list[tuple[int, str, str]] = []
+
+    def list_cdkey_detections(self, *, limit=50, offset=0):
+        return [
+            {
+                "id": 1,
+                "receive_url": "https://cdk.linux.do/receive/11111111-2222-3333-4444-555555555555",
+                "topic_title": "CDKey",
+                "topic_url": "https://linux.do/t/1",
+                "claim_status": "not_attempted",
+            }
+        ]
+
+    def count_cdkey_claimed_today(self, *, now):
+        assert now == NOW
+        return 0
+
+    def mark_cdkey_claim_status(
+        self,
+        detection_id,
+        *,
+        status,
+        attempted_at,
+        result_summary="",
+    ):
+        assert attempted_at == NOW
+        self.claim_updates.append((detection_id, status, result_summary))
+        return True
+
+
 @pytest.mark.asyncio
 async def test_cdkey_scan_detects_persists_and_pushes():
     store = _FakeStore()
@@ -232,3 +268,63 @@ async def test_cdkey_scan_records_per_source_fetch_error():
     assert store.runs[0]["candidate_count"] == 1
     assert store.runs[0]["detected_count"] == 0
     assert store.runs[0]["error"] == "boom"
+
+
+@pytest.mark.asyncio
+async def test_cdkey_claim_tick_uses_executor_when_enabled():
+    store = _ClaimStore()
+    notifier = _FakeNotifier()
+
+    async def claim(detection):
+        assert detection["id"] == 1
+        return "claimed", "领取成功"
+
+    await run_cdkey_claim_tick(
+        runtime={
+            "cdkey_claim_executor": SimpleNamespace(claim=claim),
+            "notifier": notifier,
+        },
+        store=store,
+        now=NOW,
+    )
+
+    assert store.claim_updates == [
+        (1, "claim_pending", "attempting"),
+        (1, "claimed", "领取成功"),
+    ]
+    assert len(notifier.payloads) == 1
+
+
+@pytest.mark.asyncio
+async def test_cdkey_claim_tick_skips_without_executor():
+    store = _ClaimStore()
+
+    await run_cdkey_claim_tick(
+        runtime={"notifier": _FakeNotifier()},
+        store=store,
+        now=NOW,
+    )
+
+    assert store.claim_updates == []
+
+
+@pytest.mark.asyncio
+async def test_cdkey_claim_tick_records_executor_failure():
+    store = _ClaimStore()
+
+    async def claim(detection):
+        raise RuntimeError("claim boom")
+
+    await run_cdkey_claim_tick(
+        runtime={
+            "cdkey_claim_executor": SimpleNamespace(claim=claim),
+            "notifier": _FakeNotifier(),
+        },
+        store=store,
+        now=NOW,
+    )
+
+    assert store.claim_updates == [
+        (1, "claim_pending", "attempting"),
+        (1, "claim_failed", "claim boom"),
+    ]

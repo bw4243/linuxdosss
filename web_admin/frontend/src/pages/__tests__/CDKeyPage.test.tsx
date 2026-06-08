@@ -20,6 +20,7 @@ vi.mock('../../api/client', async () => {
     api: {
       get: vi.fn(),
       put: vi.fn(),
+      post: vi.fn(),
     },
   };
 });
@@ -108,5 +109,21 @@ describe('CDKeyPage', () => {
       '/watch/cdkey/settings',
       expect.objectContaining({ enabled: true }),
     ));
+  });
+
+  it('queues a manual claim from history', async () => {
+    vi.mocked(api.post).mockResolvedValue({
+      id: 1,
+      status: 'queued',
+      detail: 'manual claim queued',
+    });
+    renderPage();
+
+    await screen.findByText('分享 CDKey');
+    await userEvent.click(screen.getByRole('button', { name: '领取' }));
+
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/watch/cdkey/1/claim'));
+    expect(showToast).toHaveBeenCalledWith('success', 'CDKey 领取已入队');
+    expect(api.get).toHaveBeenCalledWith('/watch/cdkey/history?limit=50');
   });
 });

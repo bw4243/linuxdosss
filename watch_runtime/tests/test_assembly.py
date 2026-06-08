@@ -411,7 +411,7 @@ class TestRuntimeSettingsHotUpdate(unittest.TestCase):
 
 
 class TestServiceCallbackWiring(unittest.TestCase):
-    def test_service_scan_runs_watch_then_cdkey_and_keeps_push_callback(self):
+    def test_service_scan_runs_watch_cdkey_claim_and_keeps_push_callback(self):
         assembly = WatchRuntimeAssembly(
             WatchRuntimeConfig(
                 db_path="/tmp/test.db",
@@ -440,21 +440,26 @@ class TestServiceCallbackWiring(unittest.TestCase):
         async def fake_cdkey_tick(**kwargs):
             calls.append("cdkey_scan")
 
+        async def fake_cdkey_claim_tick(**kwargs):
+            calls.append("cdkey_claim")
+
         def fake_push_tick(**kwargs):
             calls.append("push")
 
         with patch("content_watch.service.WatchService", FakeWatchService), patch(
             "watch_runtime.ticks.run_scan_tick", fake_scan_tick
         ), patch("watch_runtime.cdkey_tick.run_cdkey_scan_tick", fake_cdkey_tick), patch(
+            "watch_runtime.cdkey_tick.run_cdkey_claim_tick", fake_cdkey_claim_tick
+        ), patch(
             "watch_runtime.ticks.run_push_tick", fake_push_tick
         ):
             service = assembly.service()
             asyncio.run(service.scan_callback())
             service.push_callback()
 
-        self.assertEqual(calls, ["watch_scan", "cdkey_scan", "push"])
+        self.assertEqual(calls, ["watch_scan", "cdkey_scan", "cdkey_claim", "push"])
 
-    def test_service_scan_still_runs_cdkey_when_watch_scan_fails(self):
+    def test_service_scan_still_runs_cdkey_and_claim_when_watch_scan_fails(self):
         assembly = WatchRuntimeAssembly(
             WatchRuntimeConfig(
                 db_path="/tmp/test.db",
@@ -484,14 +489,19 @@ class TestServiceCallbackWiring(unittest.TestCase):
         async def fake_cdkey_tick(**kwargs):
             calls.append("cdkey_scan")
 
+        async def fake_cdkey_claim_tick(**kwargs):
+            calls.append("cdkey_claim")
+
         with patch("content_watch.service.WatchService", FakeWatchService), patch(
             "watch_runtime.ticks.run_scan_tick", failing_scan_tick
-        ), patch("watch_runtime.cdkey_tick.run_cdkey_scan_tick", fake_cdkey_tick):
+        ), patch("watch_runtime.cdkey_tick.run_cdkey_scan_tick", fake_cdkey_tick), patch(
+            "watch_runtime.cdkey_tick.run_cdkey_claim_tick", fake_cdkey_claim_tick
+        ):
             service = assembly.service()
             with self.assertRaisesRegex(RuntimeError, "watch failed"):
                 asyncio.run(service.scan_callback())
 
-        self.assertEqual(calls, ["watch_scan", "cdkey_scan"])
+        self.assertEqual(calls, ["watch_scan", "cdkey_scan", "cdkey_claim"])
 
 
 if __name__ == "__main__":

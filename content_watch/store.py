@@ -977,6 +977,14 @@ class WatchStore:
             ).fetchall()
         return [dict(row) for row in rows]
 
+    def get_cdkey_detection(self, detection_id: int) -> Optional[dict]:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM cdkey_detections WHERE id = ?",
+                (int(detection_id),),
+            ).fetchone()
+        return dict(row) if row is not None else None
+
     def mark_cdkey_pushed(self, detection_id: int, *, pushed_at: datetime) -> bool:
         when = _iso(pushed_at)
         with self._txn() as conn:

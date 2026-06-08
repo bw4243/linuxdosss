@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Optional
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from fastapi.testclient import TestClient
@@ -1160,3 +1160,61 @@ class TestCDKeyAPI:
         assert data["offset"] == 10
         assert data["limit"] == 25
         store.list_cdkey_detections.assert_called_once_with(limit=25, offset=10)
+
+    def test_manual_cdkey_claim_requires_operator(self, client, viewer_token):
+        resp = client.post("/watch/cdkey/1/claim", headers=_auth(viewer_token))
+
+        assert resp.status_code == 403
+
+    def test_manual_cdkey_claim_returns_503_without_executor(
+        self,
+        client,
+        operator_token,
+        mock_assembly,
+    ):
+        mock_assembly.runtime.return_value = {}
+
+        resp = client.post("/watch/cdkey/1/claim", headers=_auth(operator_token))
+
+        assert resp.status_code == 503
+        assert "cdkey claim executor unavailable" in resp.json()["detail"]
+
+    def test_manual_cdkey_claim_queues_when_executor_available(
+        self,
+        client,
+        operator_token,
+        mock_assembly,
+    ):
+        store = mock_assembly.store.return_value
+        store.get_cdkey_detection.return_value = {
+            "id": 1,
+            "receive_uuid": "11111111-2222-3333-4444-555555555555",
+            "receive_url": "https://cdk.linux.do/receive/11111111-2222-3333-4444-555555555555",
+            "topic_id": 1,
+            "topic_url": "https://linux.do/t/1",
+            "topic_title": "CDKey",
+            "source_key": "latest",
+            "found_in": "body",
+            "first_seen_at": "2026-06-08T10:00:00+00:00",
+            "last_seen_at": "2026-06-08T10:00:00+00:00",
+            "push_status": "pushed",
+            "pushed_at": "2026-06-08T10:00:00+00:00",
+            "claim_status": "not_attempted",
+            "claim_attempted_at": None,
+            "claim_result_summary": None,
+            "error": None,
+        }
+        executor = MagicMock()
+        executor.claim = AsyncMock(return_value=("claimed", "领取成功"))
+        mock_assembly.runtime.return_value = {"cdkey_claim_executor": executor}
+
+        resp = client.post("/watch/cdkey/1/claim", headers=_auth(operator_token))
+
+        assert resp.status_code == 200
+        assert resp.json() == {
+            "id": 1,
+            "status": "queued",
+            "detail": "manual claim queued",
+        }
+        executor.claim.assert_not_called()
+        store.get_cdkey_detection.assert_called_once_with(1)

@@ -131,3 +131,31 @@ def test_executor_uses_injected_transport() -> None:
 
     assert executor.transport is transport
     assert calls == []
+
+
+@pytest.mark.asyncio
+async def test_executor_claim_normalizes_transport_result() -> None:
+    calls: list[str] = []
+
+    async def transport(receive_url: str) -> dict[str, str]:
+        calls.append(receive_url)
+        return {"status": "claimed", "summary": "领取成功"}
+
+    executor = CDKeyClaimExecutor(transport=transport)
+
+    status, summary = await executor.claim(DETECTION)
+
+    assert status == "claimed"
+    assert summary == "领取成功"
+    assert calls == [DETECTION["receive_url"]]
+
+
+@pytest.mark.asyncio
+async def test_executor_claim_rejects_invalid_transport_status() -> None:
+    async def transport(receive_url: str) -> dict[str, str]:
+        return {"status": "unexpected", "summary": "bad"}
+
+    executor = CDKeyClaimExecutor(transport=transport)
+
+    with pytest.raises(ValueError, match="invalid cdkey claim status"):
+        await executor.claim(DETECTION)

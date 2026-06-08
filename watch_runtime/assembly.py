@@ -247,6 +247,14 @@ class WatchRuntimeAssembly:
                 store=store,
             )
 
+        async def _cdkey_claim_tick() -> None:
+            from .cdkey_tick import run_cdkey_claim_tick
+
+            await run_cdkey_claim_tick(
+                runtime=runtime,
+                store=store,
+            )
+
         async def _combined_scan_tick() -> None:
             errors = []
             try:
@@ -256,6 +264,10 @@ class WatchRuntimeAssembly:
             try:
                 await _cdkey_scan_tick()
             except Exception as exc:  # noqa: BLE001 - surface after both attempts
+                errors.append(exc)
+            try:
+                await _cdkey_claim_tick()
+            except Exception as exc:  # noqa: BLE001 - surface after all attempts
                 errors.append(exc)
             if errors:
                 raise RuntimeError("; ".join(str(exc) for exc in errors)) from errors[0]

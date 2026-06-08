@@ -202,6 +202,25 @@ class TestCDKeyDetections(_CDKeyStoreCase):
 
         self.assertEqual(self.store.count_cdkey_claimed_today(now=_utc(13)), 1)
 
+    def test_get_cdkey_detection(self) -> None:
+        detection_id, _ = self.store.upsert_cdkey_detection(
+            receive_uuid="55555555-2222-3333-4444-555555555555",
+            receive_url="https://cdk.linux.do/receive/55555555-2222-3333-4444-555555555555",
+            topic_id=5,
+            topic_url="https://linux.do/t/5",
+            topic_title="CDKey",
+            source_key="latest",
+            found_in="body",
+            seen_at=_utc(10),
+        )
+
+        row = self.store.get_cdkey_detection(detection_id)
+
+        self.assertIsNotNone(row)
+        self.assertEqual(row["id"], detection_id)
+        self.assertEqual(row["receive_uuid"], "55555555-2222-3333-4444-555555555555")
+        self.assertIsNone(self.store.get_cdkey_detection(9999))
+
 
 class TestCDKeyRuns(_CDKeyStoreCase):
     def test_source_due_uses_cdkey_run_history_not_watch_runs(self) -> None:

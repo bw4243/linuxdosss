@@ -29,6 +29,7 @@ export function CDKeyPage() {
   const [history, setHistory] = useState<CDKeyDetection[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [claimingId, setClaimingId] = useState<number | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -73,6 +74,23 @@ export function CDKeyPage() {
       });
     } finally {
       setSaving(false);
+    }
+  };
+
+  const claimOnce = async (item: CDKeyDetection) => {
+    setClaimingId(item.id);
+    try {
+      await api.post(`/watch/cdkey/${item.id}/claim`);
+      showToast('success', 'CDKey 领取已入队');
+      const historyResp = await api.get<CDKeyHistoryResponse>('/watch/cdkey/history?limit=50');
+      setHistory(historyResp.items);
+    } catch (err) {
+      showToast('error', err instanceof ApiRequestError ? err.message : '领取入队失败', {
+        detail: err instanceof ApiRequestError ? err.detail : undefined,
+        requestId: err instanceof ApiRequestError ? err.requestId : undefined,
+      });
+    } finally {
+      setClaimingId(null);
     }
   };
 
@@ -249,6 +267,7 @@ export function CDKeyPage() {
                 <th>位置</th>
                 <th>推送</th>
                 <th>领取</th>
+                <th>操作</th>
               </tr>
             </thead>
             <tbody>
@@ -271,10 +290,19 @@ export function CDKeyPage() {
                   <td title={item.claim_result_summary || undefined}>
                     {statusLabel(item.claim_status)}
                   </td>
+                  <td>
+                    <button
+                      className="btn btn--small btn--secondary"
+                      disabled={!canEdit || claimingId === item.id}
+                      onClick={() => claimOnce(item)}
+                    >
+                      {claimingId === item.id ? '入队中' : '领取'}
+                    </button>
+                  </td>
                 </tr>
               ))}
               {history.length === 0 && (
-                <tr><td colSpan={7} className="td-muted">暂无 CDKey 命中</td></tr>
+                <tr><td colSpan={8} className="td-muted">暂无 CDKey 命中</td></tr>
               )}
             </tbody>
           </table>
