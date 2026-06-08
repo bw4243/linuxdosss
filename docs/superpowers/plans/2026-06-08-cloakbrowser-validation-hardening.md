@@ -74,7 +74,7 @@ Live validation has not been proven:
 - Test: `tests/test_legacy_state_migrator.py`
 - Test: `tests/test_cloakbrowser_backend.py`
 
-- [ ] **Step 1: Reproduce the current harness failure**
+- [x] **Step 1: Reproduce the current harness failure**
 
 Run:
 
@@ -84,7 +84,7 @@ pytest tests/test_browser_protocol.py tests/test_selenium_backend.py tests/test_
 
 Expected: FAIL during collection with `ModuleNotFoundError` for root browser modules.
 
-- [ ] **Step 2: Fix root module import path for tests**
+- [x] **Step 2: Fix root module import path for tests**
 
 Prefer the least invasive project-wide test harness fix. One acceptable option is a root `pytest.ini` with:
 
@@ -95,7 +95,7 @@ pythonpath = .
 
 If the project already has a pytest config when this task starts, modify that instead of adding a duplicate config file.
 
-- [ ] **Step 3: Verify browser tests pass without env override**
+- [x] **Step 3: Verify browser tests pass without env override**
 
 Run:
 
@@ -113,7 +113,7 @@ Expected: PASS without `PYTHONPATH=.`
 - Check: `docs/superpowers/specs/2026-05-24-cloakbrowser-migration-design.md`
 - Modify: documentation only, unless tests prove runtime behavior requires code change.
 
-- [ ] **Step 1: Compare intended and actual defaults**
+- [x] **Step 1: Compare intended and actual defaults**
 
 Check:
 
@@ -123,7 +123,7 @@ rg -n "BROWSER_BACKEND|default|默认|seleniumbase|cloakbrowser" browser_factory
 
 Expected: identify whether docs and code agree that CloakBrowser is the default.
 
-- [ ] **Step 2: Decide default policy**
+- [x] **Step 2: Decide default policy**
 
 Record one of these decisions in a Trellis research artifact:
 
@@ -141,15 +141,15 @@ Do not change the default without a written decision.
 - Check: `cloakbrowser_backend.py`
 - Check: `selenium_backend.py`
 
-- [ ] **Step 1: Add a factory import smoke check**
+- [x] **Step 1: Add a factory import smoke check**
 
 Use a test or script that imports `browser_factory`, confirms `create_browser_page` is callable, and confirms both backend modules can be imported without launching a browser.
 
-- [ ] **Step 2: Verify Selenium fallback import**
+- [x] **Step 2: Verify Selenium fallback import**
 
 Run a non-live check that imports `selenium_backend` and `seleniumbase_uc` without opening a browser.
 
-- [ ] **Step 3: Verify CloakBrowser backend import**
+- [x] **Step 3: Verify CloakBrowser backend import**
 
 Run a non-live check that imports `cloakbrowser_backend` without opening a browser.
 
@@ -162,6 +162,8 @@ Run a non-live check that imports `cloakbrowser_backend` without opening a brows
 - [ ] **Step 1: Ask for explicit approval before live access**
 
 Live validation must be explicitly approved because it opens a browser and accesses linux.do.
+
+Status: pending user approval. The required prompt is recorded in `.trellis/tasks/06-08-cloakbrowser-validation-hardening/research/cloakbrowser-live-validation.md`.
 
 - [ ] **Step 2: Validate basic linux.do access**
 
@@ -193,7 +195,7 @@ Only after approval, record whether headless or Xvfb mode is usable in the targe
 - Modify: `.trellis/tasks/<task>/research/cloakbrowser-live-validation.md`
 - Modify: `docs/superpowers/backlog-status-2026-06-08.md` if the recommendation changes.
 
-- [ ] **Step 1: Decide runtime readiness**
+- [x] **Step 1: Decide runtime readiness**
 
 Choose one:
 
@@ -201,7 +203,7 @@ Choose one:
 - `guarded`: CloakBrowser remains available but SeleniumBase is recommended until more evidence exists.
 - `blocked`: CloakBrowser should not be used until a specific blocker is fixed.
 
-- [ ] **Step 2: Record rollback guidance**
+- [x] **Step 2: Record rollback guidance**
 
 Document the exact fallback command:
 

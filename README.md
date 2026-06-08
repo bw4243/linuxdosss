@@ -47,6 +47,7 @@ pip install -r requirements.txt
 ### CloakBrowser 后端（默认）
 
 项目默认使用 CloakBrowser 作为浏览器后端，提供更强的反检测能力。
+在 live linux.do 验证完成前，生产运行建议显式使用 SeleniumBase 回退命令。
 
 ```bash
 pip install cloakbrowser

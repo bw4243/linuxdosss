@@ -1,0 +1,4 @@
+{"file": ".trellis/spec/backend/index.md", "reason": "Backend task entry point for browser runtime hardening work."}
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "Project quality and testing expectations for backend changes."}
+{"file": ".trellis/spec/guides/index.md", "reason": "Thinking guide entry point for keeping the browser backend changes scoped."}
+{"file": ".trellis/tasks/06-08-cloakbrowser-validation-hardening/research/plan-source.md", "reason": "Persisted source plan and constraints for this validation task."}

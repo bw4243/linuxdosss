@@ -11,7 +11,7 @@
 
 ## Active Future Work
 
-- `docs/superpowers/plans/2026-06-08-cloakbrowser-validation-hardening.md`: current browser-backend validation and hardening plan. The abstraction and caller wiring already exist; the remaining work is test harness hardening, default-backend decision, and explicit-approval live validation.
+- `docs/superpowers/plans/2026-06-08-cloakbrowser-validation-hardening.md`: current browser-backend validation and hardening plan. Local test harness hardening, default-backend decision, and non-live import smoke coverage are implemented in Trellis task `06-08-cloakbrowser-validation-hardening`; live linux.do validation remains gated by explicit user approval.
 
 ## Recommended Next Tasks
 
