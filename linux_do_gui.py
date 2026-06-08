@@ -17,6 +17,7 @@ Linux.do 论坛刷帖助手 v8.4
 import sys, os, random, time, json, threading, asyncio, re
 import logging
 import queue
+import webbrowser
 from datetime import datetime, date
 from pathlib import Path
 from urllib.parse import urlparse
@@ -25,6 +26,7 @@ import linux_do_gui_runtime as _runtime_helpers
 from linux_do_gui_lottery_tab import init_lottery_ai_tab as _init_lottery_ai_tab_external
 from linux_do_gui_watch_tab import (
     WatchTabController as _WatchTabController,
+    cdkey_web_admin_url as _cdkey_web_admin_url,
     init_watch_tab as _init_watch_tab_external,
 )
 
@@ -5030,6 +5032,16 @@ class GUI:
             except Exception:
                 return None
 
+        def _open_cdkey_web_admin():
+            base_url = "http://localhost:8080"
+            if _get_linuxdo_settings is not None:
+                try:
+                    publisher_settings = _get_linuxdo_settings().publisher
+                    base_url = getattr(publisher_settings, "web_ui_domain", "") or base_url
+                except Exception:
+                    pass
+            webbrowser.open(_cdkey_web_admin_url(base_url))
+
         lifecycle = _Lifecycle(
             start=lambda: _require_watch_service().start(),
             stop=lambda: _require_watch_service().stop(),
@@ -5043,6 +5055,7 @@ class GUI:
             schedule_provider=s._watch_schedule_load,
             save_schedule=s._watch_schedule_save,
             is_available=lambda: s._watch_service_get() is not None,
+            open_cdkey_web_admin=_open_cdkey_web_admin,
         )
 
         _init_watch_tab_external(

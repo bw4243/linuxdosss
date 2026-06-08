@@ -38,6 +38,8 @@ from content_watch.store import (  # noqa: E402
     WatchStore,
 )
 from linux_do_gui_watch_tab import (  # noqa: E402
+    CDKEY_WEB_ADMIN_PATH,
+    WatchTabLifecycle,
     export_rules_json,
     export_rule_report_text,
     export_rule_version_history_text,
@@ -63,7 +65,6 @@ from linux_do_gui_watch_tab import (  # noqa: E402
 
 def test_cdkey_web_admin_entry_helpers() -> None:
     from linux_do_gui_watch_tab import (
-        CDKEY_WEB_ADMIN_PATH,
         cdkey_web_admin_label,
         cdkey_web_admin_url,
     )
@@ -71,6 +72,22 @@ def test_cdkey_web_admin_entry_helpers() -> None:
     assert CDKEY_WEB_ADMIN_PATH == "/cdkey"
     assert cdkey_web_admin_label() == "CDKey 监控"
     assert cdkey_web_admin_url("http://localhost:8080") == "http://localhost:8080/cdkey"
+
+
+def test_watch_lifecycle_can_open_cdkey_web_admin() -> None:
+    opened = []
+    lifecycle = WatchTabLifecycle(
+        start=lambda: None,
+        stop=lambda: None,
+        restart=lambda: None,
+        is_running=lambda: False,
+        open_cdkey_web_admin=lambda: opened.append(CDKEY_WEB_ADMIN_PATH),
+    )
+
+    assert lifecycle.open_cdkey_web_admin is not None
+    lifecycle.open_cdkey_web_admin()
+
+    assert opened == ["/cdkey"]
 
 
 def _store() -> WatchStore:

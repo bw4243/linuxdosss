@@ -28,22 +28,15 @@ from watch_tab_exports import (
     summarize_rule_version_comparison,
 )
 from watch_tab_widgets import (
+    CDKEY_WEB_ADMIN_PATH,
     _WATCH_LOGGER_NAMES,
     _WatchLogQueueHandler,
     _WatchTabViewState,
     WatchTabLifecycle,
+    cdkey_web_admin_label,
+    cdkey_web_admin_url,
     init_watch_tab,
 )
-
-CDKEY_WEB_ADMIN_PATH = "/cdkey"
-
-
-def cdkey_web_admin_label() -> str:
-    return "CDKey 监控"
-
-
-def cdkey_web_admin_url(base_url: str) -> str:
-    return f"{base_url.rstrip('/')}{CDKEY_WEB_ADMIN_PATH}"
 
 
 __all__ = [

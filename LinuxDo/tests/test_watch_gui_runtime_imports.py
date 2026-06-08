@@ -26,10 +26,24 @@ def _watch_tab_facade_source() -> str:
     return path.read_text(encoding="utf-8")
 
 
+def _watch_runtime_builder_source() -> str:
+    repo_root = Path(__file__).resolve().parents[2]
+    path = repo_root / "watch_runtime" / "builder.py"
+    assert path.exists(), f"watch_runtime/builder.py not found at {path}"
+    return path.read_text(encoding="utf-8")
+
+
+def _watch_runtime_ticks_source() -> str:
+    repo_root = Path(__file__).resolve().parents[2]
+    path = repo_root / "watch_runtime" / "ticks.py"
+    assert path.exists(), f"watch_runtime/ticks.py not found at {path}"
+    return path.read_text(encoding="utf-8")
+
+
 def test_watch_runtime_imports_api_collector_from_concrete_module() -> None:
     """``ApiCollector`` lives in ``content_watch.collectors.api_collector``."""
 
-    source = _gui_source()
+    source = _watch_runtime_builder_source()
     assert "from content_watch.collectors.api_collector import ApiCollector" in source
     assert "from content_watch.collectors import ApiCollector, CollectorDispatcher" not in source
 
@@ -78,11 +92,23 @@ def test_watch_tab_facade_reexports_split_modules() -> None:
     assert "from watch_tab_widgets import (" in source
 
 
+def test_watch_gui_injects_cdkey_web_admin_entry() -> None:
+    """The native GUI should provide an entry to the standalone CDKey page."""
+
+    source = _gui_source()
+    assert "cdkey_web_admin_url" in source
+    assert "webbrowser.open" in source
+    assert "open_cdkey_web_admin=" in source
+
+
 def test_watch_runtime_emits_success_logs_for_ticks() -> None:
     """Successful scan / push ticks should produce visible INFO logs."""
 
-    source = _gui_source()
-    assert "def _watch_debug_titles_enabled" in source
+    gui_source = _gui_source()
+    tick_source = _watch_runtime_ticks_source()
+    assert "def _watch_debug_titles_enabled" in gui_source
+    assert "debug_titles=lambda: _watch_debug_titles_enabled(s)" in gui_source
+    source = tick_source
     assert "fetched titles" in source
     assert "watch scan: start" in source
     assert "watch scan: source %s done" in source

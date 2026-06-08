@@ -40,6 +40,16 @@ _WATCH_LOGGER_NAMES = (
     "linux_do_gui_watch_tab",
 )
 _WATCH_LOG_POLL_MS = 500
+CDKEY_WEB_ADMIN_PATH = "/cdkey"
+
+
+def cdkey_web_admin_label() -> str:
+    return "CDKey 监控"
+
+
+def cdkey_web_admin_url(base_url: str) -> str:
+    return f"{base_url.rstrip('/')}{CDKEY_WEB_ADMIN_PATH}"
+
 
 class _WatchLogQueueHandler(logging.Handler):
     """Queue-based log sink for the watch tab."""
@@ -192,6 +202,7 @@ class WatchTabLifecycle:
     schedule_provider: Optional[Callable[[], WatchProfile]] = None
     save_schedule: Optional[Callable[[WatchProfile], WatchProfile]] = None
     is_available: Optional[Callable[[], bool]] = None
+    open_cdkey_web_admin: Optional[Callable[[], None]] = None
 
 
 @dataclass
@@ -225,6 +236,7 @@ class _WatchTabViewState:
     start_btn: Optional[tk.Button] = None
     stop_btn: Optional[tk.Button] = None
     restart_btn: Optional[tk.Button] = None
+    cdkey_web_admin_btn: Optional[tk.Button] = None
     debug_titles_var: Optional[tk.BooleanVar] = None
     log_widget: Optional[scrolledtext.ScrolledText] = None
     status_vars: dict[str, tk.StringVar] = field(default_factory=dict)
@@ -892,6 +904,17 @@ def _build_lifecycle_row(
         fg="white",
     )
     state.restart_btn.pack(side=tk.LEFT, padx=(0, 6))
+
+    if state.lifecycle is not None and state.lifecycle.open_cdkey_web_admin is not None:
+        state.cdkey_web_admin_btn = tk.Button(
+            bar,
+            text=cdkey_web_admin_label(),
+            command=_wrap_lifecycle("打开 CDKey 监控", state.lifecycle.open_cdkey_web_admin),
+            width=12,
+            bg="#264653",
+            fg="white",
+        )
+        state.cdkey_web_admin_btn.pack(side=tk.LEFT, padx=(0, 6))
 
     if state.lifecycle is None:
         tk.Label(

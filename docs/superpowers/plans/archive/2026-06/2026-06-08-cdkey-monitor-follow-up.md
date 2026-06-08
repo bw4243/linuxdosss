@@ -1612,7 +1612,10 @@ git commit -m "feat(web-admin): show cdkey claim observability"
 
 **Files:**
 - Modify: `linux_do_gui_watch_tab.py`
+- Modify: `watch_tab_widgets.py`
+- Modify: `linux_do_gui.py`
 - Modify: `content_watch/tests/test_watch_tab.py`
+- Modify: `LinuxDo/tests/test_watch_gui_runtime_imports.py`
 
 - [x] **Step 1: Write failing GUI helper test**
 
@@ -1654,6 +1657,8 @@ def cdkey_web_admin_url(base_url: str) -> str:
 ```
 
 Use `cdkey_web_admin_label()` for the watch tab button text and `cdkey_web_admin_url(...)` for the button command target.
+
+Post-archive review note: helper-only wiring was insufficient. The final implementation moves the helpers into the real watch tab widget module, re-exports them through `linux_do_gui_watch_tab.py`, adds `WatchTabLifecycle.open_cdkey_web_admin`, renders the CDKey button in the lifecycle row, and injects a `webbrowser.open(cdkey_web_admin_url(...))` callback from `linux_do_gui.py`.
 
 - [x] **Step 4: Run GUI tests and verify green**
 
