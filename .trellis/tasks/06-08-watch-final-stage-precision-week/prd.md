@@ -85,3 +85,51 @@ After validation, recompute:
 - No-op validation scan runs without external notifications.
 - Suggestion queue remains empty unless manually accepted after validation.
 - Runtime DB changes are not committed.
+
+## 2026-06-08 Results
+
+No-op gate passed before the real run:
+
+- `notify_count=0`
+- Low-signal account-resource hits were reviewed with hit status, eval stage, and semantic reason rather than `new_hit_titles` alone.
+- `500个codex team来蹬` was confirmed as `llm_rejected` after the guardrail.
+- `GPT TEAM BUG潮？背后的动机与隐患` remained eligible when the LLM approved it, proving `team` is not a hard reject term.
+
+One real observation scan was run after backup
+`user_data/backups/web_admin_before_real_scan_20260608_113257.db`:
+
+- `fetched_count=30`
+- `hit_count=9`
+- `notify_count=2`
+- New notified hits labeled relevant:
+  - `第一次因为vibe coding这么高兴...`
+  - `如何使用Codex做出好的APP前端及UI？`
+- Low-signal rejected hits labeled irrelevant:
+  - `500个codex team来蹬`
+  - `RawChat codex公益站火力全开活动...`
+  - `any 在 codex 里用gpt模型...plus账号...`
+  - `Codex 跳过二次手机号验证`
+- One false reject was found:
+  - `【岛主】分享半年来我的AI 副业折腾之路`
+  - Root cause: the guardrail treated incidental body text containing `账号` as account-resource evidence.
+  - Fix: `账号` now only applies to title/title-like text, while stronger access terms still apply to full content.
+
+Post-label cumulative metrics:
+
+- `feedback_total=142`
+- `approved_precision=0.8333333333333334`
+- `approved_hits_relevant=25`
+- `approved_hits_irrelevant=5`
+- `llm_false_reject_count=5`
+- `unmatched_relevant_count=23`
+- `candidate_to_hit_rate=0.6666666666666666`
+- `llm_reject_rate=0.3111111111111111`
+- `pending suggestions=0`
+- `validated suggestions=0`
+
+Decision:
+
+- Do not add keywords yet.
+- Continue final-stage precision work because the cumulative reviewed window is still below `0.90`.
+- The newest real run improved new-push precision (`2/2` relevant), but the false reject shows the guardrail must stay title/context scoped.
+- Next iteration should focus on prompt/guardrail recall protection for substantive AI workflow, model/tool, and project-experience posts.
