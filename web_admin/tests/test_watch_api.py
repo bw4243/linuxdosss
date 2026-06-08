@@ -1179,6 +1179,40 @@ class TestCDKeyAPI:
         assert resp.status_code == 503
         assert "cdkey claim executor unavailable" in resp.json()["detail"]
 
+    def test_manual_cdkey_claim_requires_risk_acknowledgement(
+        self,
+        client,
+        operator_token,
+        mock_assembly,
+    ):
+        store = mock_assembly.store.return_value
+        mock_assembly.runtime.return_value = {"cdkey_claim_executor": MagicMock()}
+        store.get_cdkey_settings.return_value = {"risk_acknowledged": False}
+        store.get_cdkey_detection.return_value = {"id": 1, "claim_status": "not_attempted"}
+
+        resp = client.post("/watch/cdkey/1/claim", headers=_auth(operator_token))
+
+        assert resp.status_code == 422
+        assert "risk_acknowledged" in resp.json()["detail"]
+
+    def test_manual_cdkey_claim_enqueues_detection(
+        self,
+        client,
+        operator_token,
+        mock_assembly,
+    ):
+        store = mock_assembly.store.return_value
+        mock_assembly.runtime.return_value = {"cdkey_claim_executor": MagicMock()}
+        store.get_cdkey_settings.return_value = {"risk_acknowledged": True}
+        store.get_cdkey_detection.return_value = {"id": 1, "claim_status": "not_attempted"}
+        store.enqueue_cdkey_manual_claim.return_value = True
+
+        resp = client.post("/watch/cdkey/1/claim", headers=_auth(operator_token))
+
+        assert resp.status_code == 200
+        assert resp.json()["status"] == "queued"
+        store.enqueue_cdkey_manual_claim.assert_called_once_with(1)
+
     def test_manual_cdkey_claim_queues_when_executor_available(
         self,
         client,
@@ -1204,6 +1238,8 @@ class TestCDKeyAPI:
             "claim_result_summary": None,
             "error": None,
         }
+        store.get_cdkey_settings.return_value = {"risk_acknowledged": True}
+        store.enqueue_cdkey_manual_claim.return_value = True
         executor = MagicMock()
         executor.claim = AsyncMock(return_value=("claimed", "领取成功"))
         mock_assembly.runtime.return_value = {"cdkey_claim_executor": executor}
@@ -1218,3 +1254,4 @@ class TestCDKeyAPI:
         }
         executor.claim.assert_not_called()
         store.get_cdkey_detection.assert_called_once_with(1)
+        store.enqueue_cdkey_manual_claim.assert_called_once_with(1)

@@ -991,7 +991,7 @@ git commit -m "fix(watch): stop cdkey claims on risk control"
 - Modify: `web_admin/routers/watch.py`
 - Modify: `web_admin/tests/test_watch_api.py`
 
-- [ ] **Step 1: Write failing risk-gate API tests**
+- [x] **Step 1: Write failing risk-gate API tests**
 
 Append to `web_admin/tests/test_watch_api.py` inside `TestCDKeyAPI`:
 
@@ -1021,7 +1021,7 @@ Append to `web_admin/tests/test_watch_api.py` inside `TestCDKeyAPI`:
         store.enqueue_cdkey_manual_claim.assert_called_once_with(1)
 ```
 
-- [ ] **Step 2: Run API tests and verify red**
+- [x] **Step 2: Run API tests and verify red**
 
 Run:
 
@@ -1032,7 +1032,7 @@ pytest web_admin/tests/test_watch_api.py::TestCDKeyAPI::test_manual_cdkey_claim_
 
 Expected: FAIL because the route does not check `risk_acknowledged` or enqueue through store.
 
-- [ ] **Step 3: Implement risk-gated enqueue**
+- [x] **Step 3: Implement risk-gated enqueue**
 
 In `web_admin/routers/watch.py`, update `claim_cdkey_once`:
 
@@ -1050,7 +1050,7 @@ In `web_admin/routers/watch.py`, update `claim_cdkey_once`:
 
 Keep the existing executor availability and detection existence checks before enqueueing.
 
-- [ ] **Step 4: Run API tests and verify green**
+- [x] **Step 4: Run API tests and verify green**
 
 Run:
 
@@ -1060,7 +1060,7 @@ pytest web_admin/tests/test_watch_api.py::TestCDKeyAPI -v
 
 Expected: PASS.
 
-- [ ] **Step 5: Commit API enqueue**
+- [x] **Step 5: Commit API enqueue**
 
 Run:
 

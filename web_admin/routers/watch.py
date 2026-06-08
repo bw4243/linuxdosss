@@ -466,14 +466,23 @@ async def claim_cdkey_once(
     if executor is None:
         raise HTTPException(status_code=503, detail="cdkey claim executor unavailable")
 
-    detection = assembly.store().get_cdkey_detection(detection_id)
+    store = assembly.store()
+    detection = store.get_cdkey_detection(detection_id)
     if detection is None:
         raise HTTPException(status_code=404, detail="cdkey detection not found")
 
+    settings = store.get_cdkey_settings()
+    if settings.get("risk_acknowledged") is not True:
+        raise HTTPException(
+            status_code=422,
+            detail="manual claim requires risk_acknowledged=true",
+        )
+
+    queued = store.enqueue_cdkey_manual_claim(detection_id)
     return CDKeyClaimActionResponse(
         id=detection_id,
         status="queued",
-        detail="manual claim queued",
+        detail="manual claim queued" if queued else "manual claim already queued",
     )
 
 
