@@ -396,7 +396,7 @@ git commit -m "docs(watch): document low-signal no-op review"
 
 ## Final Verification
 
-- [ ] **Step 1: Run focused tests**
+- [x] **Step 1: Run focused tests**
 
 Run:
 
@@ -406,7 +406,7 @@ pytest content_watch/tests/test_ai_rule_regression.py web_admin/tests/test_watch
 
 Expected: PASS.
 
-- [ ] **Step 2: Confirm suggestions remain clean on production DB**
+- [x] **Step 2: Confirm suggestions remain clean on production DB**
 
 Run:
 
@@ -416,7 +416,7 @@ python3 -c "from web_admin.services.watch_tuning import WatchTuningService; svc=
 
 Expected: `{'pending': 0, 'validated': 0}`.
 
-- [ ] **Step 3: Confirm no ignored artifacts are staged**
+- [x] **Step 3: Confirm no ignored artifacts are staged**
 
 Run:
 
