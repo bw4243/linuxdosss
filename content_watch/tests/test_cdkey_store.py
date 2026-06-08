@@ -306,5 +306,50 @@ class TestCDKeyManualQueue(_CDKeyStoreCase):
         self.assertEqual(self.store.drain_cdkey_manual_claims(limit=10), [])
 
 
+class TestCDKeyClaimEvents(_CDKeyStoreCase):
+    def test_record_and_list_recent_claim_events(self) -> None:
+        detection_id, _ = self.store.upsert_cdkey_detection(
+            receive_uuid="66666666-2222-3333-4444-555555555555",
+            receive_url="https://cdk.linux.do/receive/66666666-2222-3333-4444-555555555555",
+            topic_id=6,
+            topic_url="https://linux.do/t/6",
+            topic_title="CDKey",
+            source_key="latest",
+            found_in="body",
+            seen_at=_utc(10),
+        )
+
+        self.store.record_cdkey_claim_event(
+            detection_id=detection_id,
+            event_type="attempting",
+            event_at=_utc(11),
+            source="auto",
+            status="claim_pending",
+            summary="attempting",
+        )
+        self.store.record_cdkey_claim_event(
+            detection_id=detection_id,
+            event_type="claimed",
+            event_at=_utc(12),
+            source="auto",
+            status="claimed",
+            summary="领取成功",
+        )
+
+        rows = self.store.list_recent_cdkey_claim_events(limit=10)
+
+        self.assertEqual([row["event_type"] for row in rows], ["claimed", "attempting"])
+        self.assertEqual(rows[0]["detection_id"], detection_id)
+        self.assertEqual(rows[0]["receive_uuid"], "66666666-2222-3333-4444-555555555555")
+        self.assertEqual(rows[0]["topic_title"], "CDKey")
+        self.assertEqual(rows[0]["status"], "claimed")
+        self.assertEqual(rows[0]["summary"], "领取成功")
+
+    def test_manual_claim_queue_count(self) -> None:
+        self.assertEqual(self.store.count_cdkey_manual_claim_queue(), 0)
+        self.store.enqueue_cdkey_manual_claim(1)
+        self.assertEqual(self.store.count_cdkey_manual_claim_queue(), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

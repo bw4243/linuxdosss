@@ -1002,7 +1002,8 @@ class WatchStore:
         return dict(row) if row is not None else None
 
     def enqueue_cdkey_manual_claim(self, detection_id: int) -> bool:
-        now = _iso(datetime.now(tz=timezone.utc))
+        now_dt = datetime.now(tz=timezone.utc)
+        now = _iso(now_dt)
         with self._txn() as conn:
             cursor = conn.execute(
                 """
@@ -1012,7 +1013,17 @@ class WatchStore:
                 """,
                 (int(detection_id), now, now),
             )
-        return cursor.rowcount > 0
+        queued = cursor.rowcount > 0
+        if queued:
+            self.record_cdkey_claim_event(
+                detection_id=int(detection_id),
+                event_type="queued",
+                event_at=now_dt,
+                source="manual",
+                status="queued",
+                summary="manual claim queued",
+            )
+        return queued
 
     def drain_cdkey_manual_claims(self, *, limit: int = 20) -> list[int]:
         if limit <= 0:
@@ -1034,6 +1045,65 @@ class WatchStore:
                     [(detection_id,) for detection_id in ids],
                 )
         return ids
+
+    def count_cdkey_manual_claim_queue(self) -> int:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT COUNT(*) AS count FROM cdkey_manual_claim_queue"
+            ).fetchone()
+        return int(row["count"] or 0) if row else 0
+
+    def record_cdkey_claim_event(
+        self,
+        *,
+        detection_id: Optional[int],
+        event_type: str,
+        event_at: datetime,
+        source: str = "auto",
+        status: Optional[str] = None,
+        summary: str = "",
+    ) -> int:
+        if source not in {"auto", "manual", "system"}:
+            raise WatchStoreError(f"invalid cdkey claim event source: {source!r}")
+        when = _iso(event_at)
+        with self._txn() as conn:
+            cursor = conn.execute(
+                """
+                INSERT INTO cdkey_claim_events
+                  (event_at, detection_id, event_type, source, status, summary, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    when,
+                    int(detection_id) if detection_id is not None else None,
+                    str(event_type),
+                    source,
+                    status,
+                    str(summary or ""),
+                    when,
+                ),
+            )
+        return int(cursor.lastrowid)
+
+    def list_recent_cdkey_claim_events(self, *, limit: int = 20) -> list[dict]:
+        if limit <= 0:
+            return []
+        with self._lock:
+            rows = self._conn.execute(
+                """
+                SELECT e.*,
+                       d.receive_uuid,
+                       d.receive_url,
+                       d.topic_title,
+                       d.topic_url
+                  FROM cdkey_claim_events e
+             LEFT JOIN cdkey_detections d ON d.id = e.detection_id
+              ORDER BY e.event_at DESC, e.id DESC
+                 LIMIT ?
+                """,
+                (int(limit),),
+            ).fetchall()
+        return [dict(row) for row in rows]
 
     def mark_cdkey_pushed(self, detection_id: int, *, pushed_at: datetime) -> bool:
         when = _iso(pushed_at)

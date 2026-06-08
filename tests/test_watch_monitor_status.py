@@ -94,6 +94,16 @@ def _seed_db(path: Path) -> None:
               claimed_count INTEGER NOT NULL,
               error TEXT
             );
+            CREATE TABLE cdkey_claim_events (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              event_at TEXT NOT NULL,
+              detection_id INTEGER,
+              event_type TEXT NOT NULL,
+              source TEXT NOT NULL,
+              status TEXT,
+              summary TEXT,
+              created_at TEXT NOT NULL
+            );
             """
         )
         conn.execute(
@@ -141,6 +151,10 @@ def _seed_db(path: Path) -> None:
             "INSERT INTO cdkey_runs (run_at, task_key, source_key, collector, fetched_count, candidate_count, detected_count, pushed_count, claimed_count, error) VALUES (?, 'cdkey::latest', 'latest', 'api', 30, 1, 1, 1, 0, NULL)",
             (_iso(),),
         )
+        conn.execute(
+            "INSERT INTO cdkey_claim_events (event_at, detection_id, event_type, source, status, summary, created_at) VALUES (?, 1, 'claimed', 'auto', 'claimed', '领取成功', ?)",
+            (_iso(), _iso()),
+        )
         conn.commit()
     finally:
         conn.close()
@@ -164,6 +178,8 @@ def test_collect_status_reads_existing_db_without_writing(tmp_path: Path) -> Non
     assert result["cdkey"]["detections_total"] == 1
     assert result["cdkey"]["manual_claim_queue_count"] == 1
     assert result["cdkey"]["latest_run"]["detected_count"] == 1
+    assert result["cdkey"]["claim_events_total"] == 1
+    assert result["cdkey"]["latest_claim_event"]["event_type"] == "claimed"
 
 
 def test_collect_status_handles_missing_cdkey_tables(tmp_path: Path) -> None:

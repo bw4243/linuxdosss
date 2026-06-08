@@ -321,6 +321,26 @@ class CDKeyRunResponse(BaseModel):
     error: Optional[str] = None
 
 
+class CDKeyClaimEventResponse(BaseModel):
+    id: int
+    event_at: str
+    detection_id: Optional[int] = None
+    event_type: str
+    source: str
+    status: Optional[str] = None
+    summary: Optional[str] = None
+    receive_uuid: Optional[str] = None
+    receive_url: Optional[str] = None
+    topic_title: Optional[str] = None
+    topic_url: Optional[str] = None
+
+
+class CDKeySummaryResponse(BaseModel):
+    manual_claim_queue_count: int
+    latest_scan_error: Optional[str] = None
+    latest_claim_event: Optional[CDKeyClaimEventResponse] = None
+
+
 class CDKeyClaimActionResponse(BaseModel):
     id: int
     status: str
@@ -501,6 +521,30 @@ def list_cdkey_runs(
 ):
     assembly = _get_assembly(request)
     return assembly.store().list_recent_cdkey_runs(limit=limit)
+
+
+@router.get("/cdkey/claim-events", response_model=list[CDKeyClaimEventResponse])
+def list_cdkey_claim_events(
+    request: Request,
+    user: User = Depends(_read_dep),
+    limit: int = Query(20, ge=1, le=100),
+):
+    assembly = _get_assembly(request)
+    return assembly.store().list_recent_cdkey_claim_events(limit=limit)
+
+
+@router.get("/cdkey/summary", response_model=CDKeySummaryResponse)
+def get_cdkey_summary(request: Request, user: User = Depends(_read_dep)):
+    assembly = _get_assembly(request)
+    store = assembly.store()
+    runs = store.list_recent_cdkey_runs(limit=1)
+    events = store.list_recent_cdkey_claim_events(limit=1)
+    latest_scan_error = runs[0].get("error") if runs else None
+    return {
+        "manual_claim_queue_count": store.count_cdkey_manual_claim_queue(),
+        "latest_scan_error": latest_scan_error,
+        "latest_claim_event": events[0] if events else None,
+    }
 
 
 @router.post("/cdkey/{detection_id}/claim", response_model=CDKeyClaimActionResponse)

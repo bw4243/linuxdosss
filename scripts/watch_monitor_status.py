@@ -111,6 +111,11 @@ def collect_status(db_path: str | Path = DEFAULT_DB_PATH) -> dict[str, Any]:
             "cdkey_detections",
             "last_seen_at DESC, id DESC",
         )
+        latest_claim_event = _latest_row(
+            conn,
+            "cdkey_claim_events",
+            "event_at DESC, id DESC",
+        )
         return {
             "database": {
                 "path": str(path),
@@ -139,9 +144,11 @@ def collect_status(db_path: str | Path = DEFAULT_DB_PATH) -> dict[str, Any]:
                 "settings": _cdkey_settings(conn),
                 "detections_total": _count(conn, "cdkey_detections"),
                 "manual_claim_queue_count": _count(conn, "cdkey_manual_claim_queue"),
+                "claim_events_total": _count(conn, "cdkey_claim_events"),
                 "runs_total": _count(conn, "cdkey_runs"),
                 "latest_run": latest_cdkey_run,
                 "latest_detection": latest_detection,
+                "latest_claim_event": latest_claim_event,
                 "latest_error": latest_cdkey_run.get("error") if latest_cdkey_run else None,
             },
         }

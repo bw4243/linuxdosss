@@ -1219,6 +1219,65 @@ class TestCDKeyAPI:
         assert resp.json()[0]["claimed_count"] == 1
         store.list_recent_cdkey_runs.assert_called_once_with(limit=20)
 
+    def test_list_cdkey_claim_events_as_viewer(self, client, viewer_token, mock_assembly):
+        store = mock_assembly.store.return_value
+        store.list_recent_cdkey_claim_events.return_value = [{
+            "id": 1,
+            "event_at": "2026-06-09T01:00:00+00:00",
+            "detection_id": 1,
+            "event_type": "blocked_by_risk_control",
+            "source": "auto",
+            "status": "blocked_by_risk_control",
+            "summary": "登录或风控拦截",
+            "receive_uuid": "11111111-2222-3333-4444-555555555555",
+            "receive_url": "https://cdk.linux.do/receive/11111111-2222-3333-4444-555555555555",
+            "topic_title": "分享 CDKey",
+            "topic_url": "https://linux.do/t/1",
+        }]
+
+        resp = client.get("/watch/cdkey/claim-events", headers=_auth(viewer_token))
+
+        assert resp.status_code == 200
+        assert resp.json()[0]["event_type"] == "blocked_by_risk_control"
+        assert resp.json()[0]["topic_title"] == "分享 CDKey"
+        store.list_recent_cdkey_claim_events.assert_called_once_with(limit=20)
+
+    def test_get_cdkey_summary_as_viewer(self, client, viewer_token, mock_assembly):
+        store = mock_assembly.store.return_value
+        store.count_cdkey_manual_claim_queue.return_value = 2
+        store.list_recent_cdkey_runs.return_value = [{
+            "run_at": "2026-06-09T01:00:00+00:00",
+            "task_key": "cdkey::latest",
+            "source_key": "latest",
+            "collector": "api",
+            "fetched_count": 30,
+            "candidate_count": 1,
+            "detected_count": 1,
+            "pushed_count": 1,
+            "claimed_count": 0,
+            "error": "scan boom",
+        }]
+        store.list_recent_cdkey_claim_events.return_value = [{
+            "id": 1,
+            "event_at": "2026-06-09T01:10:00+00:00",
+            "detection_id": 1,
+            "event_type": "risk_stop",
+            "source": "system",
+            "status": "blocked_by_risk_control",
+            "summary": "stopped current claim run after risk-control block",
+            "receive_uuid": None,
+            "receive_url": None,
+            "topic_title": None,
+            "topic_url": None,
+        }]
+
+        resp = client.get("/watch/cdkey/summary", headers=_auth(viewer_token))
+
+        assert resp.status_code == 200
+        assert resp.json()["manual_claim_queue_count"] == 2
+        assert resp.json()["latest_scan_error"] == "scan boom"
+        assert resp.json()["latest_claim_event"]["event_type"] == "risk_stop"
+
     def test_manual_cdkey_claim_requires_operator(self, client, viewer_token):
         resp = client.post("/watch/cdkey/1/claim", headers=_auth(viewer_token))
 

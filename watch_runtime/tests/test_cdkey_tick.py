@@ -143,6 +143,7 @@ class _ClaimStore(_FakeStore):
         self.settings["risk_acknowledged"] = True
         self.settings["daily_claim_limit"] = 5
         self.claim_updates: list[tuple[int, str, str]] = []
+        self.claim_events: list[dict] = []
         self.claim_detections = [
             {
                 "id": 1,
@@ -183,6 +184,10 @@ class _ClaimStore(_FakeStore):
         assert attempted_at == NOW
         self.claim_updates.append((detection_id, status, result_summary))
         return True
+
+    def record_cdkey_claim_event(self, **kwargs):
+        self.claim_events.append(kwargs)
+        return len(self.claim_events)
 
 
 @pytest.mark.asyncio
@@ -305,6 +310,11 @@ async def test_cdkey_claim_tick_uses_executor_when_enabled():
         (1, "claim_pending", "attempting"),
         (1, "claimed", "领取成功"),
     ]
+    assert [event["event_type"] for event in store.claim_events] == [
+        "attempting",
+        "claimed",
+    ]
+    assert store.claim_events[-1]["status"] == "claimed"
     assert len(notifier.payloads) == 1
 
 
@@ -341,6 +351,11 @@ async def test_cdkey_claim_tick_records_executor_failure():
         (1, "claim_pending", "attempting"),
         (1, "claim_failed", "claim boom"),
     ]
+    assert [event["event_type"] for event in store.claim_events] == [
+        "attempting",
+        "claim_failed",
+    ]
+    assert store.claim_events[-1]["summary"] == "claim boom"
 
 
 @pytest.mark.asyncio
@@ -498,6 +513,8 @@ async def test_cdkey_claim_tick_stops_current_run_after_risk_control():
     )
 
     assert calls == [1]
+    assert store.claim_events[-1]["event_type"] == "risk_stop"
+    assert store.claim_events[-1]["status"] == "blocked_by_risk_control"
 
 
 @pytest.mark.asyncio

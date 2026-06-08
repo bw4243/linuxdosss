@@ -90,8 +90,10 @@ async def run_cdkey_claim_tick(
             random_uniform=random_uniform,
             delay_min=delay_min,
             delay_max=delay_max,
+            source="manual",
         )
         if status == "blocked_by_risk_control":
+            _record_risk_stop(store=store, detection=detection, now=anchor)
             logger.warning("cdkey claim: stopping current run after risk-control block")
             return
 
@@ -126,6 +128,7 @@ async def run_cdkey_claim_tick(
         if status == "claimed":
             claimed_today += 1
         if status == "blocked_by_risk_control":
+            _record_risk_stop(store=store, detection=detection, now=anchor)
             logger.warning("cdkey claim: stopping current run after risk-control block")
             break
 
@@ -309,6 +312,46 @@ def _push_claim_result(
         logger.exception("cdkey claim: result notification failed")
 
 
+def _record_claim_event(
+    *,
+    store: Any,
+    detection: Mapping[str, Any],
+    event_type: str,
+    now: datetime,
+    source: str,
+    status: str,
+    summary: str,
+) -> None:
+    recorder = getattr(store, "record_cdkey_claim_event", None)
+    if recorder is None:
+        return
+    recorder(
+        detection_id=int(detection["id"]),
+        event_type=event_type,
+        event_at=now,
+        source=source,
+        status=status,
+        summary=summary,
+    )
+
+
+def _record_risk_stop(
+    *,
+    store: Any,
+    detection: Mapping[str, Any],
+    now: datetime,
+) -> None:
+    _record_claim_event(
+        store=store,
+        detection=detection,
+        event_type="risk_stop",
+        now=now,
+        source="system",
+        status="blocked_by_risk_control",
+        summary="stopped current claim run after risk-control block",
+    )
+
+
 async def _attempt_claim(
     *,
     runtime: Mapping[str, Any],
@@ -319,6 +362,7 @@ async def _attempt_claim(
     random_uniform: Any,
     delay_min: float,
     delay_max: float,
+    source: str = "auto",
 ) -> tuple[str, str]:
     executor = runtime["cdkey_claim_executor"]
     if delay_max > 0:
@@ -331,6 +375,15 @@ async def _attempt_claim(
         attempted_at=now,
         result_summary="attempting",
     )
+    _record_claim_event(
+        store=store,
+        detection=detection,
+        event_type="attempting",
+        now=now,
+        source=source,
+        status="claim_pending",
+        summary="attempting",
+    )
     try:
         status, summary = await executor.claim(detection)
     except Exception as exc:  # noqa: BLE001 - claim outcome belongs in row state
@@ -341,6 +394,15 @@ async def _attempt_claim(
         status=status,
         attempted_at=now,
         result_summary=summary,
+    )
+    _record_claim_event(
+        store=store,
+        detection=detection,
+        event_type=status,
+        now=now,
+        source=source,
+        status=status,
+        summary=summary,
     )
     _push_claim_result(runtime=runtime, detection=detection, status=status, summary=summary)
     return status, summary
