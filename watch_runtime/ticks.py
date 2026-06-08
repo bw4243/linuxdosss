@@ -280,7 +280,7 @@ async def run_scan_tick(
 
             # Phase C: batch LLM judge for keyword-mode hits (NEW/REFRESH only)
             sem_judge = runtime.get("semantic_judge")
-            sem_verdicts: dict = {}
+            sem_verdicts: dict[tuple[int, str], Any] = {}
             if sem_judge is not None and dedup_hit_pairs:
                 batch_size = max(
                     1, int(runtime["watch_settings"].llm_batch_size)
@@ -289,26 +289,34 @@ async def run_scan_tick(
                 marginal_only = bool(runtime.get("marginal_only", False))
                 marginal_band = float(runtime.get("marginal_band", 2.0))
                 relevance_threshold = float(runtime.get("relevance_threshold", 0.0))
-                if marginal_only:
-                    filtered_pairs = []
-                    for hit, verdicts in dedup_hit_pairs:
+                semantic_jobs_by_rule: dict[str, list[tuple[Any, Any, Any]]] = {}
+                for hit, verdicts in dedup_hit_pairs:
+                    for verdict in verdicts:
+                        key = _semantic_key(hit.item.topic_id, verdict.rule_hash)
                         score_val = hit.second_pass.total_score
-                        if score_val > relevance_threshold + marginal_band:
-                            sem_verdicts[hit.item.topic_id] = _auto_verdict(True, "above marginal band")
-                        elif score_val < relevance_threshold - marginal_band:
-                            sem_verdicts[hit.item.topic_id] = _auto_verdict(False, "below marginal band")
-                        else:
-                            filtered_pairs.append((hit, verdicts))
-                    dedup_hit_pairs_for_llm = filtered_pairs
-                else:
-                    dedup_hit_pairs_for_llm = dedup_hit_pairs
+                        if marginal_only and score_val > relevance_threshold + marginal_band:
+                            sem_verdicts[key] = _auto_verdict(True, "above marginal band")
+                            continue
+                        if marginal_only and score_val < relevance_threshold - marginal_band:
+                            sem_verdicts[key] = _auto_verdict(False, "below marginal band")
+                            continue
+                        semantic_jobs_by_rule.setdefault(verdict.rule_hash, []).append(
+                            (hit, verdict, _score_for_rule(hit.second_pass, verdict.rule.name))
+                        )
                 try:
-                    for chunk_start in range(0, len(dedup_hit_pairs_for_llm), batch_size):
-                        chunk = dedup_hit_pairs_for_llm[chunk_start : chunk_start + batch_size]
-                        batch_input = [
-                            (h.item, h.content, h.second_pass) for h, _ in chunk
-                        ]
-                        sem_verdicts.update(await sem_judge.batch_judge(batch_input))
+                    for jobs in semantic_jobs_by_rule.values():
+                        for chunk_start in range(0, len(jobs), batch_size):
+                            chunk = jobs[chunk_start : chunk_start + batch_size]
+                            batch_input = [
+                                (h.item, h.content, score) for h, _verdict, score in chunk
+                            ]
+                            chunk_verdicts = await sem_judge.batch_judge(batch_input)
+                            for h, verdict, _score in chunk:
+                                semantic_verdict = chunk_verdicts.get(h.item.topic_id)
+                                if semantic_verdict is not None:
+                                    sem_verdicts[
+                                        _semantic_key(h.item.topic_id, verdict.rule_hash)
+                                    ] = semantic_verdict
                 except Exception as exc:  # noqa: BLE001 - LLM fail-open
                     logger.warning(
                         "watch scan: semantic batch judge failed; fail-open (%s)",
@@ -316,14 +324,16 @@ async def run_scan_tick(
                     )
                     sem_verdicts = {}
                 for hit, verdicts in dedup_hit_pairs:
-                    sv = sem_verdicts.get(hit.item.topic_id)
-                    if sv is not None and not sv.approved:
-                        reason = sv.reason if sv is not None else "no verdict"
-                        logger.info(
-                            "watch scan: topic %s rejected by LLM (%s)",
-                            hit.item.topic_id,
-                            reason,
-                        )
+                    for verdict in verdicts:
+                        sv = sem_verdicts.get(_semantic_key(hit.item.topic_id, verdict.rule_hash))
+                        if sv is not None and not sv.approved:
+                            reason = sv.reason if sv is not None else "no verdict"
+                            logger.info(
+                                "watch scan: topic %s rejected by LLM for rule %s (%s)",
+                                hit.item.topic_id,
+                                verdict.rule.name,
+                                reason,
+                            )
 
             # Phase C2: llm_first rules — feed candidates directly to LLM
             if sem_judge is not None and llm_first_rules and scan_result.candidates:
@@ -342,13 +352,15 @@ async def run_scan_tick(
             for enriched_hit, verdicts in dedup_hit_pairs:
                 reasons = tuple(reason_lines(enriched_hit.second_pass))
                 item_id = store.upsert_item(enriched_hit.item)
-                semantic_verdict = sem_verdicts.get(enriched_hit.item.topic_id)
-                semantic_approved = (
-                    semantic_verdict is None or bool(semantic_verdict.approved)
-                )
-                hit_status = "pending" if semantic_approved else "skipped"
                 hit_count += len(verdicts)
                 for verdict in verdicts:
+                    semantic_verdict = sem_verdicts.get(
+                        _semantic_key(enriched_hit.item.topic_id, verdict.rule_hash)
+                    )
+                    semantic_approved = (
+                        semantic_verdict is None or bool(semantic_verdict.approved)
+                    )
+                    hit_status = "pending" if semantic_approved else "skipped"
                     hit_id = store.record_hit(
                         verdict,
                         item_id=item_id,
@@ -409,6 +421,7 @@ async def run_scan_tick(
                             item=enriched_hit.item,
                             score=enriched_hit.second_pass.total_score,
                             reasons=reasons,
+                            notify_channels=verdict.rule.notify_channels,
                         )
                         notify_count += outcome.total_pushed
                     elif not semantic_approved:
@@ -512,6 +525,28 @@ async def run_scan_tick(
 def _auto_verdict(approved: bool, reason: str) -> SemanticVerdict:
     """Create a SemanticVerdict for marginal-band auto-decisions."""
     return SemanticVerdict(approved=approved, confidence=1.0, reason=reason)
+
+
+def _semantic_key(topic_id: int, rule_hash: str) -> tuple[int, str]:
+    return int(topic_id), str(rule_hash)
+
+
+def _score_for_rule(score: Any, rule_name: str) -> Any:
+    """Return an ItemScore-like object scoped to one matched rule."""
+    from content_watch.rules import ItemScore
+
+    filtered_reasons = tuple(
+        reason
+        for reason in getattr(score, "reasons", ()) or ()
+        if getattr(reason, "rule_name", rule_name) == rule_name
+    )
+    return ItemScore(
+        total_score=float(getattr(score, "total_score", 0.0) or 0.0),
+        matched_rules=(rule_name,),
+        reasons=filtered_reasons,
+        blocked_by=getattr(score, "blocked_by", None),
+        signal_score=float(getattr(score, "signal_score", 0.0) or 0.0),
+    )
 
 
 def get_source_health() -> dict[str, int]:
@@ -956,7 +991,8 @@ async def _process_llm_first_rules(
             )
             dedup_hit_pairs.append((enriched_hit, dispatchable))
             # Mark as semantically approved
-            sem_verdicts[item.topic_id] = verdict
+            for dedup_verdict in dispatchable:
+                sem_verdicts[_semantic_key(item.topic_id, dedup_verdict.rule_hash)] = verdict
 
 
 def _record_llm_first_budget_skip(runtime: Mapping[str, Any], rule_name: str, skipped: int) -> None:

@@ -86,6 +86,7 @@ class _Store:
     def __init__(self, rule: WatchRule) -> None:
         self.rule = rule
         self.hit_statuses: list[str] = []
+        self.hit_rules: list[str] = []
         self.judge_statuses: list[tuple[int, str, float, str]] = []
         self.runs: list[WatchRun] = []
         self.recent_runs = []
@@ -111,6 +112,7 @@ class _Store:
         hit_id = self._next_hit_id
         self._next_hit_id += 1
         self.hit_statuses.append(status)
+        self.hit_rules.append(verdict.rule.name)
         return hit_id
 
     def set_hit_judge_status(
@@ -187,6 +189,7 @@ class _Dispatcher:
 class _PushStrategy:
     def __init__(self) -> None:
         self.dispatched: list[int] = []
+        self.notify_channels: list[tuple[str, ...]] = []
 
     def dispatch_one(
         self,
@@ -195,8 +198,10 @@ class _PushStrategy:
         item: WatchItem,
         score: float,
         reasons,
+        notify_channels=(),
     ):
         self.dispatched.append(hit_id)
+        self.notify_channels.append(tuple(notify_channels))
         return SimpleNamespace(total_pushed=1)
 
 
@@ -469,6 +474,227 @@ def test_run_scan_tick_judge_status_write_failure_is_fail_open():
     assert store.hit_statuses == ["pending"]
     assert store.judge_statuses == []
     assert push_strategy.dispatched == [1]
+
+
+def test_run_scan_tick_pure_llm_first_rule_dispatches_when_approved():
+    from content_watch.scanner import ScanCandidate
+
+    settings = _settings()
+    llm_rule = WatchRule(
+        name="llm-only",
+        enabled=True,
+        source_expr="latest",
+        matching_mode="llm_first",
+        llm_prompt="judge {count}\n{items_text}",
+    )
+    item = WatchItem(
+        topic_id=321,
+        source_key="latest",
+        title="candidate without keyword scoring",
+        url="https://example.com/t/321",
+        author="alice",
+        created_at=datetime.now(tz=timezone.utc),
+        excerpt="short",
+    )
+    store = _Store(llm_rule)
+    store.list_rules = lambda *, enabled_only=False: [llm_rule]  # type: ignore[assignment]
+    push_strategy = _PushStrategy()
+
+    class _ScannerCandidates:
+        async def scan(self, source, rules):  # noqa: ARG002
+            return SimpleNamespace(
+                error=None,
+                fetched=(item,),
+                candidates=(ScanCandidate(item=item, score_card=_score()),),
+                collector_kind="api",
+            )
+
+    class _Collector:
+        async def fetch_topic_content(self, topic_id, *, max_replies=None):  # noqa: ARG002
+            return SimpleNamespace(content="body", replies=[])
+
+    class _ApprovingJudge:
+        def __init__(self) -> None:
+            self.calls: list[dict] = []
+
+        async def batch_judge(self, items, *, prompt_override=None, fail_closed=False):
+            self.calls.append(
+                {
+                    "prompt_override": prompt_override,
+                    "fail_closed": fail_closed,
+                    "matched_rules": tuple(items[0][2].matched_rules),
+                }
+            )
+            return {
+                items[0][0].topic_id: SemanticVerdict(
+                    approved=True,
+                    confidence=0.88,
+                    reason="relevant",
+                )
+            }
+
+    judge = _ApprovingJudge()
+    runtime = _runtime(item, settings, judge, push_strategy)
+    runtime["scanner"] = _ScannerCandidates()
+    runtime["dispatcher"] = SimpleNamespace(get_collector=lambda _source: _Collector())
+
+    asyncio.run(
+        run_scan_tick(
+            runtime=runtime,
+            store=store,  # type: ignore[arg-type]
+            service_provider=lambda: None,
+        )
+    )
+
+    assert judge.calls == [
+        {
+            "prompt_override": llm_rule.llm_prompt,
+            "fail_closed": True,
+            "matched_rules": ("llm-only",),
+        }
+    ]
+    assert store.hit_rules == ["llm-only"]
+    assert store.hit_statuses == ["pending"]
+    assert push_strategy.dispatched == [1]
+
+
+def test_run_scan_tick_applies_semantic_verdict_per_rule():
+    from content_watch.scanner import ScanCandidate
+
+    settings = _settings()
+    rule_a = WatchRule(
+        name="alpha",
+        enabled=True,
+        source_expr="latest",
+        include_keywords=("foo",),
+        threshold=1.0,
+    )
+    rule_b = WatchRule(
+        name="beta",
+        enabled=True,
+        source_expr="latest",
+        include_keywords=("bar",),
+        threshold=1.0,
+    )
+    item = WatchItem(
+        topic_id=222,
+        source_key="latest",
+        title="foo bar",
+        url="https://example.com/t/222",
+        author="alice",
+        created_at=datetime.now(tz=timezone.utc),
+        excerpt="short",
+        matched_rules=("alpha", "beta"),
+        score=4.0,
+    )
+    score = ItemScore(
+        total_score=4.0,
+        matched_rules=("alpha", "beta"),
+        reasons=(
+            Reason(
+                rule_name="alpha",
+                matcher="include_keyword",
+                target_field="title",
+                matched_value="foo",
+                contribution=2.0,
+            ),
+            Reason(
+                rule_name="beta",
+                matcher="include_keyword",
+                target_field="title",
+                matched_value="bar",
+                contribution=2.0,
+            ),
+        ),
+        signal_score=4.0,
+    )
+    store = _Store(rule_a)
+    store.list_rules = lambda *, enabled_only=False: [rule_a, rule_b]  # type: ignore[assignment]
+    push_strategy = _PushStrategy()
+
+    class _ScannerCandidates:
+        async def scan(self, source, rules):  # noqa: ARG002
+            return SimpleNamespace(
+                error=None,
+                fetched=(item,),
+                candidates=(ScanCandidate(item=item, score_card=score),),
+                collector_kind="api",
+            )
+
+    class _Pipeline:
+        async def enrich(self, candidates, rules, *, collector=None):  # noqa: ARG002
+            return SimpleNamespace(
+                hits=(
+                    SimpleNamespace(
+                        item=item,
+                        content=SimpleNamespace(content="body", replies=[]),
+                        second_pass=score,
+                    ),
+                ),
+                failed_topic_ids=(),
+            )
+
+    class _RuleAwareJudge:
+        def __init__(self) -> None:
+            self.calls: list[tuple[str, ...]] = []
+
+        async def batch_judge(self, items):
+            matched_rules = tuple(items[0][2].matched_rules)
+            self.calls.append(matched_rules)
+            approved = matched_rules == ("alpha",)
+            return {
+                items[0][0].topic_id: SemanticVerdict(
+                    approved=approved,
+                    confidence=0.9 if approved else 0.2,
+                    reason="alpha approved" if approved else "beta rejected",
+                )
+            }
+
+    judge = _RuleAwareJudge()
+    runtime = _runtime(item, settings, judge, push_strategy)
+    runtime["scanner"] = _ScannerCandidates()
+    runtime["pipeline"] = _Pipeline()
+
+    asyncio.run(
+        run_scan_tick(
+            runtime=runtime,
+            store=store,  # type: ignore[arg-type]
+            service_provider=lambda: None,
+        )
+    )
+
+    assert judge.calls == [("alpha",), ("beta",)]
+    assert store.hit_rules == ["alpha", "beta"]
+    assert store.hit_statuses == ["pending", "skipped"]
+    assert push_strategy.dispatched == [1]
+
+
+def test_run_scan_tick_passes_rule_notify_channels_to_dispatch():
+    settings = _settings()
+    rule = WatchRule(
+        name="r1",
+        enabled=True,
+        source_expr="latest",
+        include_keywords=("gpt",),
+        notify_channels=("telegram",),
+    )
+    item = _item()
+    store = _Store(rule)
+    push_strategy = _PushStrategy()
+    semantic = _SemanticJudge(
+        SemanticVerdict(approved=True, confidence=0.92, reason="relevant")
+    )
+
+    asyncio.run(
+        run_scan_tick(
+            runtime=_runtime(item, settings, semantic, push_strategy),
+            store=store,  # type: ignore[arg-type]
+            service_provider=lambda: None,
+        )
+    )
+
+    assert push_strategy.dispatched == [1]
+    assert push_strategy.notify_channels == [("telegram",)]
 
 
 def test_marginal_only_auto_approves_high_score():
