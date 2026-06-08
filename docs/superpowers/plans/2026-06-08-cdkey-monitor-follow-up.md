@@ -1739,7 +1739,7 @@ git commit -m "docs(watch): document cdkey monitor operations"
 **Files:**
 - No file edits.
 
-- [ ] **Step 1: Run focused CDKey backend tests**
+- [x] **Step 1: Run focused CDKey backend tests**
 
 Run:
 
@@ -1756,7 +1756,7 @@ pytest content_watch/tests/test_cdkey.py \
 
 Expected: PASS.
 
-- [ ] **Step 2: Run broad backend tests**
+- [x] **Step 2: Run broad backend tests**
 
 Run:
 
@@ -1766,7 +1766,7 @@ pytest content_watch/tests watch_runtime/tests web_admin/tests/test_watch_api.py
 
 Expected: PASS.
 
-- [ ] **Step 3: Run frontend tests**
+- [x] **Step 3: Run frontend tests**
 
 Run:
 
@@ -1777,7 +1777,7 @@ npm test
 
 Expected: PASS.
 
-- [ ] **Step 4: Run migration smoke**
+- [x] **Step 4: Run migration smoke**
 
 Run:
 
@@ -1801,7 +1801,7 @@ Expected output includes:
 'claim_failure_cooldown_minutes': 60
 ```
 
-- [ ] **Step 5: Verify clean worktree**
+- [x] **Step 5: Verify clean worktree**
 
 Run:
 
