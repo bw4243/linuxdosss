@@ -1,4 +1,0 @@
-{"file": ".trellis/spec/backend/index.md", "reason": "Backend entry point for final-stage watch precision changes."}
-{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "Quality and regression expectations for backend watch behavior changes."}
-{"file": ".trellis/spec/guides/code-reuse-thinking-guide.md", "reason": "Reuse existing low-signal classifier and semantic judge boundaries instead of duplicating scoring logic."}
-{"file": "docs/superpowers/plans/2026-06-08-watch-final-stage-precision-week.md", "reason": "Approved one-week plan and acceptance criteria."}
