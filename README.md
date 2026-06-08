@@ -133,6 +133,14 @@ GUI 主窗口 → `内容监控` tab。包含：
 
 复用现有 webhook / wecom_app / email 配置（参见 `.env.example`），由 `content_watch/notifier.py` 薄适配。
 
+### Web 监控回归测试
+
+```bash
+python3 scripts/check_web_monitor.py
+```
+
+该命令运行关键字 watch、CDKey runtime、以及 Web 监控兼容 API 的聚焦回归测试。
+
 ## 图形界面
 
 ```
