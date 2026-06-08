@@ -155,3 +155,45 @@ Decision:
 - Do not add keywords.
 - Fixture sync is required for the durable low-signal false positives and the relevant model/tool positives from this run.
 - Follow-up rule work should tighten final-stage approval for social-hook GPT titles and long-running service-status threads before any additional real scans.
+
+## Fixture Sync
+
+Synced durable fixture evidence:
+
+- Relevant positives:
+  - `codex使用`
+  - `any站的gemini使用`
+  - `kimi的模型能力怎么样？`
+  - `vivgrid是啥？发现君の公益GPT模型来自vivgrid`
+- LLM-rejected irrelevant keyword hits:
+  - `心累，我的gpt拒绝继续跑grok-reg`
+  - `claude-sonnet-4-6 1m 逆向渠道`
+  - `暂时畅享无限gpt`
+  - `codex token滞销了求速蹬`
+- Irrelevant approved keyword hits for future final-stage filtering:
+  - `GPT说，男人失业两年后，平均离婚概率高达25%-40%`
+  - `【any 今天挂了吗】检测站也不上any了，干脆整个长期帖专门反馈互相确认any挂没挂吧`
+
+Validation:
+
+- `python3 -m json.tool content_watch/tests/fixtures/ai_rule_regression.json >/tmp/fixture_check.json`: pass.
+- `pytest content_watch/tests/test_ai_rule_regression.py content_watch/tests/test_rules.py web_admin/tests/test_watch_tuning.py -q`: `66 passed, 6 warnings`.
+
+## Week-End Decision
+
+Recent-window metrics:
+
+- `approved_precision=0.5833333333333334`
+- `approved_hits_relevant=7`
+- `approved_hits_irrelevant=5`
+- `llm_false_reject_count=3`
+- `unmatched_relevant_count=0`
+- `pending suggestions=0`
+- `validated suggestions=0`
+
+Decision:
+
+- Continue final-stage filtering.
+- Do not resume bounded recall or add keywords.
+- Do not run another real scan until the final-stage filter/prompt handles social-hook GPT titles and long-running service-status threads.
+- Reason: recent-window precision is well below `0.90`, while unmatched relevant evidence is `0`; the current problem is false approvals, not recall.
