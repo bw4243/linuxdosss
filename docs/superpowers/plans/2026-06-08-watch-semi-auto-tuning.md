@@ -1,6 +1,6 @@
 # Watch Semi-Auto Tuning Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]` / `- [x]`) syntax for tracking; all listed steps are complete as of 2026-06-08.
 
 **Goal:** Build the two-week MVP for watch rule quality metrics, feedback-driven tuning suggestions, risk classification, validation, semi-automatic apply, rollback, and fixture sync.
 
@@ -33,7 +33,7 @@ Do not modify `user_data/web_admin.db` in these implementation tasks. Runtime ob
 - Create: `web_admin/services/watch_tuning.py`
 - Create: `web_admin/tests/test_watch_tuning.py`
 
-- [ ] **Step 1: Write the failing migration test**
+- [x] **Step 1: Write the failing migration test**
 
 Append this test class to `web_admin/tests/test_watch_tuning.py`:
 
@@ -98,13 +98,13 @@ class TestMigration023:
         conn.close()
 ```
 
-- [ ] **Step 2: Run the migration test and verify RED**
+- [x] **Step 2: Run the migration test and verify RED**
 
 Run: `pytest web_admin/tests/test_watch_tuning.py::TestMigration023::test_forward_and_rollback -q`
 
 Expected: FAIL with `FileNotFoundError` for `023_add_watch_tuning.sql`.
 
-- [ ] **Step 3: Add migration 023**
+- [x] **Step 3: Add migration 023**
 
 Create `ai_comment_core/migrations/023_add_watch_tuning.sql`:
 
@@ -186,7 +186,7 @@ DROP INDEX IF EXISTS idx_watch_tuning_suggestions_dedup;
 DROP TABLE IF EXISTS watch_tuning_suggestions;
 ```
 
-- [ ] **Step 4: Add service dataclasses**
+- [x] **Step 4: Add service dataclasses**
 
 Create `web_admin/services/watch_tuning.py`:
 
@@ -272,7 +272,7 @@ class WatchTuningService:
         return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 ```
 
-- [ ] **Step 5: Run migration test and basic import**
+- [x] **Step 5: Run migration test and basic import**
 
 Run: `pytest web_admin/tests/test_watch_tuning.py::TestMigration023::test_forward_and_rollback -q`
 
@@ -282,7 +282,7 @@ Run: `python -c "from web_admin.services.watch_tuning import WatchTuningService;
 
 Expected: prints `WatchTuningService`.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add ai_comment_core/migrations/023_add_watch_tuning.sql ai_comment_core/migrations/023_add_watch_tuning_rollback.sql web_admin/services/watch_tuning.py web_admin/tests/test_watch_tuning.py
@@ -295,7 +295,7 @@ git commit -m "feat(watch): add tuning persistence skeleton"
 - Modify: `web_admin/services/watch_tuning.py`
 - Modify: `web_admin/tests/test_watch_tuning.py`
 
-- [ ] **Step 1: Add a migrated DB fixture and seed helper**
+- [x] **Step 1: Add a migrated DB fixture and seed helper**
 
 Append to `web_admin/tests/test_watch_tuning.py`:
 
@@ -367,7 +367,7 @@ def _insert_eval_observation(
     return observation_id
 ```
 
-- [ ] **Step 2: Write the failing metrics test**
+- [x] **Step 2: Write the failing metrics test**
 
 Append:
 
@@ -446,13 +446,13 @@ class TestRuleQualityMetrics:
         assert summary.llm_reject_rate == pytest.approx(1 / 3)
 ```
 
-- [ ] **Step 3: Run the metrics test and verify RED**
+- [x] **Step 3: Run the metrics test and verify RED**
 
 Run: `pytest web_admin/tests/test_watch_tuning.py::TestRuleQualityMetrics::test_ai_rule_quality_summary_counts_feedback_groups -q`
 
 Expected: FAIL with `AttributeError: 'WatchTuningService' object has no attribute 'quality_summary'`.
 
-- [ ] **Step 4: Implement `quality_summary`**
+- [x] **Step 4: Implement `quality_summary`**
 
 Add these methods to `WatchTuningService`:
 
@@ -557,13 +557,13 @@ Add these methods to `WatchTuningService`:
             ).fetchall()
 ```
 
-- [ ] **Step 5: Run metrics tests**
+- [x] **Step 5: Run metrics tests**
 
 Run: `pytest web_admin/tests/test_watch_tuning.py::TestRuleQualityMetrics -q`
 
 Expected: PASS.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add web_admin/services/watch_tuning.py web_admin/tests/test_watch_tuning.py
@@ -576,7 +576,7 @@ git commit -m "feat(watch): compute tuning quality metrics"
 - Modify: `web_admin/services/watch_tuning.py`
 - Modify: `web_admin/tests/test_watch_tuning.py`
 
-- [ ] **Step 1: Write tests for suggestions and risk**
+- [x] **Step 1: Write tests for suggestions and risk**
 
 Append:
 
@@ -650,13 +650,13 @@ class TestSuggestionGeneration:
         assert phrase.proposed_change["phrase"] in phrase.reason
 ```
 
-- [ ] **Step 2: Run suggestion tests and verify RED**
+- [x] **Step 2: Run suggestion tests and verify RED**
 
 Run: `pytest web_admin/tests/test_watch_tuning.py::TestSuggestionGeneration -q`
 
 Expected: FAIL with missing `generate_suggestions` or `classify_risk`.
 
-- [ ] **Step 3: Implement risk and generator methods**
+- [x] **Step 3: Implement risk and generator methods**
 
 Add these constants and methods to `web_admin/services/watch_tuning.py`:
 
@@ -834,13 +834,13 @@ Add methods:
         )
 ```
 
-- [ ] **Step 4: Run suggestion tests**
+- [x] **Step 4: Run suggestion tests**
 
 Run: `pytest web_admin/tests/test_watch_tuning.py::TestSuggestionGeneration -q`
 
 Expected: PASS.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add web_admin/services/watch_tuning.py web_admin/tests/test_watch_tuning.py
@@ -853,7 +853,7 @@ git commit -m "feat(watch): generate semi-auto tuning suggestions"
 - Modify: `web_admin/services/watch_tuning.py`
 - Modify: `web_admin/tests/test_watch_tuning.py`
 
-- [ ] **Step 1: Write validation tests**
+- [x] **Step 1: Write validation tests**
 
 Append:
 
@@ -904,13 +904,13 @@ class TestSuggestionValidation:
         assert result["notify_count"] is None
 ```
 
-- [ ] **Step 2: Run validation tests and verify RED**
+- [x] **Step 2: Run validation tests and verify RED**
 
 Run: `pytest web_admin/tests/test_watch_tuning.py::TestSuggestionValidation -q`
 
 Expected: FAIL with missing `validate_suggestion`.
 
-- [ ] **Step 3: Implement validation and audit recording**
+- [x] **Step 3: Implement validation and audit recording**
 
 Add methods:
 
@@ -1005,13 +1005,13 @@ Add methods:
             conn.commit()
 ```
 
-- [ ] **Step 4: Run validation tests**
+- [x] **Step 4: Run validation tests**
 
 Run: `pytest web_admin/tests/test_watch_tuning.py::TestSuggestionValidation -q`
 
 Expected: PASS.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add web_admin/services/watch_tuning.py web_admin/tests/test_watch_tuning.py
@@ -1024,7 +1024,7 @@ git commit -m "feat(watch): validate tuning suggestions"
 - Modify: `web_admin/services/watch_tuning.py`
 - Modify: `web_admin/tests/test_watch_tuning.py`
 
-- [ ] **Step 1: Write no-op scan tests with an injected runner**
+- [x] **Step 1: Write no-op scan tests with an injected runner**
 
 Append:
 
@@ -1065,13 +1065,13 @@ class TestNoopValidation:
         assert result["new_hit_titles"] == ["Continuous DLM"]
 ```
 
-- [ ] **Step 2: Run no-op validation test and verify RED**
+- [x] **Step 2: Run no-op validation test and verify RED**
 
 Run: `pytest web_admin/tests/test_watch_tuning.py::TestNoopValidation -q`
 
 Expected: FAIL because `noop_scan_runner` is not used.
 
-- [ ] **Step 3: Add injected no-op scan runner support**
+- [x] **Step 3: Add injected no-op scan runner support**
 
 In `WatchTuningService.__init__`, add:
 
@@ -1117,13 +1117,13 @@ Update the passed-validation branch in `validate_suggestion`:
             summary.update(noop_result)
 ```
 
-- [ ] **Step 4: Run validation tests**
+- [x] **Step 4: Run validation tests**
 
 Run: `pytest web_admin/tests/test_watch_tuning.py::TestSuggestionValidation web_admin/tests/test_watch_tuning.py::TestNoopValidation -q`
 
 Expected: PASS.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add web_admin/services/watch_tuning.py web_admin/tests/test_watch_tuning.py
@@ -1136,7 +1136,7 @@ git commit -m "feat(watch): support no-op tuning validation"
 - Modify: `web_admin/services/watch_tuning.py`
 - Modify: `web_admin/tests/test_watch_tuning.py`
 
-- [ ] **Step 1: Write apply and rollback tests**
+- [x] **Step 1: Write apply and rollback tests**
 
 Append:
 
@@ -1193,13 +1193,13 @@ class TestApplyRollback:
         assert restored.include_keywords == ("gpt",)
 ```
 
-- [ ] **Step 2: Run apply/rollback test and verify RED**
+- [x] **Step 2: Run apply/rollback test and verify RED**
 
 Run: `pytest web_admin/tests/test_watch_tuning.py::TestApplyRollback -q`
 
 Expected: FAIL with missing `apply_suggestion`.
 
-- [ ] **Step 3: Implement apply and rollback**
+- [x] **Step 3: Implement apply and rollback**
 
 Add imports inside methods instead of module top-level to keep import cost low.
 
@@ -1340,13 +1340,13 @@ Add methods:
         return {"status": "rolled_back", "suggestion_id": suggestion.id, "rule_name": rule_name}
 ```
 
-- [ ] **Step 4: Run apply/rollback tests**
+- [x] **Step 4: Run apply/rollback tests**
 
 Run: `pytest web_admin/tests/test_watch_tuning.py::TestApplyRollback -q`
 
 Expected: PASS.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add web_admin/services/watch_tuning.py web_admin/tests/test_watch_tuning.py
@@ -1361,7 +1361,7 @@ git commit -m "feat(watch): apply and rollback tuning suggestions"
 - Modify: `web_admin/tests/test_watch_tuning.py`
 - Create: `docs/watch_tuning_runbook.md`
 
-- [ ] **Step 1: Write API tests**
+- [x] **Step 1: Write API tests**
 
 Append:
 
@@ -1411,13 +1411,13 @@ class TestWatchTuningApi:
         assert "items" in resp.json()
 ```
 
-- [ ] **Step 2: Run API tests and verify RED**
+- [x] **Step 2: Run API tests and verify RED**
 
 Run: `pytest web_admin/tests/test_watch_tuning.py::TestWatchTuningApi -q`
 
 Expected: FAIL with `404 Not Found`.
 
-- [ ] **Step 3: Add router**
+- [x] **Step 3: Add router**
 
 Create `web_admin/routers/watch_tuning.py`:
 
@@ -1522,7 +1522,7 @@ Then include the router after the existing watch router:
     app.include_router(watch_tuning_router)
 ```
 
-- [ ] **Step 4: Create runbook**
+- [x] **Step 4: Create runbook**
 
 Create `docs/watch_tuning_runbook.md`:
 
@@ -1577,13 +1577,13 @@ Fixture sync is explicit maintainer work. Do not run it from a background job.
 ```
 ````
 
-- [ ] **Step 5: Run API tests**
+- [x] **Step 5: Run API tests**
 
 Run: `pytest web_admin/tests/test_watch_tuning.py::TestWatchTuningApi -q`
 
 Expected: PASS.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add web_admin/routers/watch_tuning.py web_admin/app.py web_admin/tests/test_watch_tuning.py docs/watch_tuning_runbook.md
@@ -1597,7 +1597,7 @@ git commit -m "feat(watch): expose tuning API"
 - Modify: `content_watch/tests/test_ai_rule_regression.py`
 - Modify: `web_admin/tests/test_watch_tuning.py`
 
-- [ ] **Step 1: Write command test**
+- [x] **Step 1: Write command test**
 
 Append to `web_admin/tests/test_watch_tuning.py`:
 
@@ -1645,13 +1645,13 @@ class TestFixtureExport:
         assert payload["samples"]["llm_rejected_keyword_hits"][0]["observation_id"] == rejected_id
 ```
 
-- [ ] **Step 2: Run fixture export test and verify RED**
+- [x] **Step 2: Run fixture export test and verify RED**
 
 Run: `pytest web_admin/tests/test_watch_tuning.py::TestFixtureExport -q`
 
 Expected: FAIL with `ModuleNotFoundError: No module named 'scripts.export_watch_eval_fixture'`.
 
-- [ ] **Step 3: Implement the export helper**
+- [x] **Step 3: Implement the export helper**
 
 Create `scripts/export_watch_eval_fixture.py`:
 
@@ -1734,13 +1734,13 @@ if __name__ == "__main__":
     main()
 ```
 
-- [ ] **Step 4: Run fixture export test**
+- [x] **Step 4: Run fixture export test**
 
 Run: `pytest web_admin/tests/test_watch_tuning.py::TestFixtureExport -q`
 
 Expected: PASS.
 
-- [ ] **Step 5: Run focused backend tests**
+- [x] **Step 5: Run focused backend tests**
 
 Run:
 
@@ -1750,7 +1750,7 @@ pytest web_admin/tests/test_watch_tuning.py content_watch/tests/test_ai_rule_reg
 
 Expected: PASS.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add scripts/export_watch_eval_fixture.py web_admin/tests/test_watch_tuning.py content_watch/tests/test_ai_rule_regression.py
@@ -1759,7 +1759,7 @@ git commit -m "feat(watch): export eval feedback fixture"
 
 ## Final Verification
 
-- [ ] **Step 1: Run all focused tests**
+- [x] **Step 1: Run all focused tests**
 
 Run:
 
@@ -1769,7 +1769,7 @@ pytest web_admin/tests/test_watch_tuning.py web_admin/tests/test_autotune.py web
 
 Expected: PASS.
 
-- [ ] **Step 2: Confirm migration coverage**
+- [x] **Step 2: Confirm migration coverage**
 
 Run:
 
@@ -1779,7 +1779,7 @@ pytest content_watch/tests/test_store_migration.py web_admin/tests/test_migratio
 
 Expected: PASS.
 
-- [ ] **Step 3: Confirm no runtime DB or ignored artifacts were committed**
+- [x] **Step 3: Confirm no runtime DB or ignored artifacts were committed**
 
 Run: `git status --short --ignored`
 

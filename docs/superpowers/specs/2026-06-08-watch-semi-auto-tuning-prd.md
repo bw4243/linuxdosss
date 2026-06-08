@@ -564,6 +564,36 @@ Verification:
 - Postgres/HA migration.
 - Multi-site collector support.
 
+Production observation on 2026-06-08:
+
+- Migration `023_add_watch_tuning.sql` was applied to `user_data/web_admin.db`
+  after backing up the database to
+  `user_data/backups/web_admin_2026-06-08_watch_tuning_pre_migration.db`.
+- Two real watch runs were observed:
+  - run 1: `fetched=30`, `hit_count=5`, `notify_count=4`, `LLM rejected=1`
+  - run 2: `fetched=30`, `hit_count=3`, `notify_count=1`, `LLM rejected=1`
+- Current labeled feedback volume is above the first fixture-sync threshold:
+  `feedback_total=97`, `relevant=44`, `irrelevant=53`.
+- Current quality snapshot for `ai`:
+  - `approved_precision=1.0`
+  - `llm_false_reject_count=2`
+  - `unmatched_relevant_count=19`
+  - `candidate_to_hit_rate=0.7857142857142857`
+  - `llm_reject_rate=0.17857142857142858`
+- All generated suggestions were triaged:
+  - `21 rejected`
+  - `1 rolled_back`
+  - `0 pending`
+  - `0 validated`
+
+Operational decision:
+
+- Do not apply more keyword or phrase suggestions immediately.
+- Continue collecting one more real observation interval, label the new hits and
+  rejects, then generate suggestions only if repeated evidence appears.
+- Treat single-sample phrase suggestions and broad account/API tokens as
+  evidence, not durable rule changes.
+
 ## Implementation Decisions
 
 1. Suggestions should be persisted. A persisted suggestion ID is required for

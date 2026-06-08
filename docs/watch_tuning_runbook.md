@@ -55,3 +55,26 @@ python3 scripts/export_watch_eval_fixture.py \
 
 Review the exported file before copying selected samples into
 `content_watch/tests/fixtures/ai_rule_regression.json`.
+
+## Observation Loop
+
+After a production run, do this before adding more keywords:
+
+1. Label new pushed hits as `relevant` or `irrelevant`.
+2. Label new LLM rejects, especially false rejects that should have notified.
+3. Re-read metrics:
+
+```bash
+python3 -c "from dataclasses import asdict; from web_admin.services.watch_tuning import WatchTuningService; print(asdict(WatchTuningService('user_data/web_admin.db').quality_summary('ai')))"
+```
+
+4. Generate suggestions only after repeated evidence appears:
+
+```bash
+python3 -c "from web_admin.services.watch_tuning import WatchTuningService; svc=WatchTuningService('user_data/web_admin.db'); print([s.id for s in svc.generate_suggestions('ai')])"
+```
+
+Do not apply broad tokens, single-sample phrases, or account/API substrings
+without no-op validation and manual review. If `approved_precision` stays high
+but `llm_false_reject_count` rises, prefer LLM prompt tuning over keyword
+expansion.
