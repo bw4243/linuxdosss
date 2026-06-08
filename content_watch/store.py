@@ -426,6 +426,7 @@ class WatchStore:
               claim_delay_seconds_min INTEGER NOT NULL DEFAULT 3,
               claim_delay_seconds_max INTEGER NOT NULL DEFAULT 9,
               daily_claim_limit INTEGER NOT NULL DEFAULT 5,
+              claim_failure_cooldown_minutes INTEGER NOT NULL DEFAULT 60,
               dedup_cooldown_hours INTEGER NOT NULL DEFAULT 24,
               risk_acknowledged INTEGER NOT NULL DEFAULT 0,
               created_at TEXT NOT NULL,
@@ -469,6 +470,14 @@ class WatchStore:
               ON cdkey_detections(push_status, last_seen_at DESC);
             CREATE INDEX IF NOT EXISTS idx_cdkey_detections_claim_status
               ON cdkey_detections(claim_status, last_seen_at DESC);
+
+            CREATE TABLE IF NOT EXISTS cdkey_manual_claim_queue (
+              detection_id INTEGER PRIMARY KEY,
+              queued_at TEXT NOT NULL,
+              created_at TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_cdkey_manual_claim_queue_queued_at
+              ON cdkey_manual_claim_queue(queued_at);
 
             CREATE TABLE IF NOT EXISTS cdkey_runs (
               id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -821,6 +830,7 @@ class WatchStore:
                 "claim_delay_seconds_min": 3,
                 "claim_delay_seconds_max": 9,
                 "daily_claim_limit": 5,
+                "claim_failure_cooldown_minutes": 60,
                 "dedup_cooldown_hours": 24,
                 "risk_acknowledged": False,
             }
@@ -832,6 +842,7 @@ class WatchStore:
             "claim_delay_seconds_min": int(row["claim_delay_seconds_min"]),
             "claim_delay_seconds_max": int(row["claim_delay_seconds_max"]),
             "daily_claim_limit": int(row["daily_claim_limit"]),
+            "claim_failure_cooldown_minutes": int(row["claim_failure_cooldown_minutes"]),
             "dedup_cooldown_hours": int(row["dedup_cooldown_hours"]),
             "risk_acknowledged": bool(row["risk_acknowledged"]),
         }
@@ -848,6 +859,7 @@ class WatchStore:
         claim_delay_seconds_min = int(merged["claim_delay_seconds_min"])
         claim_delay_seconds_max = int(merged["claim_delay_seconds_max"])
         daily_claim_limit = int(merged["daily_claim_limit"])
+        claim_failure_cooldown_minutes = int(merged["claim_failure_cooldown_minutes"])
         dedup_cooldown_hours = int(merged["dedup_cooldown_hours"])
         if scan_interval_minutes < 1:
             raise WatchStoreError("cdkey scan_interval_minutes must be >= 1")
@@ -859,6 +871,8 @@ class WatchStore:
             raise WatchStoreError("cdkey claim_delay_seconds_max must be >= min")
         if daily_claim_limit < 0:
             raise WatchStoreError("cdkey daily_claim_limit must be >= 0")
+        if claim_failure_cooldown_minutes < 0:
+            raise WatchStoreError("cdkey claim_failure_cooldown_minutes must be >= 0")
         if dedup_cooldown_hours < 0:
             raise WatchStoreError("cdkey dedup_cooldown_hours must be >= 0")
 
@@ -869,9 +883,9 @@ class WatchStore:
                 INSERT INTO cdkey_settings
                   (id, enabled, sources, scan_interval_minutes, mode,
                    claim_delay_seconds_min, claim_delay_seconds_max,
-                   daily_claim_limit, dedup_cooldown_hours, risk_acknowledged,
-                   created_at, updated_at)
-                VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                   daily_claim_limit, claim_failure_cooldown_minutes,
+                   dedup_cooldown_hours, risk_acknowledged, created_at, updated_at)
+                VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET
                     enabled=excluded.enabled,
                     sources=excluded.sources,
@@ -880,6 +894,7 @@ class WatchStore:
                     claim_delay_seconds_min=excluded.claim_delay_seconds_min,
                     claim_delay_seconds_max=excluded.claim_delay_seconds_max,
                     daily_claim_limit=excluded.daily_claim_limit,
+                    claim_failure_cooldown_minutes=excluded.claim_failure_cooldown_minutes,
                     dedup_cooldown_hours=excluded.dedup_cooldown_hours,
                     risk_acknowledged=excluded.risk_acknowledged,
                     updated_at=excluded.updated_at
@@ -892,6 +907,7 @@ class WatchStore:
                     claim_delay_seconds_min,
                     claim_delay_seconds_max,
                     daily_claim_limit,
+                    claim_failure_cooldown_minutes,
                     dedup_cooldown_hours,
                     1 if merged["risk_acknowledged"] else 0,
                     now,
@@ -984,6 +1000,40 @@ class WatchStore:
                 (int(detection_id),),
             ).fetchone()
         return dict(row) if row is not None else None
+
+    def enqueue_cdkey_manual_claim(self, detection_id: int) -> bool:
+        now = _iso(datetime.now(tz=timezone.utc))
+        with self._txn() as conn:
+            cursor = conn.execute(
+                """
+                INSERT OR IGNORE INTO cdkey_manual_claim_queue
+                  (detection_id, queued_at, created_at)
+                VALUES (?, ?, ?)
+                """,
+                (int(detection_id), now, now),
+            )
+        return cursor.rowcount > 0
+
+    def drain_cdkey_manual_claims(self, *, limit: int = 20) -> list[int]:
+        if limit <= 0:
+            return []
+        with self._txn() as conn:
+            rows = conn.execute(
+                """
+                SELECT detection_id
+                  FROM cdkey_manual_claim_queue
+              ORDER BY queued_at ASC
+                 LIMIT ?
+                """,
+                (int(limit),),
+            ).fetchall()
+            ids = [int(row["detection_id"]) for row in rows]
+            if ids:
+                conn.executemany(
+                    "DELETE FROM cdkey_manual_claim_queue WHERE detection_id = ?",
+                    [(detection_id,) for detection_id in ids],
+                )
+        return ids
 
     def mark_cdkey_pushed(self, detection_id: int, *, pushed_at: datetime) -> bool:
         when = _iso(pushed_at)

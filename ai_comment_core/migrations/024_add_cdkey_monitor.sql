@@ -10,6 +10,7 @@ CREATE TABLE IF NOT EXISTS cdkey_settings (
   claim_delay_seconds_min INTEGER NOT NULL DEFAULT 3,
   claim_delay_seconds_max INTEGER NOT NULL DEFAULT 9,
   daily_claim_limit INTEGER NOT NULL DEFAULT 5,
+  claim_failure_cooldown_minutes INTEGER NOT NULL DEFAULT 60,
   dedup_cooldown_hours INTEGER NOT NULL DEFAULT 24,
   risk_acknowledged INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL,
@@ -53,6 +54,15 @@ CREATE INDEX IF NOT EXISTS idx_cdkey_detections_push_status
 
 CREATE INDEX IF NOT EXISTS idx_cdkey_detections_claim_status
   ON cdkey_detections(claim_status, last_seen_at DESC);
+
+CREATE TABLE IF NOT EXISTS cdkey_manual_claim_queue (
+  detection_id INTEGER PRIMARY KEY,
+  queued_at TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_cdkey_manual_claim_queue_queued_at
+  ON cdkey_manual_claim_queue(queued_at);
 
 CREATE TABLE IF NOT EXISTS cdkey_runs (
   id INTEGER PRIMARY KEY AUTOINCREMENT,

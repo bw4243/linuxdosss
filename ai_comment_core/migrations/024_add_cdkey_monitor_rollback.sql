@@ -9,4 +9,7 @@ DROP INDEX IF EXISTS idx_cdkey_detections_push_status;
 DROP INDEX IF EXISTS idx_cdkey_detections_last_seen;
 DROP TABLE IF EXISTS cdkey_detections;
 
+DROP INDEX IF EXISTS idx_cdkey_manual_claim_queue_queued_at;
+DROP TABLE IF EXISTS cdkey_manual_claim_queue;
+
 DROP TABLE IF EXISTS cdkey_settings;

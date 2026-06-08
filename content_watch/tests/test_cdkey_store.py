@@ -41,6 +41,7 @@ class TestCDKeySettings(_CDKeyStoreCase):
         self.assertEqual(settings["claim_delay_seconds_min"], 3)
         self.assertEqual(settings["claim_delay_seconds_max"], 9)
         self.assertEqual(settings["daily_claim_limit"], 5)
+        self.assertEqual(settings["claim_failure_cooldown_minutes"], 60)
         self.assertEqual(settings["dedup_cooldown_hours"], 24)
         self.assertFalse(settings["risk_acknowledged"])
 
@@ -54,6 +55,7 @@ class TestCDKeySettings(_CDKeyStoreCase):
                 "claim_delay_seconds_min": 3,
                 "claim_delay_seconds_max": 9,
                 "daily_claim_limit": 5,
+                "claim_failure_cooldown_minutes": 60,
                 "dedup_cooldown_hours": 12,
                 "risk_acknowledged": True,
             }
@@ -77,6 +79,7 @@ class TestCDKeySettings(_CDKeyStoreCase):
             {"claim_delay_seconds_min": -1},
             {"claim_delay_seconds_max": -1},
             {"daily_claim_limit": -1},
+            {"claim_failure_cooldown_minutes": -1},
             {"dedup_cooldown_hours": -1},
         ]
 
@@ -269,6 +272,19 @@ class TestCDKeyRuns(_CDKeyStoreCase):
                 "latest", interval_minutes=2, now=_utc(10) + timedelta(minutes=3)
             )
         )
+
+
+class TestCDKeyManualQueue(_CDKeyStoreCase):
+    def test_cdkey_settings_include_failure_cooldown(self) -> None:
+        settings = self.store.save_cdkey_settings({"claim_failure_cooldown_minutes": 45})
+
+        self.assertEqual(settings["claim_failure_cooldown_minutes"], 45)
+
+    def test_manual_claim_queue_is_deduplicated_and_persistent(self) -> None:
+        self.assertTrue(self.store.enqueue_cdkey_manual_claim(1))
+        self.assertFalse(self.store.enqueue_cdkey_manual_claim(1))
+        self.assertEqual(self.store.drain_cdkey_manual_claims(limit=10), [1])
+        self.assertEqual(self.store.drain_cdkey_manual_claims(limit=10), [])
 
 
 if __name__ == "__main__":
