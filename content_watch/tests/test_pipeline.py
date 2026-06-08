@@ -88,14 +88,18 @@ class _FakeCollector:
         self._contents = contents or {}
         self._content_errors = content_errors or {}
         self.fetch_topic_content_calls: List[int] = []
+        self.fetch_topic_content_caps: List[int | None] = []
 
     async def fetch_topics(
         self, source: MonitorSource
     ) -> Tuple[List[WatchItem], str]:
         return list(self._topics), self._method
 
-    async def fetch_topic_content(self, topic_id: int) -> Optional[TopicContent]:
+    async def fetch_topic_content(
+        self, topic_id: int, *, max_replies: int | None = None
+    ) -> Optional[TopicContent]:
         self.fetch_topic_content_calls.append(topic_id)
+        self.fetch_topic_content_caps.append(max_replies)
         if topic_id in self._content_errors:
             raise self._content_errors[topic_id]
         return self._contents.get(topic_id)
@@ -253,6 +257,28 @@ class TestFailureIsolation:
 
 
 class TestReplyCap:
+    def test_reply_cap_is_passed_to_content_fetch_before_loading_replies(self, weights) -> None:
+        items = [_item(49, "VPS deal")]
+        contents = {49: _content(49, body="cheap VPS")}
+        collector = _FakeCollector(items, contents=contents)
+        dispatcher = CollectorDispatcher(collector)
+
+        rule = WatchRule(
+            name="vps",
+            enabled=True,
+            source_expr="latest",
+            include_keywords=("vps",),
+            threshold=0.5,
+        )
+        scanner = Scanner(dispatcher, weights)
+        scan = _run(scanner.scan(SOURCE, [rule], now=NOW))
+        pipeline = EnrichmentPipeline(dispatcher, weights)
+        result = _run(pipeline.enrich(scan.candidates, [rule]))
+
+        assert len(result.hits) == 1
+        assert collector.fetch_topic_content_calls == [49]
+        assert collector.fetch_topic_content_caps == [weights.max_replies_per_topic]
+
     def test_max_replies_per_topic_truncates(self, weights) -> None:
         items = [_item(50, "VPS deal")]
         many_replies = [
@@ -358,4 +384,3 @@ def test_pipeline_does_not_match_rules_from_other_sources(weights) -> None:
 
     assert len(result.hits) == 1
     assert result.hits[0].item.matched_rules == ("vps",)
-

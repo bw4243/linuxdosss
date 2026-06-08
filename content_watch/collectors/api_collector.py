@@ -105,14 +105,19 @@ class ApiCollector:
                 )
         return items, fetch_method
 
-    async def fetch_topic_content(self, topic_id: int) -> Optional[TopicContent]:
+    async def fetch_topic_content(
+        self,
+        topic_id: int,
+        *,
+        max_replies: int | None = None,
+    ) -> Optional[TopicContent]:
         """Pass-through to ``LinuxDoAPIClient.fetch_topic_content``.
 
         Used by the second-pass pipeline (P1-4) when a candidate item
         survives the cheap title/author filter and we need full body
         + replies for rule scoring.
         """
-        return await self._client.fetch_topic_content(topic_id)
+        return await self._client.fetch_topic_content(topic_id, max_replies=max_replies)
 
     async def fetch_topic_replies(self, topic_id: int) -> List[Reply]:
         """Pass-through to ``LinuxDoAPIClient.fetch_topic_replies``."""

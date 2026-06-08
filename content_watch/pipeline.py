@@ -183,14 +183,18 @@ class EnrichmentPipeline:
     ) -> Optional[TopicContent]:
         if collector is not None:
             return await collector.fetch_topic_content(
-                candidate.item.topic_id
+                candidate.item.topic_id,
+                max_replies=self._weights.max_replies_per_topic,
             )
         # No explicit collector → ask the dispatcher again. This may
         # pick a different collector if the source has downgraded
         # mid-run; that is acceptable and matches the dispatcher's
         # documented per-call selection contract.
         chosen = self._dispatcher.get_collector(self._fake_source(candidate))
-        return await chosen.fetch_topic_content(candidate.item.topic_id)
+        return await chosen.fetch_topic_content(
+            candidate.item.topic_id,
+            max_replies=self._weights.max_replies_per_topic,
+        )
 
     @staticmethod
     def _fake_source(candidate: ScanCandidate):

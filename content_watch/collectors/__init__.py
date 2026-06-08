@@ -81,7 +81,7 @@ class Collector(Protocol):
         ...
 
     def fetch_topic_content(
-        self, topic_id: int
+        self, topic_id: int, *, max_replies: int | None = None
     ) -> Awaitable[Optional[TopicContent]]:
         ...
 

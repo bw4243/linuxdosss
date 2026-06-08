@@ -122,8 +122,14 @@ class GuiCollector:
                 )
         return items, "browser"
 
-    async def fetch_topic_content(self, topic_id: int) -> Optional[TopicContent]:
+    async def fetch_topic_content(
+        self,
+        topic_id: int,
+        *,
+        max_replies: int | None = None,
+    ) -> Optional[TopicContent]:
         """Fetch full topic body + replies from the GUI session."""
+        _ = max_replies
         loop = asyncio.get_running_loop()
         gui_payload = await loop.run_in_executor(
             None, self._read_topic_content_locked, topic_id

@@ -61,6 +61,7 @@ class _FakeClient:
         self.calls_to_fetch_source_topics: List[MonitorSource] = []
         self.thread_ids_for_sync_calls: List[int] = []
         self.calls_to_fetch_topic_content: List[int] = []
+        self.fetch_topic_content_caps: List[int | None] = []
         self.calls_to_fetch_topic_replies: List[int] = []
 
     # sync — must be dispatched via run_in_executor
@@ -72,8 +73,11 @@ class _FakeClient:
         return list(self.topics_response), self.method
 
     # async pass-throughs
-    async def fetch_topic_content(self, topic_id: int) -> Optional[TopicContent]:
+    async def fetch_topic_content(
+        self, topic_id: int, *, max_replies: int | None = None
+    ) -> Optional[TopicContent]:
         self.calls_to_fetch_topic_content.append(topic_id)
+        self.fetch_topic_content_caps.append(max_replies)
         return self.content_response
 
     async def fetch_topic_replies(self, topic_id: int) -> List[Reply]:
@@ -211,6 +215,20 @@ class TestPassThroughs:
 
         assert result is expected
         assert client.calls_to_fetch_topic_content == [12345]
+        assert client.fetch_topic_content_caps == [None]
+
+    def test_fetch_topic_content_forwards_reply_cap_to_client(self, runner) -> None:
+        expected = TopicContent(
+            topic_id=12345, title="t", content="c", replies=[], reply_count=0
+        )
+        client = _FakeClient(content=expected)
+        collector = ApiCollector(client)
+
+        result = _run(runner, collector.fetch_topic_content(12345, max_replies=3))
+
+        assert result is expected
+        assert client.calls_to_fetch_topic_content == [12345]
+        assert client.fetch_topic_content_caps == [3]
 
     def test_fetch_topic_content_returns_none_passthrough(self, runner) -> None:
         client = _FakeClient(content=None)

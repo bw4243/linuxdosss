@@ -922,7 +922,12 @@ class LinuxDoAPIClient:
             log.error(f"Failed to scrape HTML from {url if url else 'base_url'}: {e}")
             return []
     
-    async def fetch_topic_content(self, topic_id: int) -> Optional[TopicContent]:
+    async def fetch_topic_content(
+        self,
+        topic_id: int,
+        *,
+        max_replies: int | None = None,
+    ) -> Optional[TopicContent]:
         """
         Fetch complete topic content including the main post and all replies.
         
@@ -994,9 +999,15 @@ class LinuxDoAPIClient:
             loaded_posts = len(posts)
             total_posts = len(stream)
             
-            if loaded_posts < total_posts:
+            if loaded_posts < total_posts and (max_replies is None or len(replies) < max_replies):
                 # Fetch remaining posts
-                remaining_replies = await self._fetch_remaining_posts(topic_id, posts, stream)
+                remaining_replies = await self._fetch_remaining_posts(
+                    topic_id,
+                    posts,
+                    stream,
+                    max_replies=max_replies,
+                    loaded_reply_count=len(replies),
+                )
                 replies.extend(remaining_replies)
             
             reply_count = len(replies)
@@ -1076,7 +1087,15 @@ class LinuxDoAPIClient:
             log.debug(f"Failed to parse post to reply: {e}")
             return None
     
-    async def _fetch_remaining_posts(self, topic_id: int, existing_posts: List[Dict], stream: List[int]) -> List[Reply]:
+    async def _fetch_remaining_posts(
+        self,
+        topic_id: int,
+        existing_posts: List[Dict],
+        stream: List[int],
+        *,
+        max_replies: int | None = None,
+        loaded_reply_count: int = 0,
+    ) -> List[Reply]:
         """
         Fetch remaining posts that weren't included in the initial response.
         
@@ -1091,6 +1110,9 @@ class LinuxDoAPIClient:
         replies = []
         existing_post_ids = {post.get('id') for post in existing_posts}
         missing_post_ids = [post_id for post_id in stream if post_id not in existing_post_ids]
+        if max_replies is not None:
+            remaining_slots = max(0, int(max_replies) - int(loaded_reply_count))
+            missing_post_ids = missing_post_ids[:remaining_slots]
         
         if not missing_post_ids:
             return replies
@@ -1132,6 +1154,8 @@ class LinuxDoAPIClient:
                         reply = self._parse_post_to_reply(post)
                         if reply:
                             replies.append(reply)
+                            if max_replies is not None and len(replies) + int(loaded_reply_count) >= int(max_replies):
+                                break
                             
                 else:
                     log.warning(f"Failed to fetch post batch for topic {topic_id}: HTTP {response.status_code if response else 'No response'}")

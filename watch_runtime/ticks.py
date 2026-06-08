@@ -865,7 +865,10 @@ async def _process_llm_first_rules(
         items_for_judge: list[tuple] = []
         for candidate in rule_candidates:
             try:
-                content = await collector.fetch_topic_content(candidate.item.topic_id)
+                content = await collector.fetch_topic_content(
+                    candidate.item.topic_id,
+                    max_replies=runtime["watch_settings"].max_replies_per_topic,
+                )
             except Exception:  # noqa: BLE001
                 content = None
             # Build a minimal ItemScore for the judge
