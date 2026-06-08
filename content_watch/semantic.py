@@ -74,8 +74,11 @@ _LOW_SIGNAL_TERMS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ),
     (
         "account_resource",
-        ("速蹬", "猛蹬", "无限蹬", "来蹬", "号池", "子号", "账号", "手机卡", "公益站", "签到即送"),
+        ("速蹬", "猛蹬", "无限蹬", "来蹬", "号池", "子号", "手机卡", "公益站", "签到即送"),
     ),
+)
+_LOW_SIGNAL_TITLE_TERMS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("account_resource", ("账号",)),
 )
 _LOW_SIGNAL_ACCOUNT_WEAK_TERMS = ("team", "plus", "sso", "额度")
 _LOW_SIGNAL_ACCOUNT_CONTEXT_TERMS = (
@@ -99,11 +102,16 @@ _LOW_SIGNAL_RELAY_CONTEXT_TERMS = ("api", "获取", "稳定", "好用", "求", "
 
 def _low_signal_reason(item: WatchItem, content: TopicContent) -> str | None:
     text = f"{item.title or ''}\n{content.title or ''}\n{content.content or ''}".casefold()
+    title_text = f"{item.title or ''}\n{content.title or ''}".casefold()
     if not text.strip():
         return None
     for category, terms in _LOW_SIGNAL_TERMS:
         for term in terms:
             if term.casefold() in text:
+                return f"low-signal final-stage guardrail: {category} term '{term}'"
+    for category, terms in _LOW_SIGNAL_TITLE_TERMS:
+        for term in terms:
+            if term.casefold() in title_text:
                 return f"low-signal final-stage guardrail: {category} term '{term}'"
     for term in _LOW_SIGNAL_ACCOUNT_WEAK_TERMS:
         if term.casefold() in text and any(ctx in text for ctx in _LOW_SIGNAL_ACCOUNT_CONTEXT_TERMS):
