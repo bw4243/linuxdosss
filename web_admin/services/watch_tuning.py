@@ -31,6 +31,48 @@ _EXCLUDE_TERMS = ("refund", "退款", "gift", "礼品卡")
 _ENTITY_RE = re.compile(r"[A-Za-z][A-Za-z0-9-]{3,}")
 
 
+@dataclass(frozen=True)
+class LowSignalTitleClassification:
+    is_low_signal: bool
+    category: Optional[str]
+    reason: str
+
+
+_LOW_SIGNAL_TERMS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    (
+        "login_verification",
+        ("手机号验证", "手机验证", "验证教程", "跳过验证"),
+    ),
+    (
+        "account_resource",
+        ("速蹬", "猛蹬", "无限蹬", "号池", "子号", "账号", "额度", "team", "plus", "sso"),
+    ),
+    (
+        "payment_subscription",
+        ("订阅", "扣款", "退款", "礼品卡", "支付"),
+    ),
+    (
+        "relay_api_access",
+        ("中转", "反代", "公益站", "api"),
+    ),
+)
+
+
+def classify_low_signal_title(title: str) -> LowSignalTitleClassification:
+    text = str(title or "").strip().lower()
+    if not text:
+        return LowSignalTitleClassification(False, None, "")
+    for category, terms in _LOW_SIGNAL_TERMS:
+        for term in terms:
+            if term.lower() in text:
+                return LowSignalTitleClassification(
+                    True,
+                    category,
+                    f"Matched low-signal term '{term}'.",
+                )
+    return LowSignalTitleClassification(False, None, "")
+
+
 def _phrase_from_title(title: str) -> str:
     text = " ".join(
         str(title or "")

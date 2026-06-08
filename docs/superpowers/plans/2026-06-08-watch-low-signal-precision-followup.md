@@ -133,7 +133,7 @@ git commit -m "test(watch): document low-signal ai keyword hits"
 - Modify: `web_admin/services/watch_tuning.py`
 - Modify: `web_admin/tests/test_watch_tuning.py`
 
-- [ ] **Step 1: Write classifier tests**
+- [x] **Step 1: Write classifier tests**
 
 Append this test class to `web_admin/tests/test_watch_tuning.py`:
 
@@ -173,7 +173,7 @@ class TestLowSignalTitleClassifier:
         assert result.category is None
 ```
 
-- [ ] **Step 2: Run classifier tests and verify RED**
+- [x] **Step 2: Run classifier tests and verify RED**
 
 Run:
 
@@ -183,7 +183,7 @@ pytest web_admin/tests/test_watch_tuning.py::TestLowSignalTitleClassifier -q
 
 Expected: FAIL with `ImportError` or missing `classify_low_signal_title`.
 
-- [ ] **Step 3: Add the classifier**
+- [x] **Step 3: Add the classifier**
 
 Add this dataclass and helper near the top of `web_admin/services/watch_tuning.py`, after `_ENTITY_RE`:
 
@@ -230,7 +230,7 @@ def classify_low_signal_title(title: str) -> LowSignalTitleClassification:
     return LowSignalTitleClassification(False, None, "")
 ```
 
-- [ ] **Step 4: Run classifier tests**
+- [x] **Step 4: Run classifier tests**
 
 Run:
 
@@ -240,7 +240,7 @@ pytest web_admin/tests/test_watch_tuning.py::TestLowSignalTitleClassifier -q
 
 Expected: PASS.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add web_admin/services/watch_tuning.py web_admin/tests/test_watch_tuning.py

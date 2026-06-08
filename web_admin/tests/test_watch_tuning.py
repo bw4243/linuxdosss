@@ -205,6 +205,41 @@ class TestRuleQualityMetrics:
         assert summary.llm_reject_rate == pytest.approx(1 / 3)
 
 
+class TestLowSignalTitleClassifier:
+    def test_classifies_account_resource_titles(self):
+        from web_admin.services.watch_tuning import classify_low_signal_title
+
+        result = classify_low_signal_title("助力高考 500刀 GPT 5.5 速蹬")
+
+        assert result.is_low_signal is True
+        assert result.category == "account_resource"
+        assert "速蹬" in result.reason
+
+    def test_classifies_login_verification_titles(self):
+        from web_admin.services.watch_tuning import classify_low_signal_title
+
+        result = classify_low_signal_title("codex 手机验证")
+
+        assert result.is_low_signal is True
+        assert result.category == "login_verification"
+
+    def test_classifies_relay_api_access_titles(self):
+        from web_admin.services.watch_tuning import classify_low_signal_title
+
+        result = classify_low_signal_title("请问现在有稳定好用的 gpt-image2中转API么")
+
+        assert result.is_low_signal is True
+        assert result.category == "relay_api_access"
+
+    def test_does_not_classify_model_research_as_low_signal(self):
+        from web_admin.services.watch_tuning import classify_low_signal_title
+
+        result = classify_low_signal_title("连续扩散语言模型 Continuous DLM 来了吗")
+
+        assert result.is_low_signal is False
+        assert result.category is None
+
+
 class TestSuggestionGeneration:
     def test_generates_llm_prompt_suggestion_for_false_reject(self, migrated_db):
         from web_admin.services.watch_tuning import WatchTuningService
