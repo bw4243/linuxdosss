@@ -31,7 +31,7 @@
 - Modify: `content_watch/cdkey_protocol.py`
 - Modify: `content_watch/tests/test_cdkey_protocol.py`
 
-- [ ] **Step 1: Write failing parser classification tests**
+- [x] **Step 1: Write failing parser classification tests**
 
 Append these tests to `content_watch/tests/test_cdkey_protocol.py`:
 
@@ -76,7 +76,7 @@ def test_extract_cdkey_receive_exchange_classifies_risk_states() -> None:
         assert exchange.state == expected
 ```
 
-- [ ] **Step 2: Run RED**
+- [x] **Step 2: Run RED**
 
 Run:
 
@@ -86,7 +86,7 @@ pytest content_watch/tests/test_cdkey_protocol.py -q
 
 Expected: fails because `CDKeyReceiveExchange` has no `state` field.
 
-- [ ] **Step 3: Implement minimal classification**
+- [x] **Step 3: Implement minimal classification**
 
 Update `content_watch/cdkey_protocol.py` so `CDKeyReceiveExchange` includes `state: CDKeyReceiveState`, where:
 
@@ -104,7 +104,7 @@ CDKeyReceiveState = Literal[
 
 Add a pure helper `classify_cdkey_receive_response(status_code: int, response_text: str) -> CDKeyReceiveState` with conservative string/status matching. `extract_cdkey_receive_exchange()` should set `state=classify_cdkey_receive_response(...)`.
 
-- [ ] **Step 4: Run GREEN**
+- [x] **Step 4: Run GREEN**
 
 Run:
 
@@ -114,7 +114,7 @@ pytest content_watch/tests/test_cdkey_protocol.py -q
 
 Expected: all tests pass.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add content_watch/cdkey_protocol.py content_watch/tests/test_cdkey_protocol.py
@@ -129,7 +129,7 @@ git commit -m "feat(cdkey): classify receive har responses"
 - Create: `scripts/sanitize_cdkey_live_har.py`
 - Create: `scripts/check_cdkey_live_har.py`
 
-- [ ] **Step 1: Write failing sanitizer and validator tests**
+- [x] **Step 1: Write failing sanitizer and validator tests**
 
 Create `content_watch/tests/test_cdkey_live_har.py` with tests for:
 
@@ -174,7 +174,7 @@ def test_sanitize_live_har_removes_sensitive_headers_and_unrelated_requests(tmp_
 
 Also test zero receive exchanges, duplicate target exchanges, missing live metadata, unsanitized HAR, retained non-CDKey requests, and token-like headers.
 
-- [ ] **Step 2: Run RED**
+- [x] **Step 2: Run RED**
 
 Run:
 
@@ -184,7 +184,7 @@ pytest content_watch/tests/test_cdkey_live_har.py -q
 
 Expected: fails because `content_watch.cdkey_live_har` does not exist.
 
-- [ ] **Step 3: Implement sanitizer and validator**
+- [x] **Step 3: Implement sanitizer and validator**
 
 Create `content_watch/cdkey_live_har.py` with:
 
@@ -196,7 +196,7 @@ Create `content_watch/cdkey_live_har.py` with:
 
 Validation should return a dataclass with `valid: bool`, `errors: tuple[str, ...]`, `receive_url: str | None`, `method: str | None`, `status_code: int | None`, and `state: str | None`.
 
-- [ ] **Step 4: Add CLI wrappers**
+- [x] **Step 4: Add CLI wrappers**
 
 Create `scripts/sanitize_cdkey_live_har.py`:
 
@@ -212,7 +212,7 @@ python3 scripts/check_cdkey_live_har.py content_watch/tests/fixtures/cdkey_live_
 
 Both CLIs should print JSON summaries and return non-zero on invalid input.
 
-- [ ] **Step 5: Run GREEN**
+- [x] **Step 5: Run GREEN**
 
 Run:
 
@@ -222,7 +222,7 @@ pytest content_watch/tests/test_cdkey_live_har.py -q
 
 Expected: all tests pass.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add content_watch/cdkey_live_har.py content_watch/tests/test_cdkey_live_har.py scripts/sanitize_cdkey_live_har.py scripts/check_cdkey_live_har.py
@@ -238,7 +238,7 @@ git commit -m "feat(cdkey): add live har sanitizer and validator"
 - Create: `docs/cdkey_live_har_capture.md`
 - Modify: `docs/cdkey_claim_protocol.md`
 
-- [ ] **Step 1: Write failing capture helper tests**
+- [x] **Step 1: Write failing capture helper tests**
 
 Create `tests/test_cdkey_live_har_capture_cli.py` to verify:
 
@@ -247,7 +247,7 @@ Create `tests/test_cdkey_live_har_capture_cli.py` to verify:
 - default raw output path is under `.evidence/cdkey/raw/`;
 - the helper exposes a dry-run mode that prints the command without launching a browser.
 
-- [ ] **Step 2: Run RED**
+- [x] **Step 2: Run RED**
 
 Run:
 
@@ -257,13 +257,13 @@ pytest tests/test_cdkey_live_har_capture_cli.py -q
 
 Expected: fails because `scripts.capture_cdkey_live_har` does not exist.
 
-- [ ] **Step 3: Implement capture helper**
+- [x] **Step 3: Implement capture helper**
 
 Create a Python entrypoint that validates the URL, builds the Playwright command, creates `.evidence/cdkey/raw/`, supports `--dry-run`, and otherwise runs the Node script from `web_admin/frontend`.
 
 Create the Node script so it starts Chromium, records HAR to the requested path, opens the receive URL, waits for operator input in the terminal, then closes the context. It must not click or retry.
 
-- [ ] **Step 4: Update gitignore and docs**
+- [x] **Step 4: Update gitignore and docs**
 
 Add `.evidence/` to `.gitignore`.
 
@@ -278,7 +278,7 @@ python3 scripts/check_cdkey_auto_claim_gate.py
 
 Update `docs/cdkey_claim_protocol.md` to mention live evidence, sanitized metadata, and conservative states.
 
-- [ ] **Step 5: Run GREEN**
+- [x] **Step 5: Run GREEN**
 
 Run:
 
@@ -289,7 +289,7 @@ python3 scripts/capture_cdkey_live_har.py --url https://cdk.linux.do/receive/5ef
 
 Expected: tests pass and dry-run prints the Playwright command without launching a browser.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add scripts/capture_cdkey_live_har.py web_admin/frontend/scripts/capture-cdkey-live-har.mjs tests/test_cdkey_live_har_capture_cli.py .gitignore docs/cdkey_live_har_capture.md docs/cdkey_claim_protocol.md
@@ -303,7 +303,7 @@ git commit -m "feat(cdkey): add live har capture helper"
 - Modify: `tests/test_check_web_monitor.py`
 - Modify: `docs/cdkey_auto_claim_evidence_gate.md`
 
-- [ ] **Step 1: Write failing regression-suite test**
+- [x] **Step 1: Write failing regression-suite test**
 
 Update `tests/test_check_web_monitor.py` to assert `build_commands()` includes:
 
@@ -312,7 +312,7 @@ Update `tests/test_check_web_monitor.py` to assert `build_commands()` includes:
 [python_executable, "-m", "pytest", "tests/test_cdkey_live_har_capture_cli.py", "-q"]
 ```
 
-- [ ] **Step 2: Run RED**
+- [x] **Step 2: Run RED**
 
 Run:
 
@@ -322,13 +322,13 @@ pytest tests/test_check_web_monitor.py -q
 
 Expected: fails because the new test groups are not included.
 
-- [ ] **Step 3: Implement regression integration**
+- [x] **Step 3: Implement regression integration**
 
 Update `scripts/check_web_monitor.py` so focused live-HAR tests run near the existing auto-claim gate tests.
 
 Update `docs/cdkey_auto_claim_evidence_gate.md` to point operators at `docs/cdkey_live_har_capture.md`.
 
-- [ ] **Step 4: Run focused GREEN**
+- [x] **Step 4: Run focused GREEN**
 
 Run:
 
@@ -339,7 +339,7 @@ python3 scripts/check_cdkey_auto_claim_gate.py
 
 Expected: tests pass; auto-claim gate remains safe unless a live fixture is intentionally present.
 
-- [ ] **Step 5: Run full Web Monitor verification**
+- [x] **Step 5: Run full Web Monitor verification**
 
 Run:
 
@@ -351,7 +351,7 @@ git status --short
 
 Expected: Web Monitor regression suite passes; diff check passes; status shows only intended tracked changes before commit.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add scripts/check_web_monitor.py tests/test_check_web_monitor.py docs/cdkey_auto_claim_evidence_gate.md
@@ -360,15 +360,15 @@ git commit -m "test(cdkey): include live har workflow checks"
 
 ## Review and Completion
 
-- [ ] **Step 1: Request subagent code review**
+- [x] **Step 1: Request subagent code review**
 
 Request a reviewer over the full task range from commit `ba27713` to HEAD, with the spec and this plan as requirements.
 
-- [ ] **Step 2: Fix Critical and Important findings**
+- [x] **Step 2: Fix Critical and Important findings**
 
 Use TDD for any behavioral fixes. Commit each fix.
 
-- [ ] **Step 3: Final audit**
+- [x] **Step 3: Final audit**
 
 Run:
 
