@@ -490,3 +490,36 @@ Created Trellis planning task and saved current-state assessment plus ordered We
 ### Next Steps
 
 - None - task complete
+
+
+## Session 15: Split keyword monitor surface from CDKey page
+
+**Date**: 2026-06-09
+**Task**: Split keyword monitor surface from CDKey page
+**Branch**: `cloakBrowser`
+
+### Summary
+
+Created independent KeywordMonitorPage, removed keyword feedback from CDKeyPage, added kind-scoped operator event loading, route/navigation tests, and preserved CDKey auto-claim no-go gate.
+
+### Main Changes
+
+(Add details)
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `1de4eb4` | (see git log) |
+
+### Testing
+
+- [OK] (Add test results)
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- None - task complete
