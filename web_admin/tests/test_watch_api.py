@@ -1513,6 +1513,111 @@ class TestCDKeyAPI:
         assert resp.json()["claim_failed_count"] == 1
         assert resp.json()["risk_blocked_count"] == 3
 
+    def test_get_cdkey_summary_reports_latest_candidate_miss_as_info(
+        self,
+        client,
+        viewer_token,
+        mock_assembly,
+    ):
+        store = mock_assembly.store.return_value
+        store.count_cdkey_manual_claim_queue.return_value = 0
+        store.cdkey_detection_status_summary.return_value = {
+            "detections_total": 0,
+            "push_failed": 0,
+            "claim_failed": 0,
+            "risk_blocked": 0,
+        }
+        store.list_recent_cdkey_runs.return_value = [{
+            "run_at": "2026-06-09T01:00:00+00:00",
+            "task_key": "cdkey::latest",
+            "source_key": "latest",
+            "collector": "api",
+            "fetched_count": 30,
+            "candidate_count": 1,
+            "detected_count": 0,
+            "pushed_count": 0,
+            "claimed_count": 0,
+            "error": None,
+        }]
+        store.list_recent_cdkey_claim_events.return_value = []
+
+        resp = client.get("/watch/cdkey/summary", headers=_auth(viewer_token))
+
+        assert resp.status_code == 200
+        assert resp.json()["health"]["severity"] == "info"
+        assert (
+            "cdkey_candidates_without_detection"
+            in resp.json()["health"]["warnings"]
+        )
+        assert (
+            "cdkey_repeated_candidates_without_detection"
+            not in resp.json()["health"]["warnings"]
+        )
+
+    def test_get_cdkey_summary_warns_on_repeated_candidate_misses(
+        self,
+        client,
+        viewer_token,
+        mock_assembly,
+    ):
+        store = mock_assembly.store.return_value
+        store.count_cdkey_manual_claim_queue.return_value = 0
+        store.cdkey_detection_status_summary.return_value = {
+            "detections_total": 0,
+            "push_failed": 0,
+            "claim_failed": 0,
+            "risk_blocked": 0,
+        }
+        store.list_recent_cdkey_runs.return_value = [
+            {
+                "run_at": "2026-06-09T01:02:00+00:00",
+                "task_key": "cdkey::latest",
+                "source_key": "latest",
+                "collector": "api",
+                "fetched_count": 30,
+                "candidate_count": 1,
+                "detected_count": 0,
+                "pushed_count": 0,
+                "claimed_count": 0,
+                "error": None,
+            },
+            {
+                "run_at": "2026-06-09T01:01:00+00:00",
+                "task_key": "cdkey::latest",
+                "source_key": "latest",
+                "collector": "api",
+                "fetched_count": 30,
+                "candidate_count": 1,
+                "detected_count": 0,
+                "pushed_count": 0,
+                "claimed_count": 0,
+                "error": None,
+            },
+            {
+                "run_at": "2026-06-09T01:00:00+00:00",
+                "task_key": "cdkey::latest",
+                "source_key": "latest",
+                "collector": "api",
+                "fetched_count": 30,
+                "candidate_count": 1,
+                "detected_count": 0,
+                "pushed_count": 0,
+                "claimed_count": 0,
+                "error": None,
+            },
+        ]
+        store.list_recent_cdkey_claim_events.return_value = []
+
+        resp = client.get("/watch/cdkey/summary", headers=_auth(viewer_token))
+
+        assert resp.status_code == 200
+        assert resp.json()["health"]["severity"] == "warning"
+        assert (
+            "cdkey_repeated_candidates_without_detection"
+            in resp.json()["health"]["warnings"]
+        )
+        store.list_recent_cdkey_runs.assert_called_once_with(limit=10)
+
     def test_manual_cdkey_claim_requires_operator(self, client, viewer_token):
         resp = client.post("/watch/cdkey/1/claim", headers=_auth(viewer_token))
 

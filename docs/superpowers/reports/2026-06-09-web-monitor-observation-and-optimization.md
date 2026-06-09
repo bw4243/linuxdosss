@@ -317,3 +317,33 @@ Regression checks:
 - `pytest watch_runtime/tests/test_cdkey_tick.py -q -k "receive_url_from_excerpt"`
 - `pytest content_watch/tests/test_cdkey.py watch_runtime/tests/test_cdkey_tick.py -q`
 - `python3 scripts/check_cdkey_auto_claim_gate.py`
+
+## Follow-Up Task 3: CDKey Candidate Miss Observability
+
+Started from
+`docs/superpowers/plans/2026-06-09-web-monitor-next-tasks.md` Task 3.
+
+Change made:
+
+- `scripts/watch_monitor_status.py` now inspects recent CDKey runs and promotes
+  health severity to `warning` when at least three recent runs had
+  `candidate_count > 0` and `detected_count == 0`.
+- `/watch/cdkey/summary` now returns a `health` object with warning codes, so
+  the Web Admin UI can surface repeated candidate misses without parsing raw
+  scan history.
+- `CDKeyPage.tsx` now renders a compact status row for
+  `cdkey_repeated_candidates_without_detection`.
+
+This only changes observability. CDKey automatic claim remains disabled by
+default and gated by the existing no-go safety check.
+
+Regression checks:
+
+- `pytest tests/test_watch_monitor_status.py -q -k latest_cdkey_candidate_miss`
+- `pytest tests/test_watch_monitor_status.py -q -k repeated_cdkey_candidates`
+- `pytest tests/test_watch_monitor_status.py -q`
+- `pytest web_admin/tests/test_watch_api.py -q -k latest_candidate_miss`
+- `pytest web_admin/tests/test_watch_api.py -q -k "cdkey_summary or repeated_candidate_misses"`
+- `(cd web_admin/frontend && npm test -- src/pages/__tests__/CDKeyPage.test.tsx)`
+- `pytest tests/test_watch_monitor_status.py web_admin/tests/test_watch_api.py -q -k "cdkey"`
+- `python3 scripts/check_cdkey_auto_claim_gate.py`

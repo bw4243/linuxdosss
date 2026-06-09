@@ -342,6 +342,11 @@ class CDKeyGateSummaryResponse(BaseModel):
     auto_claim_default_enabled: bool
 
 
+class CDKeyHealthResponse(BaseModel):
+    severity: str = "ok"
+    warnings: list[str] = Field(default_factory=list)
+
+
 class CDKeySummaryResponse(BaseModel):
     manual_claim_queue_count: int
     detections_total: int = 0
@@ -351,6 +356,7 @@ class CDKeySummaryResponse(BaseModel):
     latest_scan_error: Optional[str] = None
     latest_claim_event: Optional[CDKeyClaimEventResponse] = None
     gate: CDKeyGateSummaryResponse
+    health: CDKeyHealthResponse = Field(default_factory=CDKeyHealthResponse)
 
 
 class CDKeyClaimActionResponse(BaseModel):
@@ -660,10 +666,26 @@ def get_cdkey_summary(request: Request, user: User = Depends(_read_dep)):
 
     assembly = _get_assembly(request)
     store = assembly.store()
-    runs = store.list_recent_cdkey_runs(limit=1)
+    runs = store.list_recent_cdkey_runs(limit=10)
     events = store.list_recent_cdkey_claim_events(limit=1)
     status_summary = store.cdkey_detection_status_summary()
     latest_scan_error = runs[0].get("error") if runs else None
+    candidate_misses = sum(
+        1
+        for run in runs
+        if int(run.get("candidate_count") or 0) > 0
+        and int(run.get("detected_count") or 0) == 0
+    )
+    health = {"severity": "ok", "warnings": []}
+    if runs:
+        latest_candidate_count = int(runs[0].get("candidate_count") or 0)
+        latest_detected_count = int(runs[0].get("detected_count") or 0)
+        if latest_candidate_count > 0 and latest_detected_count == 0:
+            health["warnings"].append("cdkey_candidates_without_detection")
+            health["severity"] = "info"
+    if candidate_misses >= 3:
+        health["warnings"].append("cdkey_repeated_candidates_without_detection")
+        health["severity"] = "warning"
     gate = cdkey_gate_summary(Path(__file__).resolve().parents[2], store.get_cdkey_settings())
     return {
         "manual_claim_queue_count": store.count_cdkey_manual_claim_queue(),
@@ -678,6 +700,7 @@ def get_cdkey_summary(request: Request, user: User = Depends(_read_dep)):
             "has_live_har": bool(gate.get("has_live_har")),
             "auto_claim_default_enabled": bool(gate.get("auto_claim_default_enabled")),
         },
+        "health": health,
     }
 
 

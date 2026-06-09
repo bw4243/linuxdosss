@@ -95,6 +95,10 @@ describe('CDKeyPage', () => {
             has_live_har: false,
             auto_claim_default_enabled: false,
           },
+          health: {
+            severity: 'warning',
+            warnings: ['cdkey_repeated_candidates_without_detection'],
+          },
           latest_claim_event: {
             id: 1,
             event_at: '2026-06-09T01:10:00+00:00',
@@ -193,6 +197,7 @@ describe('CDKeyPage', () => {
     expect(screen.getAllByText('领取失败').length).toBeGreaterThan(0);
     expect(screen.getByText('风控阻断')).toBeInTheDocument();
     expect(screen.getByText('scan boom')).toBeInTheDocument();
+    expect(screen.getByText('连续候选未检测到领取链接')).toBeInTheDocument();
     expect(screen.getByText('最近扫描')).toBeInTheDocument();
     expect(screen.getAllByText('最近领取事件').length).toBeGreaterThan(0);
     expect(screen.getByText('领取成功')).toBeInTheDocument();

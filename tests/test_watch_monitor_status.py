@@ -4,7 +4,7 @@ import json
 import sqlite3
 import subprocess
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -238,6 +238,104 @@ def test_collect_status_reports_cadence_and_stale_health(tmp_path: Path) -> None
     assert result["cdkey"]["health"]["stale"] is True
     assert result["cdkey"]["health"]["age_minutes"] == 38
     assert "cdkey_latest_run_stale" in result["cdkey"]["health"]["warnings"]
+
+
+def test_collect_status_reports_latest_cdkey_candidate_miss_as_info(
+    tmp_path: Path,
+) -> None:
+    db_path = tmp_path / "watch.db"
+    profile_path = tmp_path / "web_admin_watch_profile.json"
+    _seed_db(db_path)
+    profile_path.write_text(
+        json.dumps({
+            "schema_version": 1,
+            "schedule": {
+                "scan_interval_minutes": 9,
+                "batch_push_interval_minutes": 30,
+            },
+        }),
+        encoding="utf-8",
+    )
+    conn = sqlite3.connect(db_path)
+    try:
+        conn.execute(
+            """
+            INSERT INTO cdkey_runs
+              (run_at, task_key, source_key, collector, fetched_count,
+               candidate_count, detected_count, pushed_count, claimed_count, error)
+            VALUES
+              (?, 'cdkey::latest', 'latest', 'api', 30, 1, 0, 0, 0, NULL)
+            """,
+            (datetime(2026, 6, 9, 1, 20, 3, tzinfo=timezone.utc).isoformat(),),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    result = collect_status(
+        db_path,
+        profile_path=profile_path,
+        observed_at=datetime(2026, 6, 9, 1, 24, 3, tzinfo=timezone.utc),
+        process_rows=[{"pid": 200, "cmd": "python3 -m web_admin.main"}],
+    )
+
+    assert result["cdkey"]["health"]["severity"] == "info"
+    assert (
+        "cdkey_candidates_without_detection"
+        in result["cdkey"]["health"]["warnings"]
+    )
+    assert (
+        "cdkey_repeated_candidates_without_detection"
+        not in result["cdkey"]["health"]["warnings"]
+    )
+
+
+def test_collect_status_warns_on_repeated_cdkey_candidates_without_detection(
+    tmp_path: Path,
+) -> None:
+    db_path = tmp_path / "watch.db"
+    profile_path = tmp_path / "web_admin_watch_profile.json"
+    _seed_db(db_path)
+    profile_path.write_text(
+        json.dumps({
+            "schema_version": 1,
+            "schedule": {
+                "scan_interval_minutes": 9,
+                "batch_push_interval_minutes": 30,
+            },
+        }),
+        encoding="utf-8",
+    )
+    base = datetime(2026, 6, 9, 1, 20, 3, tzinfo=timezone.utc)
+    conn = sqlite3.connect(db_path)
+    try:
+        for minute in (0, 1, 2):
+            conn.execute(
+                """
+                INSERT INTO cdkey_runs
+                  (run_at, task_key, source_key, collector, fetched_count,
+                   candidate_count, detected_count, pushed_count, claimed_count, error)
+                VALUES
+                  (?, 'cdkey::latest', 'latest', 'api', 30, 1, 0, 0, 0, NULL)
+                """,
+                ((base + timedelta(minutes=minute)).isoformat(),),
+            )
+        conn.commit()
+    finally:
+        conn.close()
+
+    result = collect_status(
+        db_path,
+        profile_path=profile_path,
+        observed_at=datetime(2026, 6, 9, 1, 24, 3, tzinfo=timezone.utc),
+        process_rows=[{"pid": 200, "cmd": "python3 -m web_admin.main"}],
+    )
+
+    assert result["cdkey"]["health"]["severity"] == "warning"
+    assert (
+        "cdkey_repeated_candidates_without_detection"
+        in result["cdkey"]["health"]["warnings"]
+    )
 
 
 def test_collect_status_uses_source_interval_for_keyword_stale_health(tmp_path: Path) -> None:

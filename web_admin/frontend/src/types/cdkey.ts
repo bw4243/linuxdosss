@@ -76,6 +76,11 @@ export interface CDKeyGateSummary {
   auto_claim_default_enabled: boolean;
 }
 
+export interface CDKeyHealthSummary {
+  severity: 'ok' | 'info' | 'warning' | 'error' | string;
+  warnings: string[];
+}
+
 export interface CDKeySummary {
   manual_claim_queue_count: number;
   detections_total: number;
@@ -85,6 +90,7 @@ export interface CDKeySummary {
   latest_scan_error: string | null;
   latest_claim_event: CDKeyClaimEvent | null;
   gate: CDKeyGateSummary;
+  health?: CDKeyHealthSummary;
 }
 
 export interface OperatorEvent {

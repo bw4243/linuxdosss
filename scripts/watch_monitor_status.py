@@ -263,6 +263,7 @@ def _cdkey_health(
     latest_run: dict[str, Any] | None,
     observed_at: datetime,
     expected_interval_minutes: int,
+    repeated_candidate_misses: int = 0,
     basis: str | None = None,
     expected_interval_source: str = "global",
 ) -> dict[str, Any]:
@@ -281,7 +282,35 @@ def _cdkey_health(
             health["warnings"].append("cdkey_candidates_without_detection")
             if health["severity"] == "ok":
                 health["severity"] = "info"
+    if repeated_candidate_misses >= 3:
+        health["warnings"].append("cdkey_repeated_candidates_without_detection")
+        if health["severity"] in {"ok", "info"}:
+            health["severity"] = "warning"
     return health
+
+
+def _recent_cdkey_candidate_miss_count(
+    conn: sqlite3.Connection,
+    *,
+    limit: int = 10,
+) -> int:
+    if not _table_exists(conn, "cdkey_runs"):
+        return 0
+    rows = conn.execute(
+        """
+        SELECT candidate_count, detected_count
+          FROM cdkey_runs
+      ORDER BY run_at DESC, id DESC
+         LIMIT ?
+        """,
+        (int(limit),),
+    ).fetchall()
+    return sum(
+        1
+        for row in rows
+        if int(row["candidate_count"] or 0) > 0
+        and int(row["detected_count"] or 0) == 0
+    )
 
 
 def _cdkey_settings(conn: sqlite3.Connection) -> dict[str, Any]:
@@ -377,6 +406,7 @@ def collect_status(
             latest_run=latest_cdkey_run,
             observed_at=observed,
             expected_interval_minutes=int(cadence["effective_min_interval_minutes"]),
+            repeated_candidate_misses=_recent_cdkey_candidate_miss_count(conn),
             basis=latest_cdkey_run.get("source_key") if latest_cdkey_run else None,
             expected_interval_source="cdkey_cadence",
         )

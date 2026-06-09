@@ -232,6 +232,12 @@ export function CDKeyPage() {
       <div className="section">
         <h2>状态</h2>
         <div className="status-detail">
+          {summary.health?.warnings?.includes('cdkey_repeated_candidates_without_detection') && (
+            <div className="status-detail__row">
+              <span className="status-detail__label">检测告警</span>
+              <span>连续候选未检测到领取链接</span>
+            </div>
+          )}
           <div className="status-detail__row">
             <span className="status-detail__label">运行状态</span>
             <span>{settings.enabled ? '已启用' : '已停用'}</span>
