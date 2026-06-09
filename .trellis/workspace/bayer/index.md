@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-1.md`
-- **Total Sessions**: 12
+- **Total Sessions**: 13
 - **Last Active**: 2026-06-09
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-1.md` | ~426 | Active |
+| `journal-1.md` | ~459 | Active |
 <!-- @@@/auto:active-documents -->
 
 ---
@@ -29,6 +29,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 13 | 2026-06-09 | CDKey auto-claim gate blockers | `93b41d1` | `cloakBrowser` |
 | 12 | 2026-06-09 | CDKey manual claim readiness | `fe1c6de` | `cloakBrowser` |
 | 11 | 2026-06-09 | Watch observe-once helper | `92c42c3` | `cloakBrowser` |
 | 10 | 2026-06-08 | Watch precision task archive completion | `0f8ca30` | `cloakBrowser` |

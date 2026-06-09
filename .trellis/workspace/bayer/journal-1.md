@@ -424,3 +424,36 @@ Added CDKey manual claim readiness fields, UI rendering, runtime-failure fallbac
 ### Next Steps
 
 - None - task complete
+
+
+## Session 13: CDKey auto-claim gate blockers
+
+**Date**: 2026-06-09
+**Task**: CDKey auto-claim gate blockers
+**Branch**: `cloakBrowser`
+
+### Summary
+
+Added explicit CDKey auto-claim gate blockers, full gate decision semantics, tests, docs, and no-go verification.
+
+### Main Changes
+
+(Add details)
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `93b41d1` | (see git log) |
+
+### Testing
+
+- [OK] (Add test results)
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- None - task complete
