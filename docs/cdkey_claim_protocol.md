@@ -37,3 +37,21 @@ The receive classifier is conservative. It may report:
 - `unknown`
 
 Only explicit successful 2xx responses should classify as `success`. Login, captcha, Cloudflare, 401, 403, 429, and unknown responses are evidence for a stop or manual review, not permission to bypass risk controls.
+
+## Auto-Claim Evidence Gate Blockers
+
+`scripts/check_cdkey_auto_claim_gate.py` reports blocker codes so operators can
+see why auto-claim is still `no_go`. The gate decision is `go` only when the
+blocker list is empty.
+
+- `validated_live_receive_har_required`: no sanitized live browser-exported HAR
+  proves the current receive protocol.
+- `protocol_doc_required`: this protocol document is missing.
+- `default_mode_must_remain_push_only`: default CDKey settings are not
+  `mode=push_only`.
+- `risk_acknowledged_default_must_remain_false`: default CDKey settings do not
+  keep `risk_acknowledged=false`.
+
+The current release remains `no_go` until a validated live receive HAR exists.
+Even then, default settings must remain safe unless a separate operator-approved
+release decision explicitly changes them.

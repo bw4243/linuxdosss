@@ -67,10 +67,20 @@ def evaluate_gate(root: Path, default_settings: dict[str, Any] | None = None) ->
         and default_mode == "auto_claim"
         and risk_ack is True
     )
-    decision = "go" if has_live_har else "no_go"
+    blockers = []
+    if not has_live_har:
+        blockers.append("validated_live_receive_har_required")
+    if not has_protocol_doc:
+        blockers.append("protocol_doc_required")
+    if default_mode != "push_only":
+        blockers.append("default_mode_must_remain_push_only")
+    if risk_ack is not False:
+        blockers.append("risk_acknowledged_default_must_remain_false")
+    decision = "no_go" if blockers else "go"
 
     return {
         "decision": decision,
+        "blockers": blockers,
         "has_fixture": has_fixture,
         "has_protocol_doc": has_protocol_doc,
         "has_live_har": has_live_har,

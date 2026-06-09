@@ -403,3 +403,27 @@ Regression checks:
 - `(cd web_admin/frontend && npm test -- src/pages/__tests__/CDKeyPage.test.tsx)`
 - `python3 scripts/check_cdkey_auto_claim_gate.py`
 - `python3 scripts/check_web_monitor.py`
+
+## Follow-Up Task 6: Auto-Claim Gate Blockers
+
+Started from
+`docs/superpowers/plans/2026-06-09-web-monitor-next-tasks.md` Task 6.
+
+Change made:
+
+- `scripts/check_cdkey_auto_claim_gate.py` now returns explicit `blockers`.
+- The current repository reports only
+  `validated_live_receive_har_required`, because no sanitized live
+  browser-exported receive HAR exists.
+- Unsafe default settings are now reported with dedicated blockers:
+  `default_mode_must_remain_push_only` and
+  `risk_acknowledged_default_must_remain_false`.
+- `docs/cdkey_claim_protocol.md` now documents blocker code meanings.
+
+This task does not change claim transport, detection, push, runtime behavior,
+or CDKey defaults. Auto-claim remains gated and disabled by default.
+
+Regression checks:
+
+- `pytest tests/test_cdkey_auto_claim_gate.py -q`
+- `python3 scripts/check_cdkey_auto_claim_gate.py`
