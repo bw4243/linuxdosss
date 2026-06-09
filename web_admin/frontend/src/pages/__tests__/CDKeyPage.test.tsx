@@ -85,6 +85,10 @@ describe('CDKeyPage', () => {
       if (url === '/watch/cdkey/summary') {
         return Promise.resolve({
           manual_claim_queue_count: 1,
+          detections_total: 4,
+          push_failed_count: 2,
+          claim_failed_count: 1,
+          risk_blocked_count: 1,
           latest_scan_error: 'scan boom',
           gate: {
             decision: 'no_go',
@@ -139,7 +143,7 @@ describe('CDKeyPage', () => {
           ],
         });
       }
-      if (url === '/watch/operator/keyword-feedback-summary') {
+      if (url.startsWith('/watch/operator/keyword-feedback-summary')) {
         return Promise.resolve({
           good: 2,
           bad: 1,
@@ -153,6 +157,19 @@ describe('CDKeyPage', () => {
               title: '待反馈命中',
               last_seen_at: '2026-06-09T08:00:00+00:00',
               judge_status: 'approved',
+            },
+          ],
+          false_negative_candidates: [
+            {
+              id: 20,
+              created_at: '2026-06-09T07:00:00+00:00',
+              source_key: 'latest',
+              topic_id: 2331324,
+              title: '疑似漏报',
+              stage: 'unmatched_sample',
+              disposition: 'unmatched',
+              rule_name: 'linuxdo-cdkey',
+              semantic_status: 'rejected',
             },
           ],
         });
@@ -172,6 +189,9 @@ describe('CDKeyPage', () => {
     expect(screen.getByText(/实际最短约 10 分钟/)).toBeInTheDocument();
     expect(screen.getByText('待处理领取')).toBeInTheDocument();
     expect(screen.getByText('1 个')).toBeInTheDocument();
+    expect(screen.getAllByText('推送失败').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('领取失败').length).toBeGreaterThan(0);
+    expect(screen.getByText('风控阻断')).toBeInTheDocument();
     expect(screen.getByText('scan boom')).toBeInTheDocument();
     expect(screen.getByText('最近扫描')).toBeInTheDocument();
     expect(screen.getAllByText('最近领取事件').length).toBeGreaterThan(0);
@@ -185,7 +205,24 @@ describe('CDKeyPage', () => {
     expect(screen.getByText('CDKey gate')).toBeInTheDocument();
     expect(screen.getByText('关键字反馈')).toBeInTheDocument();
     expect(screen.getAllByText('待反馈命中').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('疑似漏报').length).toBeGreaterThan(0);
     expect(screen.getByText('CDKey scan latest')).toBeInTheDocument();
+  });
+
+  it('applies keyword feedback filters through query parameters', async () => {
+    renderPage();
+
+    await screen.findByText('关键字反馈');
+    await userEvent.type(screen.getByLabelText('规则名'), 'linuxdo-cdkey');
+    await userEvent.type(screen.getByLabelText('关键字来源'), 'latest');
+    await userEvent.selectOptions(screen.getByLabelText('判定状态'), 'approved');
+    await userEvent.click(screen.getByRole('button', { name: '应用反馈筛选' }));
+
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith(
+      expect.stringContaining('rule_name=linuxdo-cdkey'),
+    ));
+    expect(api.get).toHaveBeenCalledWith(expect.stringContaining('source_key=latest'));
+    expect(api.get).toHaveBeenCalledWith(expect.stringContaining('judge_status=approved'));
   });
 
   it('applies cdkey history filters through query parameters', async () => {
@@ -267,6 +304,10 @@ describe('CDKeyPage', () => {
       if (url === '/watch/cdkey/summary') {
         return Promise.resolve({
           manual_claim_queue_count: 0,
+          detections_total: 1,
+          push_failed_count: 0,
+          claim_failed_count: 0,
+          risk_blocked_count: 0,
           latest_scan_error: null,
           latest_claim_event: null,
           gate: {
@@ -282,8 +323,14 @@ describe('CDKeyPage', () => {
       if (url.startsWith('/watch/operator/events')) {
         return Promise.resolve({ items: [] });
       }
-      if (url === '/watch/operator/keyword-feedback-summary') {
-        return Promise.resolve({ good: 0, bad: 0, unreviewed: 0, unreviewed_hits: [] });
+      if (url.startsWith('/watch/operator/keyword-feedback-summary')) {
+        return Promise.resolve({
+          good: 0,
+          bad: 0,
+          unreviewed: 0,
+          unreviewed_hits: [],
+          false_negative_candidates: [],
+        });
       }
       return Promise.resolve({
         items: [{
@@ -357,6 +404,10 @@ describe('CDKeyPage', () => {
       if (url === '/watch/cdkey/summary') {
         return Promise.resolve({
           manual_claim_queue_count: 0,
+          detections_total: 0,
+          push_failed_count: 0,
+          claim_failed_count: 0,
+          risk_blocked_count: 0,
           latest_scan_error: null,
           latest_claim_event: null,
           gate: {
@@ -372,8 +423,14 @@ describe('CDKeyPage', () => {
       if (url.startsWith('/watch/operator/events')) {
         return Promise.resolve({ items: [] });
       }
-      if (url === '/watch/operator/keyword-feedback-summary') {
-        return Promise.resolve({ good: 0, bad: 0, unreviewed: 0, unreviewed_hits: [] });
+      if (url.startsWith('/watch/operator/keyword-feedback-summary')) {
+        return Promise.resolve({
+          good: 0,
+          bad: 0,
+          unreviewed: 0,
+          unreviewed_hits: [],
+          false_negative_candidates: [],
+        });
       }
       return Promise.reject(new Error(`unexpected ${url}`));
     });

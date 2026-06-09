@@ -491,17 +491,40 @@ class TestKeywordFeedbackSummary:
                     "judge_status": "approved",
                 }
             ],
+            "false_negative_candidates": [
+                {
+                    "id": 20,
+                    "created_at": "2026-06-09T07:00:00+00:00",
+                    "source_key": "latest",
+                    "topic_id": 2331324,
+                    "title": "疑似漏报",
+                    "stage": "unmatched_sample",
+                    "disposition": "unmatched",
+                    "rule_name": "linuxdo-cdkey",
+                    "semantic_status": "rejected",
+                }
+            ],
         }
 
         resp = client.get(
-            "/watch/operator/keyword-feedback-summary?limit=5",
+            (
+                "/watch/operator/keyword-feedback-summary?limit=5"
+                "&rule_name=linuxdo-cdkey&source_key=latest&judge_status=approved"
+            ),
             headers=_auth(viewer_token),
         )
 
         assert resp.status_code == 200
         assert resp.json()["good"] == 2
         assert resp.json()["unreviewed_hits"][0]["id"] == 9
-        store.keyword_feedback_summary.assert_called_once_with(limit=5)
+        assert resp.json()["false_negative_candidates"][0]["id"] == 20
+        store.keyword_feedback_summary.assert_called_once_with(
+            limit=5,
+            rule_name="linuxdo-cdkey",
+            source_key="latest",
+            judge_status="approved",
+            false_negative_limit=10,
+        )
 
     def test_get_keyword_feedback_summary_requires_auth(self, client):
         resp = client.get("/watch/operator/keyword-feedback-summary")
@@ -1444,6 +1467,12 @@ class TestCDKeyAPI:
     def test_get_cdkey_summary_as_viewer(self, client, viewer_token, mock_assembly):
         store = mock_assembly.store.return_value
         store.count_cdkey_manual_claim_queue.return_value = 2
+        store.cdkey_detection_status_summary.return_value = {
+            "detections_total": 9,
+            "push_failed": 2,
+            "claim_failed": 1,
+            "risk_blocked": 3,
+        }
         store.list_recent_cdkey_runs.return_value = [{
             "run_at": "2026-06-09T01:00:00+00:00",
             "task_key": "cdkey::latest",
@@ -1479,6 +1508,10 @@ class TestCDKeyAPI:
         assert resp.json()["gate"]["decision"] == "no_go"
         assert resp.json()["gate"]["has_live_har"] is False
         assert resp.json()["gate"]["auto_claim_default_enabled"] is False
+        assert resp.json()["detections_total"] == 9
+        assert resp.json()["push_failed_count"] == 2
+        assert resp.json()["claim_failed_count"] == 1
+        assert resp.json()["risk_blocked_count"] == 3
 
     def test_manual_cdkey_claim_requires_operator(self, client, viewer_token):
         resp = client.post("/watch/cdkey/1/claim", headers=_auth(viewer_token))

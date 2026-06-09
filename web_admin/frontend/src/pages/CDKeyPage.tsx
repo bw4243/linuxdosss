@@ -22,6 +22,12 @@ interface CDKeyHistoryFilters {
   q: string;
 }
 
+interface KeywordFeedbackFilters {
+  rule_name: string;
+  source_key: string;
+  judge_status: string;
+}
+
 function formatTime(value: string | null | undefined): string {
   if (!value) return '--';
   const date = new Date(value);
@@ -74,6 +80,17 @@ function buildHistoryUrl(filters: CDKeyHistoryFilters): string {
   return `/watch/cdkey/history?${params.toString()}`;
 }
 
+function buildKeywordFeedbackUrl(filters: KeywordFeedbackFilters): string {
+  const params = new URLSearchParams();
+  if (filters.rule_name.trim()) params.set('rule_name', filters.rule_name.trim());
+  if (filters.source_key.trim()) params.set('source_key', filters.source_key.trim());
+  if (filters.judge_status) params.set('judge_status', filters.judge_status);
+  const query = params.toString();
+  return query
+    ? `/watch/operator/keyword-feedback-summary?${query}`
+    : '/watch/operator/keyword-feedback-summary';
+}
+
 export function CDKeyPage() {
   const { user } = useAuth();
   const { showToast } = useToast();
@@ -98,6 +115,16 @@ export function CDKeyPage() {
     source_key: '',
     q: '',
   });
+  const [keywordFilters, setKeywordFilters] = useState<KeywordFeedbackFilters>({
+    rule_name: '',
+    source_key: '',
+    judge_status: '',
+  });
+  const [appliedKeywordFilters, setAppliedKeywordFilters] = useState<KeywordFeedbackFilters>({
+    rule_name: '',
+    source_key: '',
+    judge_status: '',
+  });
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
 
@@ -119,7 +146,7 @@ export function CDKeyPage() {
         api.get<CDKeySummary>('/watch/cdkey/summary'),
         api.get<CDKeyClaimEvent[]>('/watch/cdkey/claim-events'),
         api.get<OperatorEventsResponse>('/watch/operator/events?limit=30'),
-        api.get<KeywordFeedbackSummary>('/watch/operator/keyword-feedback-summary'),
+        api.get<KeywordFeedbackSummary>(buildKeywordFeedbackUrl(appliedKeywordFilters)),
       ]);
       setSettings(settingsResp);
       setHistory(historyResp.items);
@@ -136,7 +163,7 @@ export function CDKeyPage() {
     } finally {
       setLoading(false);
     }
-  }, [appliedFilters, showToast]);
+  }, [appliedFilters, appliedKeywordFilters, showToast]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -167,6 +194,10 @@ export function CDKeyPage() {
 
   const applyFilters = () => {
     setAppliedFilters({ ...filters });
+  };
+
+  const applyKeywordFilters = () => {
+    setAppliedKeywordFilters({ ...keywordFilters });
   };
 
   if (loading || !settings || !summary || !keywordSummary) {
@@ -219,7 +250,7 @@ export function CDKeyPage() {
           </div>
           <div className="status-detail__row">
             <span className="status-detail__label">历史命中</span>
-            <span>{history.length} 条</span>
+            <span>{summary.detections_total} 条</span>
           </div>
           <div className="status-detail__row">
             <span className="status-detail__label">最近领取</span>
@@ -228,6 +259,18 @@ export function CDKeyPage() {
           <div className="status-detail__row">
             <span className="status-detail__label">待处理领取</span>
             <span>{summary.manual_claim_queue_count} 个</span>
+          </div>
+          <div className="status-detail__row">
+            <span className="status-detail__label">推送失败</span>
+            <span>{summary.push_failed_count} 条</span>
+          </div>
+          <div className="status-detail__row">
+            <span className="status-detail__label">领取失败</span>
+            <span>{summary.claim_failed_count} 条</span>
+          </div>
+          <div className="status-detail__row">
+            <span className="status-detail__label">风控阻断</span>
+            <span>{summary.risk_blocked_count} 条</span>
           </div>
           <div className="status-detail__row">
             <span className="status-detail__label">最近扫描错误</span>
@@ -292,6 +335,60 @@ export function CDKeyPage() {
 
       <div className="section">
         <h2>关键字反馈</h2>
+        <div className="form-grid" style={{ marginBottom: '1rem' }}>
+          <div className="form-group">
+            <label className="form-label" htmlFor="keyword-feedback-rule">规则名</label>
+            <input
+              id="keyword-feedback-rule"
+              className="form-input"
+              value={keywordFilters.rule_name}
+              onChange={(e) => setKeywordFilters((prev) => ({
+                ...prev,
+                rule_name: e.target.value,
+              }))}
+            />
+          </div>
+          <div className="form-group">
+            <label className="form-label" htmlFor="keyword-feedback-source">关键字来源</label>
+            <input
+              id="keyword-feedback-source"
+              className="form-input"
+              value={keywordFilters.source_key}
+              onChange={(e) => setKeywordFilters((prev) => ({
+                ...prev,
+                source_key: e.target.value,
+              }))}
+            />
+          </div>
+          <div className="form-group">
+            <label className="form-label" htmlFor="keyword-feedback-judge">判定状态</label>
+            <select
+              id="keyword-feedback-judge"
+              className="form-input"
+              value={keywordFilters.judge_status}
+              onChange={(e) => setKeywordFilters((prev) => ({
+                ...prev,
+                judge_status: e.target.value,
+              }))}
+            >
+              <option value="">全部</option>
+              <option value="approved">approved</option>
+              <option value="rejected">rejected</option>
+              <option value="skipped_no_content">skipped_no_content</option>
+              <option value="fail_open_timeout">fail_open_timeout</option>
+            </select>
+          </div>
+          <div className="form-group">
+            <span className="form-label" aria-hidden="true">筛选</span>
+            <button
+              type="button"
+              className="btn"
+              onClick={applyKeywordFilters}
+            >
+              应用反馈筛选
+            </button>
+          </div>
+        </div>
         <div className="status-detail" style={{ marginBottom: '1rem' }}>
           <div className="status-detail__row">
             <span className="status-detail__label">有效反馈</span>
@@ -329,6 +426,36 @@ export function CDKeyPage() {
               ))}
               {keywordSummary.unreviewed_hits.length === 0 && (
                 <tr><td colSpan={5} className="td-muted">暂无待反馈命中</td></tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+        <h3 style={{ marginTop: '1rem' }}>疑似漏报</h3>
+        <div className="table-wrapper">
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th>时间</th>
+                <th>规则</th>
+                <th>来源</th>
+                <th>帖子</th>
+                <th>阶段</th>
+                <th>语义状态</th>
+              </tr>
+            </thead>
+            <tbody>
+              {keywordSummary.false_negative_candidates.map((item) => (
+                <tr key={item.id}>
+                  <td className="td-nowrap">{formatTime(item.created_at)}</td>
+                  <td>{item.rule_name || '--'}</td>
+                  <td>{item.source_key}</td>
+                  <td>{item.title}</td>
+                  <td>{item.stage} / {item.disposition}</td>
+                  <td>{item.semantic_status || '--'}</td>
+                </tr>
+              ))}
+              {keywordSummary.false_negative_candidates.length === 0 && (
+                <tr><td colSpan={6} className="td-muted">暂无疑似漏报</td></tr>
               )}
             </tbody>
           </table>

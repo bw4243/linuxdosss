@@ -78,6 +78,10 @@ export interface CDKeyGateSummary {
 
 export interface CDKeySummary {
   manual_claim_queue_count: number;
+  detections_total: number;
+  push_failed_count: number;
+  claim_failed_count: number;
+  risk_blocked_count: number;
   latest_scan_error: string | null;
   latest_claim_event: CDKeyClaimEvent | null;
   gate: CDKeyGateSummary;
@@ -112,5 +116,16 @@ export interface KeywordFeedbackSummary {
     title: string;
     last_seen_at: string;
     judge_status: string | null;
+  }>;
+  false_negative_candidates: Array<{
+    id: number;
+    created_at: string;
+    source_key: string;
+    topic_id: number;
+    title: string;
+    stage: string;
+    disposition: string;
+    rule_name: string | null;
+    semantic_status: string | null;
   }>;
 }

@@ -41,6 +41,7 @@ def build_operator_events(
     events.extend(_keyword_scan_events(store))
     events.extend(_keyword_push_events(push_log))
     events.extend(_cdkey_scan_events(store))
+    events.extend(_cdkey_push_events(store))
     events.extend(_cdkey_claim_events(store))
     events.append(
         _cdkey_gate_event(
@@ -159,6 +160,41 @@ def _cdkey_scan_events(store: Any) -> Iterable[OperatorEvent]:
                 ),
                 target_type="cdkey_run",
                 target_id=run.get("task_key"),
+            )
+        )
+    return events
+
+
+def _cdkey_push_events(store: Any) -> Iterable[OperatorEvent]:
+    try:
+        rows = store.list_cdkey_detections(limit=50)
+    except Exception as exc:  # noqa: BLE001
+        return [_source_error_event("cdkey_pushes", str(exc))]
+
+    events: list[OperatorEvent] = []
+    for row in rows:
+        push_status = str(row.get("push_status") or "")
+        if push_status not in {"pushed", "push_failed"}:
+            continue
+        detection_id = row.get("id")
+        error = row.get("error")
+        events.append(
+            OperatorEvent(
+                id=f"cdkey_push:{detection_id}",
+                at=str(
+                    row.get("pushed_at")
+                    or row.get("updated_at")
+                    or row.get("last_seen_at")
+                    or ""
+                ),
+                kind="cdkey_push",
+                source_key=row.get("source_key"),
+                status="error" if push_status == "push_failed" else "ok",
+                title=f"CDKey push {row.get('topic_title') or row.get('receive_uuid') or detection_id}",
+                detail=str(error or push_status),
+                target_type="cdkey_detection",
+                target_id=detection_id,
+                url=row.get("topic_url") or row.get("receive_url"),
             )
         )
     return events

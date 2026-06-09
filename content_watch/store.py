@@ -1097,6 +1097,24 @@ class WatchStore:
             ).fetchall()
         return [dict(row) for row in rows]
 
+    def cdkey_detection_status_summary(self) -> dict:
+        with self._lock:
+            row = self._conn.execute(
+                """
+                SELECT COUNT(*) AS detections_total,
+                       COUNT(CASE WHEN push_status = 'push_failed' THEN 1 END) AS push_failed,
+                       COUNT(CASE WHEN claim_status = 'claim_failed' THEN 1 END) AS claim_failed,
+                       COUNT(CASE WHEN claim_status = 'blocked_by_risk_control' THEN 1 END) AS risk_blocked
+                  FROM cdkey_detections
+                """
+            ).fetchone()
+        return {
+            "detections_total": int(row["detections_total"] or 0) if row else 0,
+            "push_failed": int(row["push_failed"] or 0) if row else 0,
+            "claim_failed": int(row["claim_failed"] or 0) if row else 0,
+            "risk_blocked": int(row["risk_blocked"] or 0) if row else 0,
+        }
+
     def get_cdkey_detection(self, detection_id: int) -> Optional[dict]:
         with self._lock:
             row = self._conn.execute(
@@ -1900,20 +1918,55 @@ class WatchStore:
             for r in rows
         ]
 
-    def keyword_feedback_summary(self, *, limit: int = 20) -> dict:
+    def keyword_feedback_summary(
+        self,
+        *,
+        limit: int = 20,
+        rule_name: str | None = None,
+        source_key: str | None = None,
+        judge_status: str | None = None,
+        false_negative_limit: int = 10,
+    ) -> dict:
         rule_names = self._rule_hash_name_map()
+        hit_where: list[str] = []
+        hit_params: list[object] = []
+        rule_hashes: list[str] = []
+        if rule_name:
+            rule_hashes = self._rule_hashes_for_name(rule_name)
+            if not rule_hashes:
+                hit_where.append("1 = 0")
+            else:
+                hit_where.append(
+                    f"h.rule_id IN ({','.join('?' for _ in rule_hashes)})"
+                )
+                hit_params.extend(rule_hashes)
+        if source_key:
+            hit_where.append("i.source_key = ?")
+            hit_params.append(source_key)
+        if judge_status:
+            hit_where.append("h.judge_status = ?")
+            hit_params.append(judge_status)
+        hit_where_sql = f"WHERE {' AND '.join(hit_where)}" if hit_where else ""
+        unreviewed_where_sql = (
+            f"{hit_where_sql} AND NOT EXISTS ("
+            if hit_where_sql
+            else "WHERE NOT EXISTS ("
+        )
         with self._lock:
             counts = self._conn.execute(
-                """
+                f"""
                 SELECT COUNT(DISTINCT CASE WHEN f.label = 'good' THEN h.id END) AS good,
                        COUNT(DISTINCT CASE WHEN f.label = 'bad' THEN h.id END) AS bad,
                        COUNT(DISTINCT CASE WHEN f.hit_id IS NULL THEN h.id END) AS unreviewed
                   FROM watch_hits h
+                  JOIN watch_items i ON i.id = h.item_id
              LEFT JOIN web_admin_hit_feedback f ON f.hit_id = h.id
-                """
+                  {hit_where_sql}
+                """,
+                tuple(hit_params),
             ).fetchone()
             rows = self._conn.execute(
-                """
+                f"""
                 SELECT h.id,
                        h.rule_id,
                        i.topic_id,
@@ -1923,7 +1976,7 @@ class WatchStore:
                        h.judge_status
                   FROM watch_hits h
                   JOIN watch_items i ON i.id = h.item_id
-                 WHERE NOT EXISTS (
+                  {unreviewed_where_sql}
                        SELECT 1
                          FROM web_admin_hit_feedback f
                         WHERE f.hit_id = h.id
@@ -1931,7 +1984,32 @@ class WatchStore:
               ORDER BY h.last_seen_at DESC, h.id DESC
                  LIMIT ?
                 """,
-                (int(max(0, limit)),),
+                (*hit_params, int(max(0, limit))),
+            ).fetchall()
+            observation_where = [
+                "("
+                "stage = 'unmatched_sample' "
+                "OR stage = 'llm_rejected' "
+                "OR semantic_status = 'rejected'"
+                ")"
+            ]
+            observation_params: list[object] = []
+            if rule_name:
+                observation_where.append("rule_name = ?")
+                observation_params.append(rule_name)
+            if source_key:
+                observation_where.append("source_key = ?")
+                observation_params.append(source_key)
+            observation_rows = self._conn.execute(
+                f"""
+                SELECT id, created_at, source_key, topic_id, title, stage,
+                       disposition, rule_name, semantic_status
+                  FROM watch_eval_observations
+                 WHERE {' AND '.join(observation_where)}
+              ORDER BY created_at DESC, id DESC
+                 LIMIT ?
+                """,
+                (*observation_params, int(max(0, false_negative_limit))),
             ).fetchall()
         return {
             "good": int(counts["good"] or 0) if counts else 0,
@@ -1950,6 +2028,24 @@ class WatchStore:
                     ),
                 }
                 for row in rows
+            ],
+            "false_negative_candidates": [
+                {
+                    "id": int(row["id"]),
+                    "created_at": str(row["created_at"]),
+                    "source_key": str(row["source_key"]),
+                    "topic_id": int(row["topic_id"]),
+                    "title": str(row["title"]),
+                    "stage": str(row["stage"]),
+                    "disposition": str(row["disposition"]),
+                    "rule_name": None if row["rule_name"] is None else str(row["rule_name"]),
+                    "semantic_status": (
+                        None
+                        if row["semantic_status"] is None
+                        else str(row["semantic_status"])
+                    ),
+                }
+                for row in observation_rows
             ],
         }
 

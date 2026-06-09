@@ -542,7 +542,7 @@ git commit -m "feat(watch): add operator console cdkey ui"
 - Modify: `tests/test_check_web_monitor.py` if command list changes.
 - Modify: `docs/superpowers/plans/2026-06-09-web-monitor-operator-console-phase1.md`
 
-- [ ] **Step 1: Run focused backend and frontend verification**
+- [x] **Step 1: Run focused backend and frontend verification**
 
 Run:
 
@@ -554,7 +554,7 @@ python3 scripts/check_cdkey_auto_claim_gate.py
 
 Expected: tests pass; gate remains `no_go`.
 
-- [ ] **Step 2: Run full Web Monitor verification**
+- [x] **Step 2: Run full Web Monitor verification**
 
 Run:
 
@@ -566,7 +566,7 @@ git status --short
 
 Expected: regression suite passes; diff check passes; status shows only intended tracked plan checkbox changes before final commit.
 
-- [ ] **Step 3: Request subagent code review**
+- [x] **Step 3: Request subagent code review**
 
 Request review for the implementation range from `e659e37` to HEAD against:
 
@@ -581,15 +581,15 @@ Reviewer must check:
 - frontend does not expose unsafe action affordances;
 - tests cover filters, event feed, and feedback summary.
 
-- [ ] **Step 4: Fix Critical and Important findings**
+- [x] **Step 4: Fix Critical and Important findings**
 
 Use TDD for behavioral fixes and commit each fix.
 
-- [ ] **Step 5: Mark plan checklist complete**
+- [x] **Step 5: Mark plan checklist complete**
 
 Change actual task checklist items in this file to `[x]`, leaving the header syntax example unchanged.
 
-- [ ] **Step 6: Final audit**
+- [x] **Step 6: Final audit**
 
 Run:
 

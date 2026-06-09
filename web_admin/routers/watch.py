@@ -344,6 +344,10 @@ class CDKeyGateSummaryResponse(BaseModel):
 
 class CDKeySummaryResponse(BaseModel):
     manual_claim_queue_count: int
+    detections_total: int = 0
+    push_failed_count: int = 0
+    claim_failed_count: int = 0
+    risk_blocked_count: int = 0
     latest_scan_error: Optional[str] = None
     latest_claim_event: Optional[CDKeyClaimEventResponse] = None
     gate: CDKeyGateSummaryResponse
@@ -382,11 +386,26 @@ class KeywordFeedbackHitResponse(BaseModel):
     judge_status: Optional[str] = None
 
 
+class KeywordFalseNegativeCandidateResponse(BaseModel):
+    id: int
+    created_at: str
+    source_key: str
+    topic_id: int
+    title: str
+    stage: str
+    disposition: str
+    rule_name: Optional[str] = None
+    semantic_status: Optional[str] = None
+
+
 class KeywordFeedbackSummaryResponse(BaseModel):
     good: int
     bad: int
     unreviewed: int
     unreviewed_hits: list[KeywordFeedbackHitResponse]
+    false_negative_candidates: list[KeywordFalseNegativeCandidateResponse] = Field(
+        default_factory=list
+    )
 
 
 # --- Helpers ---
@@ -526,9 +545,19 @@ def get_keyword_feedback_summary(
     request: Request,
     user: User = Depends(_read_dep),
     limit: int = Query(20, ge=1, le=100),
+    rule_name: Optional[str] = None,
+    source_key: Optional[str] = None,
+    judge_status: Optional[str] = None,
+    false_negative_limit: int = Query(10, ge=0, le=50),
 ):
     assembly = _get_assembly(request)
-    return assembly.store().keyword_feedback_summary(limit=limit)
+    return assembly.store().keyword_feedback_summary(
+        limit=limit,
+        rule_name=rule_name,
+        source_key=source_key,
+        judge_status=judge_status,
+        false_negative_limit=false_negative_limit,
+    )
 
 
 # --- CDKey monitor ---
@@ -633,10 +662,15 @@ def get_cdkey_summary(request: Request, user: User = Depends(_read_dep)):
     store = assembly.store()
     runs = store.list_recent_cdkey_runs(limit=1)
     events = store.list_recent_cdkey_claim_events(limit=1)
+    status_summary = store.cdkey_detection_status_summary()
     latest_scan_error = runs[0].get("error") if runs else None
     gate = cdkey_gate_summary(Path(__file__).resolve().parents[2], store.get_cdkey_settings())
     return {
         "manual_claim_queue_count": store.count_cdkey_manual_claim_queue(),
+        "detections_total": status_summary.get("detections_total", 0),
+        "push_failed_count": status_summary.get("push_failed", 0),
+        "claim_failed_count": status_summary.get("claim_failed", 0),
+        "risk_blocked_count": status_summary.get("risk_blocked", 0),
         "latest_scan_error": latest_scan_error,
         "latest_claim_event": events[0] if events else None,
         "gate": {

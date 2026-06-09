@@ -31,6 +31,23 @@ class _Store:
             }
         ]
 
+    def list_cdkey_detections(self, *, limit: int = 50, **_filters):
+        return [
+            {
+                "id": 11,
+                "receive_uuid": "22222222-2222-2222-2222-222222222222",
+                "receive_url": "https://cdk.linux.do/receive/22222222-2222-2222-2222-222222222222",
+                "topic_title": "失败 CDKey",
+                "topic_url": "https://linux.do/t/2",
+                "source_key": "latest",
+                "push_status": "push_failed",
+                "pushed_at": None,
+                "last_seen_at": "2026-06-09T08:03:00+00:00",
+                "updated_at": "2026-06-09T08:04:00+00:00",
+                "error": "push boom",
+            }
+        ]
+
     def get_cdkey_settings(self):
         return {
             "enabled": False,
@@ -72,3 +89,19 @@ def test_operator_events_map_known_claim_terminal_states_to_warning(tmp_path):
     )
 
     assert events[0]["status"] == "warning"
+
+
+def test_operator_events_include_cdkey_push_failures(tmp_path):
+    events = build_operator_events(
+        store=_Store(),
+        repo_root=tmp_path,
+        kind="cdkey_push",
+        source_key="latest",
+        status="error",
+    )
+
+    assert len(events) == 1
+    assert events[0]["kind"] == "cdkey_push"
+    assert events[0]["target_type"] == "cdkey_detection"
+    assert events[0]["target_id"] == 11
+    assert events[0]["detail"] == "push boom"

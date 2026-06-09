@@ -717,6 +717,83 @@ class TestStoreHits(_StoreCase):
         self.assertEqual(summary["unreviewed_hits"][0]["title"], "needs feedback")
         self.assertEqual(summary["unreviewed_hits"][0]["judge_status"], "approved")
 
+    def test_keyword_feedback_summary_filters_hits_and_lists_false_negative_candidates(self) -> None:
+        from content_watch.eval_models import WatchEvalObservation
+
+        item = _make_item(
+            topic_id=21,
+            title="filtered hit",
+            source_key="tag:deals",
+            matched_rules=(self.rule.name,),
+        )
+        item_id = self.store.upsert_item(item)
+        hit_id = self.store.record_hit(
+            _make_verdict(
+                item,
+                self.rule,
+                DedupAction.NEW,
+                first_seen=_utc(2026, 5, 4, 10, 0),
+                last_seen=_utc(2026, 5, 4, 10, 0),
+            ),
+            item_id=item_id,
+            score=2.0,
+            reasons=("title:foo",),
+        )
+        self.store.set_hit_judge_status(hit_id, status="approved")
+        observation_id = self.store.record_eval_observation(
+            WatchEvalObservation(
+                source_key="tag:deals",
+                topic_id=2331323,
+                url="https://linux.do/t/topic/2331323",
+                title="missed CDKey",
+                stage="unmatched_sample",
+                disposition="unmatched",
+                rule_name="rule-1",
+                semantic_status="rejected",
+            )
+        )
+        rejected_observation_id = self.store.record_eval_observation(
+            WatchEvalObservation(
+                source_key="tag:deals",
+                topic_id=2331325,
+                url="https://linux.do/t/topic/2331325",
+                title="llm rejected CDKey",
+                stage="llm_rejected",
+                disposition="skipped",
+                rule_name="rule-1",
+                semantic_status="rejected",
+            )
+        )
+        self.store.record_eval_observation(
+            WatchEvalObservation(
+                source_key="latest",
+                topic_id=2331324,
+                url="https://linux.do/t/topic/2331324",
+                title="other source",
+                stage="unmatched_sample",
+                disposition="unmatched",
+                rule_name="rule-1",
+            )
+        )
+
+        summary = self.store.keyword_feedback_summary(
+            limit=10,
+            rule_name="rule-1",
+            source_key="tag:deals",
+            judge_status="approved",
+            false_negative_limit=5,
+        )
+
+        self.assertEqual(summary["unreviewed"], 1)
+        self.assertEqual([row["id"] for row in summary["unreviewed_hits"]], [hit_id])
+        candidate_ids = [row["id"] for row in summary["false_negative_candidates"]]
+        self.assertIn(observation_id, candidate_ids)
+        self.assertIn(rejected_observation_id, candidate_ids)
+        self.assertEqual(
+            {row["title"] for row in summary["false_negative_candidates"]},
+            {"missed CDKey", "llm rejected CDKey"},
+        )
+
 
 class TestEvalObservations(unittest.TestCase):
     def setUp(self) -> None:

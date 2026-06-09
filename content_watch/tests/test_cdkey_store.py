@@ -202,6 +202,58 @@ class TestCDKeyDetections(_CDKeyStoreCase):
         self.assertEqual([row["id"] for row in by_uuid], [second_id])
         self.assertEqual([row["id"] for row in by_url], [second_id])
 
+    def test_cdkey_detection_status_summary_counts_operator_counters(self) -> None:
+        first_id, _ = self.store.upsert_cdkey_detection(
+            receive_uuid="11111111-aaaa-aaaa-aaaa-111111111111",
+            receive_url="https://cdk.linux.do/receive/11111111-aaaa-aaaa-aaaa-111111111111",
+            topic_id=1,
+            topic_url="https://linux.do/t/topic/1",
+            topic_title="推送失败 CDKey",
+            source_key="latest",
+            found_in="body",
+            seen_at=_utc(10),
+        )
+        second_id, _ = self.store.upsert_cdkey_detection(
+            receive_uuid="22222222-aaaa-aaaa-aaaa-222222222222",
+            receive_url="https://cdk.linux.do/receive/22222222-aaaa-aaaa-aaaa-222222222222",
+            topic_id=2,
+            topic_url="https://linux.do/t/topic/2",
+            topic_title="领取失败 CDKey",
+            source_key="latest",
+            found_in="body",
+            seen_at=_utc(11),
+        )
+        third_id, _ = self.store.upsert_cdkey_detection(
+            receive_uuid="33333333-aaaa-aaaa-aaaa-333333333333",
+            receive_url="https://cdk.linux.do/receive/33333333-aaaa-aaaa-aaaa-333333333333",
+            topic_id=3,
+            topic_url="https://linux.do/t/topic/3",
+            topic_title="风控 CDKey",
+            source_key="latest",
+            found_in="body",
+            seen_at=_utc(12),
+        )
+        self.store.mark_cdkey_push_failed(first_id, error="push boom")
+        self.store.mark_cdkey_claim_status(
+            second_id,
+            status="claim_failed",
+            attempted_at=_utc(13),
+            result_summary="claim boom",
+        )
+        self.store.mark_cdkey_claim_status(
+            third_id,
+            status="blocked_by_risk_control",
+            attempted_at=_utc(14),
+            result_summary="risk stop",
+        )
+
+        summary = self.store.cdkey_detection_status_summary()
+
+        self.assertEqual(summary["detections_total"], 3)
+        self.assertEqual(summary["push_failed"], 1)
+        self.assertEqual(summary["claim_failed"], 1)
+        self.assertEqual(summary["risk_blocked"], 1)
+
     def test_mark_push_and_claim_status(self) -> None:
         detection_id, _ = self.store.upsert_cdkey_detection(
             receive_uuid="11111111-2222-3333-4444-555555555555",
