@@ -457,3 +457,36 @@ Added explicit CDKey auto-claim gate blockers, full gate decision semantics, tes
 ### Next Steps
 
 - None - task complete
+
+
+## Session 14: Web monitor current state next backlog
+
+**Date**: 2026-06-09
+**Task**: Web monitor current state next backlog
+**Branch**: `cloakBrowser`
+
+### Summary
+
+Created Trellis planning task and saved current-state assessment plus ordered Web Monitor backlog. Recommended first next task is splitting keyword monitor surface from CDKey page while preserving CDKey auto-claim no-go gate.
+
+### Main Changes
+
+(Add details)
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `2cd6b9b` | (see git log) |
+
+### Testing
+
+- [OK] (Add test results)
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- None - task complete
