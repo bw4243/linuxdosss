@@ -27,9 +27,11 @@ def _has_live_har(root: Path) -> bool:
     fixture_dir = root / "content_watch" / "tests" / "fixtures"
     if not fixture_dir.exists():
         return False
+    from content_watch.cdkey_live_har import validate_cdkey_live_har
+
     for path in fixture_dir.glob("*cdkey*live*.har.json"):
         payload = _load_json(path)
-        if isinstance(payload, dict) and payload.get("linuxdosss_live_browser_exported_har") is True:
+        if isinstance(payload, dict) and validate_cdkey_live_har(payload).valid:
             return True
     return False
 

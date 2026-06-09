@@ -6,7 +6,6 @@ payloads and never perform network requests or claims.
 
 from __future__ import annotations
 
-import copy
 import json
 from dataclasses import dataclass
 from pathlib import Path
@@ -14,6 +13,11 @@ from typing import Any
 
 from content_watch.cdkey import normalize_cdkey_receive_url
 from content_watch.cdkey_protocol import extract_cdkey_receive_exchange
+
+ALLOWED_ENTRY_FIELDS = frozenset({"request", "response"})
+ALLOWED_REQUEST_FIELDS = frozenset({"method", "url", "headers"})
+ALLOWED_RESPONSE_FIELDS = frozenset({"status", "headers", "content"})
+ALLOWED_RESPONSE_CONTENT_FIELDS = frozenset({"text"})
 
 SENSITIVE_HEADER_NAMES = frozenset(
     {
@@ -108,12 +112,16 @@ def validate_cdkey_live_har(payload: dict[str, Any]) -> CDKeyLiveHarValidation:
         errors.append(f"expected exactly one retained receive exchange, found {len(entries)}")
 
     for entry in entries:
+        _validate_allowed_fields(entry, errors)
+        request = entry.get("request", {}) if isinstance(entry, dict) else {}
+        response = entry.get("response", {}) if isinstance(entry, dict) else {}
+        request_url = str(request.get("url", "")) if isinstance(request, dict) else ""
         canonical_entry_url = _canonical_request_url(entry)
         if canonical_target is None or canonical_entry_url != canonical_target:
             errors.append("retained request is not the target receive URL")
+        elif request_url != canonical_entry_url:
+            errors.append("retained request URL is not canonical")
 
-        request = entry.get("request", {}) if isinstance(entry, dict) else {}
-        response = entry.get("response", {}) if isinstance(entry, dict) else {}
         if isinstance(request, dict) and request.get("cookies"):
             errors.append("request cookies retained")
         if isinstance(response, dict) and response.get("cookies"):
@@ -165,16 +173,24 @@ def _sanitize_entry(
     entry: dict[str, Any],
     canonical_target_url: str,
 ) -> dict[str, Any]:
-    sanitized = copy.deepcopy(entry)
-    request = sanitized.setdefault("request", {})
-    response = sanitized.setdefault("response", {})
+    source_request = entry.get("request", {}) if isinstance(entry, dict) else {}
+    source_response = entry.get("response", {}) if isinstance(entry, dict) else {}
+    response_content = (
+        source_response.get("content", {}) if isinstance(source_response, dict) else {}
+    )
 
-    request["url"] = canonical_target_url
-    request["headers"] = _sanitize_headers(request.get("headers", []))
-    request.pop("cookies", None)
-    response["headers"] = _sanitize_headers(response.get("headers", []))
-    response.pop("cookies", None)
-    return sanitized
+    return {
+        "request": {
+            "method": str(source_request.get("method", "")).upper(),
+            "url": canonical_target_url,
+            "headers": _sanitize_headers(source_request.get("headers", [])),
+        },
+        "response": {
+            "status": int(source_response.get("status", 0) or 0),
+            "headers": _sanitize_headers(source_response.get("headers", [])),
+            "content": {"text": str(response_content.get("text", "") or "")},
+        },
+    }
 
 
 def _headers(container: Any) -> list[dict[str, Any]]:
@@ -204,8 +220,34 @@ def _is_sensitive_header_name(name: str) -> bool:
     )
 
 
+def _validate_allowed_fields(entry: dict[str, Any], errors: list[str]) -> None:
+    for field in entry:
+        if field not in ALLOWED_ENTRY_FIELDS:
+            errors.append(f"unexpected entry field retained: {field}")
+
+    request = entry.get("request", {}) if isinstance(entry, dict) else {}
+    if isinstance(request, dict):
+        for field in request:
+            if field not in ALLOWED_REQUEST_FIELDS:
+                errors.append(f"unexpected request field retained: {field}")
+
+    response = entry.get("response", {}) if isinstance(entry, dict) else {}
+    if isinstance(response, dict):
+        for field in response:
+            if field not in ALLOWED_RESPONSE_FIELDS:
+                errors.append(f"unexpected response field retained: {field}")
+        content = response.get("content", {})
+        if isinstance(content, dict):
+            for field in content:
+                if field not in ALLOWED_RESPONSE_CONTENT_FIELDS:
+                    errors.append(f"unexpected response content field retained: {field}")
+
+
 __all__ = [
     "CDKeyLiveHarValidation",
+    "ALLOWED_ENTRY_FIELDS",
+    "ALLOWED_REQUEST_FIELDS",
+    "ALLOWED_RESPONSE_FIELDS",
     "SENSITIVE_HEADER_NAMES",
     "load_har",
     "sanitize_cdkey_live_har",

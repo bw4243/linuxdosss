@@ -23,10 +23,15 @@ def _entry(
     status: int = 200,
 ) -> dict:
     return {
+        "serverIPAddress": "203.0.113.10",
+        "cache": {"beforeRequest": {"secret": "cache"}},
+        "timings": {"wait": 10},
+        "_browserSecret": "debug",
         "request": {
             "method": "GET",
             "url": url,
             "headers": request_headers or [],
+            "postData": {"text": "secret"},
         },
         "response": {
             "status": status,
@@ -72,8 +77,11 @@ def test_sanitize_live_har_removes_sensitive_headers_and_unrelated_requests() ->
     assert len(sanitized["log"]["entries"]) == 1
 
     entry = sanitized["log"]["entries"][0]
+    assert set(entry) == {"request", "response"}
     assert entry["request"]["url"] == TARGET_URL
+    assert set(entry["request"]) == {"method", "url", "headers"}
     assert entry["request"]["headers"] == [{"name": "User-Agent", "value": "browser"}]
+    assert set(entry["response"]) == {"status", "headers", "content"}
     assert entry["response"]["headers"] == [{"name": "Content-Type", "value": "text/html"}]
 
     validation = validate_cdkey_live_har(sanitized)
@@ -120,6 +128,30 @@ def test_validate_live_har_rejects_retained_non_cdkey_requests() -> None:
 
     assert result.valid is False
     assert "retained request is not the target receive URL" in result.errors
+
+
+def test_validate_live_har_rejects_non_canonical_retained_request_url() -> None:
+    payload = sanitize_cdkey_live_har(_har([_entry(TARGET_URL)]), TARGET_URL)
+    payload["log"]["entries"][0]["request"]["url"] = f"{TARGET_URL}?csrf=secret#frag"
+
+    result = validate_cdkey_live_har(payload)
+
+    assert result.valid is False
+    assert "retained request URL is not canonical" in result.errors
+
+
+def test_validate_live_har_rejects_non_minimal_retained_fields() -> None:
+    payload = sanitize_cdkey_live_har(_har([_entry(TARGET_URL)]), TARGET_URL)
+    payload["log"]["entries"][0]["serverIPAddress"] = "203.0.113.10"
+    payload["log"]["entries"][0]["request"]["postData"] = {"text": "secret"}
+    payload["log"]["entries"][0]["response"]["redirectURL"] = "https://example.com"
+
+    result = validate_cdkey_live_har(payload)
+
+    assert result.valid is False
+    assert "unexpected entry field retained: serverIPAddress" in result.errors
+    assert "unexpected request field retained: postData" in result.errors
+    assert "unexpected response field retained: redirectURL" in result.errors
 
 
 def test_validate_live_har_rejects_sensitive_headers() -> None:
