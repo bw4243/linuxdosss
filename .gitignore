@@ -33,6 +33,7 @@ wheels/
 *.txt
 !requirements*.txt
 !content_watch/tests/fixtures/ai_rule_regression.json
+!content_watch/tests/fixtures/*cdkey*live*.har.json
 !.trellis/**/task.json
 !.trellis/**/*.jsonl
 !web_admin/frontend/**/*.json
@@ -111,3 +112,6 @@ LinuxDo/XIANBAO_IMPLEMENTATION_SUMMARY.md
 /data/
 *.db
 *.db-journal
+
+# Local evidence captures may contain browser/session secrets.
+.evidence/
