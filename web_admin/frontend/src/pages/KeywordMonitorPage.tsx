@@ -50,6 +50,8 @@ export function KeywordMonitorPage() {
   const [operatorEvents, setOperatorEvents] = useState<OperatorEvent[]>([]);
   const [keywordSummary, setKeywordSummary] = useState<KeywordFeedbackSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [reviewingHitIds, setReviewingHitIds] = useState<Set<number>>(() => new Set());
+  const [refreshToken, setRefreshToken] = useState(0);
   const [filters, setFilters] = useState<KeywordFeedbackFilters>({
     rule_name: '',
     source_key: '',
@@ -85,10 +87,38 @@ export function KeywordMonitorPage() {
     }
   }, [appliedFilters, showToast]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { load(); }, [load, refreshToken]);
 
   const applyFilters = () => {
     setAppliedFilters({ ...filters });
+  };
+
+  const submitFeedback = async (hitId: number, label: 'good' | 'bad') => {
+    setReviewingHitIds((prev) => {
+      const next = new Set(prev);
+      next.add(hitId);
+      return next;
+    });
+    try {
+      await api.post(`/watch/hits/${hitId}/feedback`, { label });
+      showToast('success', `反馈已提交：${label === 'good' ? '有效' : '误报'}`);
+      setRefreshToken((prev) => prev + 1);
+    } catch (err) {
+      if (err instanceof ApiRequestError) {
+        showToast('error', err.message, {
+          detail: err.detail,
+          requestId: err.requestId,
+        });
+      } else {
+        showToast('error', '反馈提交失败');
+      }
+    } finally {
+      setReviewingHitIds((prev) => {
+        const next = new Set(prev);
+        next.delete(hitId);
+        return next;
+      });
+    }
   };
 
   if (loading) {
@@ -237,6 +267,7 @@ export function KeywordMonitorPage() {
                 <th>来源</th>
                 <th>命中</th>
                 <th>判定</th>
+                <th>操作</th>
               </tr>
             </thead>
             <tbody>
@@ -247,10 +278,30 @@ export function KeywordMonitorPage() {
                   <td>{hit.source_key}</td>
                   <td><a href={`/hits/${hit.id}`}>{hit.title}</a></td>
                   <td>{hit.judge_status || '--'}</td>
+                  <td>
+                    <div className="btn-group">
+                      <button
+                        type="button"
+                        className="btn btn--primary"
+                        disabled={reviewingHitIds.has(hit.id)}
+                        onClick={() => { void submitFeedback(hit.id, 'good'); }}
+                      >
+                        标为有效
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn--warning"
+                        disabled={reviewingHitIds.has(hit.id)}
+                        onClick={() => { void submitFeedback(hit.id, 'bad'); }}
+                      >
+                        标为误报
+                      </button>
+                    </div>
+                  </td>
                 </tr>
               ))}
               {keywordSummary.unreviewed_hits.length === 0 && (
-                <tr><td colSpan={5} className="td-muted">暂无待反馈命中</td></tr>
+                <tr><td colSpan={6} className="td-muted">暂无待反馈命中</td></tr>
               )}
             </tbody>
           </table>

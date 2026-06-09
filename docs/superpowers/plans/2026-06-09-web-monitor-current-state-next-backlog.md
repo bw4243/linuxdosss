@@ -213,18 +213,18 @@ Completed on 2026-06-09:
 - Modify: `web_admin/frontend/src/pages/HitDetailPage.tsx` only if the existing hit feedback action is insufficient.
 - Modify: `web_admin/tests/test_hit_details_api.py` only if API behavior must change.
 
-- [ ] **Step 1: Write failing frontend test for review actions**
+- [x] **Step 1: Write failing frontend test for review actions**
 
 Assert each unreviewed hit row links to `/hits/<id>` and exposes visible
 feedback state from the summary. If a direct action is added, assert clicking
 `有效` or `误报` posts to `/watch/hits/<id>/feedback`.
 
-- [ ] **Step 2: Implement minimal action path**
+- [x] **Step 2: Implement minimal action path**
 
 Prefer linking to existing hit detail feedback actions. Add direct actions only
 if the page would otherwise require unnecessary navigation for every row.
 
-- [ ] **Step 3: Verify**
+- [x] **Step 3: Verify**
 
 Run:
 
@@ -238,6 +238,26 @@ If API changes are made, also run:
 ```bash
 pytest web_admin/tests/test_hit_details_api.py -q
 ```
+
+Completed on 2026-06-09:
+
+- `KeywordMonitorPage` keeps the `/hits/<id>` detail link and adds direct
+  `标为有效` / `标为误报` actions for unreviewed hits.
+- The actions call the existing `POST /watch/hits/{id}/feedback` endpoint with
+  `{ label: "good" }` or `{ label: "bad" }`.
+- Successful feedback triggers a keyword feedback refresh through the current
+  applied filters, avoiding stale filter reloads after concurrent UI changes.
+- Per-hit submit state is tracked independently, so concurrent row actions do
+  not clear each other's disabled state.
+- API feedback failures surface through the existing toast path and restore the
+  action button.
+- No backend, live-watch, CDKey claim, or CDKey auto-claim code was changed.
+- Verification passed:
+  - `npm test -- src/pages/__tests__/KeywordMonitorPage.test.tsx`;
+  - `npm test -- src/pages/__tests__/CDKeyPage.test.tsx src/pages/__tests__/KeywordMonitorPage.test.tsx src/layout/__tests__/navigation.test.ts`;
+  - `npm run typecheck`;
+  - `python3 scripts/check_cdkey_auto_claim_gate.py`;
+  - `python3 scripts/check_web_monitor.py`.
 
 ### Task 3: Keyword Feedback Metrics And Alerts
 

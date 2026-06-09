@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { KeywordMonitorPage } from '../KeywordMonitorPage';
-import { api } from '../../api/client';
+import { api, ApiRequestError } from '../../api/client';
 
 vi.mock('../../auth/AuthProvider', () => ({
   useAuth: () => ({ user: { username: 'viewer', role: 'viewer' }, loading: false }),
@@ -19,6 +19,7 @@ vi.mock('../../api/client', async () => {
     ...actual,
     api: {
       get: vi.fn(),
+      post: vi.fn(),
     },
   };
 });
@@ -27,10 +28,21 @@ function renderPage() {
   return render(<KeywordMonitorPage />);
 }
 
+function deferred<T = unknown>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((promiseResolve, promiseReject) => {
+    resolve = promiseResolve;
+    reject = promiseReject;
+  });
+  return { promise, resolve, reject };
+}
+
 describe('KeywordMonitorPage', () => {
   beforeEach(() => {
     vi.resetAllMocks();
     showToast.mockReset();
+    vi.mocked(api.post).mockResolvedValue({});
     vi.mocked(api.get).mockImplementation((url: string) => {
       if (url.startsWith('/watch/operator/events?kind=keyword_scan')) {
         return Promise.resolve({
@@ -131,5 +143,96 @@ describe('KeywordMonitorPage', () => {
 
     expect(await screen.findByText('加载关键字监控失败')).toBeInTheDocument();
     expect(screen.queryByText('loading-spinner')).not.toBeInTheDocument();
+  });
+
+  it('submits good feedback from an unreviewed hit row and refreshes summary', async () => {
+    renderPage();
+
+    await screen.findByText('有效反馈');
+    const initialSummaryCalls = vi.mocked(api.get).mock.calls.filter(([url]) => (
+      url.startsWith('/watch/operator/keyword-feedback-summary')
+    )).length;
+
+    await userEvent.click(screen.getByRole('button', { name: '标为有效' }));
+
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith(
+      '/watch/hits/9/feedback',
+      { label: 'good' },
+    ));
+    await waitFor(() => {
+      const summaryCalls = vi.mocked(api.get).mock.calls.filter(([url]) => (
+        url.startsWith('/watch/operator/keyword-feedback-summary')
+      )).length;
+      expect(summaryCalls).toBeGreaterThan(initialSummaryCalls);
+    });
+    expect(showToast).toHaveBeenCalledWith('success', '反馈已提交：有效');
+  });
+
+  it('submits bad feedback from an unreviewed hit row', async () => {
+    renderPage();
+
+    await screen.findByText('有效反馈');
+    await userEvent.click(screen.getByRole('button', { name: '标为误报' }));
+
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith(
+      '/watch/hits/9/feedback',
+      { label: 'bad' },
+    ));
+    await waitFor(() => expect(showToast).toHaveBeenCalledWith('success', '反馈已提交：误报'));
+  });
+
+  it('refreshes feedback after review using the latest applied filters', async () => {
+    const feedback = deferred();
+    vi.mocked(api.post).mockReturnValue(feedback.promise);
+
+    renderPage();
+
+    await screen.findByText('有效反馈');
+    await userEvent.click(screen.getByRole('button', { name: '标为有效' }));
+    await userEvent.type(screen.getByLabelText('规则名'), 'linuxdo-cdkey');
+    await userEvent.click(screen.getByRole('button', { name: '应用反馈筛选' }));
+
+    await waitFor(() => {
+      const filteredCall = vi.mocked(api.get).mock.calls.find(([url]) => (
+        url.includes('/watch/operator/keyword-feedback-summary?')
+        && url.includes('rule_name=linuxdo-cdkey')
+      ));
+      expect(filteredCall).toBeTruthy();
+    });
+
+    feedback.resolve({});
+
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith(
+      '/watch/hits/9/feedback',
+      { label: 'good' },
+    ));
+    await waitFor(() => {
+      const summaryCalls = vi.mocked(api.get).mock.calls.filter(([url]) => (
+        url.startsWith('/watch/operator/keyword-feedback-summary')
+      ));
+      const latestSummaryUrl = summaryCalls.at(-1)?.[0];
+      expect(latestSummaryUrl).toContain('rule_name=linuxdo-cdkey');
+    });
+  });
+
+  it('surfaces API feedback errors and restores the action button', async () => {
+    vi.mocked(api.post).mockRejectedValue(new ApiRequestError({
+      status: 409,
+      message: '反馈已存在',
+      detail: 'duplicate feedback',
+      requestId: 'req-feedback',
+    }));
+
+    renderPage();
+
+    await screen.findByText('有效反馈');
+    const goodButton = screen.getByRole('button', { name: '标为有效' });
+    await userEvent.click(goodButton);
+
+    await waitFor(() => expect(showToast).toHaveBeenCalledWith('error', '反馈已存在', {
+      detail: 'duplicate feedback',
+      requestId: 'req-feedback',
+    }));
+    await waitFor(() => expect(goodButton).toBeEnabled());
   });
 });
