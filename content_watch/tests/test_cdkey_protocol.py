@@ -51,3 +51,14 @@ def test_extract_cdkey_receive_exchange_classifies_risk_states() -> None:
     for text, status, expected in cases:
         exchange = extract_cdkey_receive_exchange(_har_with_response(text, status=status))
         assert exchange.state == expected
+
+
+def test_extract_cdkey_receive_exchange_does_not_treat_failure_success_text_as_success() -> None:
+    cases = [
+        ('{"success": false, "message": "兑换失败"}', 200),
+        ("internal error: success marker from template", 500),
+        ("not found", 404),
+    ]
+    for text, status in cases:
+        exchange = extract_cdkey_receive_exchange(_har_with_response(text, status=status))
+        assert exchange.state == "unknown"

@@ -48,8 +48,15 @@ def classify_cdkey_receive_response(
         return "already_claimed"
     if "已过期" in text or "不可用" in text or "expired" in text or "unavailable" in text:
         return "expired_or_unavailable"
-    if "领取成功" in text or "success" in text:
-        return "success"
+    if 200 <= status_code < 300:
+        try:
+            payload = json.loads(response_text)
+        except json.JSONDecodeError:
+            payload = None
+        if isinstance(payload, dict) and payload.get("success") is True:
+            return "success"
+        if "领取成功" in text or "claimed successfully" in text:
+            return "success"
     return "unknown"
 
 
