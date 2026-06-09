@@ -281,6 +281,106 @@ def test_collect_status_uses_source_interval_for_keyword_stale_health(tmp_path: 
     assert result["keyword"]["health"]["warnings"] == []
 
 
+def test_collect_status_reports_missing_runtime_process_when_runs_are_stale(tmp_path: Path) -> None:
+    db_path = tmp_path / "watch.db"
+    profile_path = tmp_path / "web_admin_watch_profile.json"
+    _seed_db(db_path)
+    profile_path.write_text(
+        json.dumps({
+            "schema_version": 1,
+            "schedule": {
+                "scan_interval_minutes": 9,
+                "batch_push_interval_minutes": 30,
+            },
+        }),
+        encoding="utf-8",
+    )
+
+    result = collect_status(
+        db_path,
+        profile_path=profile_path,
+        observed_at=datetime(2026, 6, 9, 1, 40, 3, tzinfo=timezone.utc),
+        process_rows=[
+            {"pid": 100, "cmd": "python3 scripts/watch_monitor_status.py --db watch.db"},
+            {"pid": 101, "cmd": "rg web_admin"},
+        ],
+    )
+
+    assert result["runtime"]["process"]["checked"] is True
+    assert result["runtime"]["process"]["likely_running"] is False
+    assert result["runtime"]["process"]["matches"] == []
+    assert "runtime_process_not_detected" in result["runtime"]["warnings"]
+    assert "runtime_process_not_detected" in result["keyword"]["health"]["warnings"]
+    assert "runtime_process_not_detected" in result["cdkey"]["health"]["warnings"]
+
+
+def test_collect_status_detects_runtime_process_candidate(tmp_path: Path) -> None:
+    db_path = tmp_path / "watch.db"
+    profile_path = tmp_path / "web_admin_watch_profile.json"
+    _seed_db(db_path)
+    profile_path.write_text(
+        json.dumps({
+            "schema_version": 1,
+            "schedule": {
+                "scan_interval_minutes": 9,
+                "batch_push_interval_minutes": 30,
+            },
+        }),
+        encoding="utf-8",
+    )
+
+    result = collect_status(
+        db_path,
+        profile_path=profile_path,
+        observed_at=datetime(2026, 6, 9, 1, 40, 3, tzinfo=timezone.utc),
+        process_rows=[
+            {"pid": 200, "cmd": "python3 -m web_admin.main"},
+        ],
+    )
+
+    assert result["runtime"]["process"]["likely_running"] is True
+    assert result["runtime"]["process"]["matches"][0]["pid"] == 200
+    assert result["runtime"]["warnings"] == []
+
+
+def test_collect_status_detects_uvicorn_and_gunicorn_runtime_candidates(tmp_path: Path) -> None:
+    db_path = tmp_path / "watch.db"
+    profile_path = tmp_path / "web_admin_watch_profile.json"
+    _seed_db(db_path)
+    profile_path.write_text(
+        json.dumps({
+            "schema_version": 1,
+            "schedule": {
+                "scan_interval_minutes": 9,
+                "batch_push_interval_minutes": 30,
+            },
+        }),
+        encoding="utf-8",
+    )
+
+    result = collect_status(
+        db_path,
+        profile_path=profile_path,
+        observed_at=datetime(2026, 6, 9, 1, 40, 3, tzinfo=timezone.utc),
+        process_rows=[
+            {"pid": 201, "cmd": "python -m uvicorn --factory web_admin.app:create_app"},
+            {"pid": 202, "cmd": "uvicorn --factory web_admin.app:create_app"},
+            {
+                "pid": 203,
+                "cmd": "gunicorn -k uvicorn.workers.UvicornWorker web_admin.app:create_app",
+            },
+        ],
+    )
+
+    assert result["runtime"]["process"]["likely_running"] is True
+    assert [row["pid"] for row in result["runtime"]["process"]["matches"]] == [
+        201,
+        202,
+        203,
+    ]
+    assert result["runtime"]["warnings"] == []
+
+
 def test_collect_status_rejects_missing_db(tmp_path: Path) -> None:
     with pytest.raises(FileNotFoundError):
         collect_status(tmp_path / "missing.db")

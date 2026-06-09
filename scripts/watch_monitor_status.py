@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shlex
 import sqlite3
 import sys
 from datetime import datetime, timezone
@@ -110,6 +111,73 @@ def _source_intervals(sources_path: Path) -> dict[str, int]:
 
     profile = load_sources_profile(sources_path)
     return profile.interval_map() if profile is not None else {}
+
+
+def _iter_process_rows() -> list[dict[str, Any]]:
+    proc = Path("/proc")
+    if not proc.exists():
+        return []
+    rows: list[dict[str, Any]] = []
+    for entry in proc.iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            raw = (entry / "cmdline").read_bytes()
+        except OSError:
+            continue
+        if not raw:
+            continue
+        cmd = raw.replace(b"\x00", b" ").decode("utf-8", errors="replace").strip()
+        if not cmd:
+            continue
+        rows.append({"pid": int(entry.name), "cmd": cmd})
+    return rows
+
+
+def _runtime_process_health(process_rows: Sequence[dict[str, Any]] | None) -> dict[str, Any]:
+    rows = list(process_rows) if process_rows is not None else _iter_process_rows()
+    matches: list[dict[str, Any]] = []
+    for row in rows:
+        cmd = str(row.get("cmd") or "")
+        if not _is_runtime_process(cmd):
+            continue
+        matches.append({"pid": int(row.get("pid") or 0), "cmd": cmd})
+    return {
+        "checked": True,
+        "likely_running": bool(matches),
+        "matches": matches,
+    }
+
+
+def _is_runtime_process(cmd: str) -> bool:
+    if not cmd:
+        return False
+    try:
+        tokens = shlex.split(cmd)
+    except ValueError:
+        tokens = cmd.split()
+    if not tokens:
+        return False
+    if "scripts/watch_monitor_status.py" in cmd:
+        return False
+    if any(Path(token).name in {"pytest", "rg"} for token in tokens):
+        return False
+
+    module_names = [
+        tokens[index + 1]
+        for index, token in enumerate(tokens[:-1])
+        if token == "-m"
+    ]
+    if "web_admin.main" in module_names:
+        return True
+    has_web_admin_target = any(token.startswith("web_admin.") for token in tokens)
+    if "uvicorn" in module_names and has_web_admin_target:
+        return True
+
+    executable = Path(tokens[0]).name
+    if executable in {"uvicorn", "gunicorn"} and has_web_admin_target:
+        return True
+    return "content_watch.service" in cmd
 
 
 def _parse_datetime(value: Any) -> datetime | None:
@@ -232,11 +300,13 @@ def collect_status(
     profile_path: str | Path | None = None,
     sources_path: str | Path | None = None,
     observed_at: datetime | None = None,
+    process_rows: Sequence[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     path = Path(db_path)
     observed = (observed_at or datetime.now(timezone.utc)).astimezone(timezone.utc)
     schedule = _watch_schedule(_resolve_profile_path(path, profile_path))
     source_intervals = _source_intervals(_resolve_sources_path(path, sources_path))
+    runtime_process = _runtime_process_health(process_rows)
     with _connect_read_only(path) as conn:
         latest_watch_run = _latest_row(conn, "watch_runs", "run_at DESC, id DESC")
         latest_cdkey_run = _latest_row(conn, "cdkey_runs", "run_at DESC, id DESC")
@@ -268,6 +338,32 @@ def collect_status(
             int(source_interval or 0),
         )
         keyword_interval_source = "source" if source_interval else "global"
+        keyword_health = _run_health(
+            latest_run=latest_watch_run,
+            observed_at=observed,
+            expected_interval_minutes=keyword_expected_interval,
+            stale_warning="keyword_latest_run_stale",
+            basis=latest_source,
+            expected_interval_source=keyword_interval_source,
+        )
+        cdkey_health = _cdkey_health(
+            latest_run=latest_cdkey_run,
+            observed_at=observed,
+            expected_interval_minutes=int(cadence["effective_min_interval_minutes"]),
+            basis=latest_cdkey_run.get("source_key") if latest_cdkey_run else None,
+            expected_interval_source="cdkey_cadence",
+        )
+        runtime_warnings: list[str] = []
+        if (
+            not runtime_process["likely_running"]
+            and (keyword_health["stale"] or cdkey_health["stale"])
+        ):
+            runtime_warnings.append("runtime_process_not_detected")
+            if keyword_health["stale"]:
+                keyword_health["warnings"].append("runtime_process_not_detected")
+            if cdkey_health["stale"]:
+                cdkey_health["warnings"].append("runtime_process_not_detected")
+
         return {
             "observed_at": observed.isoformat(),
             "database": {
@@ -277,6 +373,10 @@ def collect_status(
             "schedule": schedule,
             "sources": {
                 "intervals": source_intervals,
+            },
+            "runtime": {
+                "process": runtime_process,
+                "warnings": runtime_warnings,
             },
             "keyword": {
                 "runs_total": _count(conn, "watch_runs"),
@@ -296,14 +396,7 @@ def collect_status(
                 ),
                 "latest_run": latest_watch_run,
                 "latest_error": latest_watch_run.get("error") if latest_watch_run else None,
-                "health": _run_health(
-                    latest_run=latest_watch_run,
-                    observed_at=observed,
-                    expected_interval_minutes=keyword_expected_interval,
-                    stale_warning="keyword_latest_run_stale",
-                    basis=latest_source,
-                    expected_interval_source=keyword_interval_source,
-                ),
+                "health": keyword_health,
             },
             "cdkey": {
                 "settings": cdkey_settings,
@@ -316,13 +409,7 @@ def collect_status(
                 "latest_detection": latest_detection,
                 "latest_claim_event": latest_claim_event,
                 "latest_error": latest_cdkey_run.get("error") if latest_cdkey_run else None,
-                "health": _cdkey_health(
-                    latest_run=latest_cdkey_run,
-                    observed_at=observed,
-                    expected_interval_minutes=int(cadence["effective_min_interval_minutes"]),
-                    basis=latest_cdkey_run.get("source_key") if latest_cdkey_run else None,
-                    expected_interval_source="cdkey_cadence",
-                ),
+                "health": cdkey_health,
             },
         }
 

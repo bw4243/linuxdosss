@@ -10,6 +10,9 @@
 - Observed at:
 - Global scan interval:
 - Source intervals:
+- Runtime process likely running:
+- Runtime process matches:
+- Runtime warnings:
 
 ## Snapshot Command
 
@@ -97,6 +100,10 @@ Notes:
   known CDKey share posts.
 - `latest_run_error`: inspect the latest run error before changing rules or
   cadence.
+- `runtime_process_not_detected`: the local machine has stale runs and no
+  detected Web Admin/watch runtime process. If continuous monitoring is
+  expected, investigate or start the runtime deliberately; starting it may
+  trigger live scans and push-only CDKey monitoring actions.
 
 ## Decision
 

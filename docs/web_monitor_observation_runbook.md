@@ -42,6 +42,7 @@ Expected top-level sections:
 - `schedule`: global scan and batch-push intervals from the Web Admin watch
   profile;
 - `sources`: source-level intervals from the Web Admin watch sources profile;
+- `runtime`: local process diagnostic for Web Admin/watch runtime candidates;
 - `keyword`: total watch runs, total hits, pending/notified/skipped counts,
   latest run, latest error, and health warnings;
 - `cdkey`: settings, detection count, manual claim queue count, CDKey run count,
@@ -100,6 +101,11 @@ Health warnings:
   posts.
 - `latest_run_error`: latest persisted run has an error and should be inspected
   before changing rules or cadence.
+- `runtime_process_not_detected`: stale persisted runs and no local Web
+  Admin/watch runtime process candidate were detected. If continuous monitoring
+  is expected, investigate or start the runtime deliberately; starting it may
+  trigger live scans, notification pushes, and push-only CDKey monitoring
+  actions.
 
 Health basis fields:
 

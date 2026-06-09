@@ -65,6 +65,9 @@ browser session, notification push, manual claim, or automatic claim.
    manually compare timestamps and profile values.
 3. The CDKey latest run had `candidate_count=1` and `detected_count=0`, but the
    status command does not classify this as healthy, warning, or informational.
+4. A local process check after the first optimization found no Web Admin/watch
+   runtime process candidate. The only matching process was the read-only status
+   command itself.
 
 ## Optimization Decision
 
@@ -92,7 +95,9 @@ Optimize the read-only observation tool instead:
    - `basis`;
    - `severity`;
    - `warnings`.
-5. Classify CDKey candidate-without-detection as informational unless paired
+5. Add a local runtime process diagnostic that reports whether a likely
+   Web Admin/watch runtime process is present, without starting one.
+6. Classify CDKey candidate-without-detection as informational unless paired
    with repeated runs, errors, or detections that failed to push.
 
 ## Acceptance Criteria
@@ -114,23 +119,30 @@ After the observation tool update, the same command reports:
 - `schedule.global_scan_interval_minutes`: 9.
 - `sources.intervals`: `{}` because no local
   `user_data/web_admin_watch_sources.json` exists.
+- `runtime.process.likely_running`: false.
+- `runtime.process.matches`: `[]`.
+- `runtime.warnings`: `["runtime_process_not_detected"]`.
 - `keyword.health.stale`: true.
-- `keyword.health.age_minutes`: 843 at verification time.
+- `keyword.health.age_minutes`: 850 at verification time.
 - `keyword.health.expected_interval_minutes`: 9.
 - `keyword.health.expected_interval_source`: `global`.
 - `keyword.health.basis`: `latest`.
-- `keyword.health.warnings`: `["keyword_latest_run_stale"]`.
+- `keyword.health.warnings`:
+  `["keyword_latest_run_stale", "runtime_process_not_detected"]`.
 - `cdkey.cadence.effective_min_interval_minutes`: 9.
 - `cdkey.health.stale`: true.
-- `cdkey.health.age_minutes`: 843 at verification time.
+- `cdkey.health.age_minutes`: 849 at verification time.
 - `cdkey.health.expected_interval_minutes`: 9.
 - `cdkey.health.expected_interval_source`: `cdkey_cadence`.
 - `cdkey.health.basis`: `latest`.
 - `cdkey.health.warnings`:
-  `["cdkey_latest_run_stale", "cdkey_candidates_without_detection"]`.
+  `["cdkey_latest_run_stale", "cdkey_candidates_without_detection",
+  "runtime_process_not_detected"]`.
 
-The observed runtime staleness is now explicit in the read-only snapshot. The
+The observed runtime staleness and likely local cause are now explicit in the
+read-only snapshot: no local Web Admin/watch runtime process was detected. The
 remaining action is operational: if continuous local monitoring is expected, the
-Web Admin/watch runtime process needs to be started or investigated. This report
-does not start it because that could trigger live scans, notification pushes, or
-CDKey monitoring actions outside the read-only observation scope.
+Web Admin/watch runtime process needs to be started or investigated deliberately.
+This report does not start it because that could trigger live scans,
+notification pushes, or CDKey monitoring actions outside the read-only
+observation scope.
