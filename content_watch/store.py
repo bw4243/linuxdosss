@@ -1900,6 +1900,59 @@ class WatchStore:
             for r in rows
         ]
 
+    def keyword_feedback_summary(self, *, limit: int = 20) -> dict:
+        rule_names = self._rule_hash_name_map()
+        with self._lock:
+            counts = self._conn.execute(
+                """
+                SELECT COUNT(DISTINCT CASE WHEN f.label = 'good' THEN h.id END) AS good,
+                       COUNT(DISTINCT CASE WHEN f.label = 'bad' THEN h.id END) AS bad,
+                       COUNT(DISTINCT CASE WHEN f.hit_id IS NULL THEN h.id END) AS unreviewed
+                  FROM watch_hits h
+             LEFT JOIN web_admin_hit_feedback f ON f.hit_id = h.id
+                """
+            ).fetchone()
+            rows = self._conn.execute(
+                """
+                SELECT h.id,
+                       h.rule_id,
+                       i.topic_id,
+                       i.source_key,
+                       i.title,
+                       h.last_seen_at,
+                       h.judge_status
+                  FROM watch_hits h
+                  JOIN watch_items i ON i.id = h.item_id
+                 WHERE NOT EXISTS (
+                       SELECT 1
+                         FROM web_admin_hit_feedback f
+                        WHERE f.hit_id = h.id
+                 )
+              ORDER BY h.last_seen_at DESC, h.id DESC
+                 LIMIT ?
+                """,
+                (int(max(0, limit)),),
+            ).fetchall()
+        return {
+            "good": int(counts["good"] or 0) if counts else 0,
+            "bad": int(counts["bad"] or 0) if counts else 0,
+            "unreviewed": int(counts["unreviewed"] or 0) if counts else 0,
+            "unreviewed_hits": [
+                {
+                    "id": int(row["id"]),
+                    "rule_name": rule_names.get(str(row["rule_id"]), ""),
+                    "topic_id": int(row["topic_id"]),
+                    "source_key": str(row["source_key"]),
+                    "title": str(row["title"]),
+                    "last_seen_at": str(row["last_seen_at"]),
+                    "judge_status": (
+                        None if row["judge_status"] is None else str(row["judge_status"])
+                    ),
+                }
+                for row in rows
+            ],
+        }
+
     # ----- eval observations ------------------------------------------
 
     def record_eval_observation(self, observation: WatchEvalObservation) -> int:

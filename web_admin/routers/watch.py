@@ -372,6 +372,23 @@ class OperatorEventsResponse(BaseModel):
     items: list[OperatorEventResponse]
 
 
+class KeywordFeedbackHitResponse(BaseModel):
+    id: int
+    rule_name: str
+    topic_id: int
+    source_key: str
+    title: str
+    last_seen_at: str
+    judge_status: Optional[str] = None
+
+
+class KeywordFeedbackSummaryResponse(BaseModel):
+    good: int
+    bad: int
+    unreviewed: int
+    unreviewed_hits: list[KeywordFeedbackHitResponse]
+
+
 # --- Helpers ---
 
 
@@ -499,6 +516,19 @@ def list_operator_events(
             status=status,
         )
     }
+
+
+@router.get(
+    "/operator/keyword-feedback-summary",
+    response_model=KeywordFeedbackSummaryResponse,
+)
+def get_keyword_feedback_summary(
+    request: Request,
+    user: User = Depends(_read_dep),
+    limit: int = Query(20, ge=1, le=100),
+):
+    assembly = _get_assembly(request)
+    return assembly.store().keyword_feedback_summary(limit=limit)
 
 
 # --- CDKey monitor ---

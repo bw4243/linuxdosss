@@ -471,6 +471,44 @@ class TestOperatorEvents:
         assert data["items"][0]["status"] == "error"
 
 
+class TestKeywordFeedbackSummary:
+    def test_get_keyword_feedback_summary_as_viewer(
+        self, client, viewer_token, mock_assembly
+    ):
+        store = mock_assembly.store.return_value
+        store.keyword_feedback_summary.return_value = {
+            "good": 2,
+            "bad": 1,
+            "unreviewed": 3,
+            "unreviewed_hits": [
+                {
+                    "id": 9,
+                    "rule_name": "linuxdo-cdkey",
+                    "topic_id": 2331323,
+                    "source_key": "latest",
+                    "title": "分享 CDKey",
+                    "last_seen_at": "2026-06-09T08:00:00+00:00",
+                    "judge_status": "approved",
+                }
+            ],
+        }
+
+        resp = client.get(
+            "/watch/operator/keyword-feedback-summary?limit=5",
+            headers=_auth(viewer_token),
+        )
+
+        assert resp.status_code == 200
+        assert resp.json()["good"] == 2
+        assert resp.json()["unreviewed_hits"][0]["id"] == 9
+        store.keyword_feedback_summary.assert_called_once_with(limit=5)
+
+    def test_get_keyword_feedback_summary_requires_auth(self, client):
+        resp = client.get("/watch/operator/keyword-feedback-summary")
+
+        assert resp.status_code == 401
+
+
 class TestHitHistory:
     def test_list_hits(self, client, viewer_token, mock_assembly):
         mock_assembly.store().list_recent_hits_with_details.return_value = [

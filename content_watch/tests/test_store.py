@@ -679,6 +679,44 @@ class TestStoreHits(_StoreCase):
                 status="bogus",  # type: ignore[arg-type]
             )
 
+    def test_keyword_feedback_summary_counts_reviewed_and_unreviewed_hits(self) -> None:
+        base = _utc(2026, 5, 4, 10, 0)
+
+        def _record(topic_id: int, *, title: str, source_key: str) -> int:
+            item = _make_item(topic_id=topic_id, title=title, source_key=source_key)
+            item_id = self.store.upsert_item(item)
+            return self.store.record_hit(
+                _make_verdict(
+                    item,
+                    self.rule,
+                    DedupAction.NEW,
+                    first_seen=base + timedelta(minutes=topic_id),
+                    last_seen=base + timedelta(minutes=topic_id),
+                ),
+                item_id=item_id,
+                score=2.0,
+                reasons=("title:foo",),
+            )
+
+        good_id = _record(11, title="good hit", source_key="latest")
+        bad_id = _record(12, title="bad hit", source_key="latest")
+        unreviewed_id = _record(13, title="needs feedback", source_key="tag:deals")
+        self.store.upsert_hit_feedback(hit_id=good_id, user="alice", label="good")
+        self.store.upsert_hit_feedback(hit_id=bad_id, user="alice", label="bad")
+        self.store.set_hit_judge_status(unreviewed_id, status="approved")
+
+        summary = self.store.keyword_feedback_summary(limit=10)
+
+        self.assertEqual(summary["good"], 1)
+        self.assertEqual(summary["bad"], 1)
+        self.assertEqual(summary["unreviewed"], 1)
+        self.assertEqual(summary["unreviewed_hits"][0]["id"], unreviewed_id)
+        self.assertEqual(summary["unreviewed_hits"][0]["rule_name"], "rule-1")
+        self.assertEqual(summary["unreviewed_hits"][0]["topic_id"], 13)
+        self.assertEqual(summary["unreviewed_hits"][0]["source_key"], "tag:deals")
+        self.assertEqual(summary["unreviewed_hits"][0]["title"], "needs feedback")
+        self.assertEqual(summary["unreviewed_hits"][0]["judge_status"], "approved")
+
 
 class TestEvalObservations(unittest.TestCase):
     def setUp(self) -> None:

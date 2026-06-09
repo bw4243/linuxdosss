@@ -314,7 +314,7 @@ git commit -m "feat(cdkey): add history filters and gate summary"
 - Modify: `web_admin/tests/test_watch_api.py`
 - Modify: `content_watch/tests/test_store.py`
 
-- [ ] **Step 1: Write failing store tests for feedback summary**
+- [x] **Step 1: Write failing store tests for feedback summary**
 
 Add tests to `content_watch/tests/test_store.py` that create watch hits and feedback rows, then assert a new method:
 
@@ -326,7 +326,7 @@ assert summary["unreviewed"] == 1
 assert summary["unreviewed_hits"][0]["id"] == unreviewed_hit_id
 ```
 
-- [ ] **Step 2: Run RED**
+- [x] **Step 2: Run RED**
 
 Run:
 
@@ -336,7 +336,7 @@ pytest content_watch/tests/test_store.py -q -k "feedback_summary"
 
 Expected: fails because `keyword_feedback_summary` does not exist.
 
-- [ ] **Step 3: Implement store summary**
+- [x] **Step 3: Implement store summary**
 
 Add `WatchStore.keyword_feedback_summary(limit: int = 20) -> dict` using SQL over `watch_hits`, `watch_items`, and `web_admin_hit_feedback`.
 
@@ -361,7 +361,7 @@ Return:
 }
 ```
 
-- [ ] **Step 4: Write failing API tests**
+- [x] **Step 4: Write failing API tests**
 
 Add `web_admin/tests/test_watch_api.py` test:
 
@@ -376,7 +376,7 @@ resp = client.get("/watch/operator/keyword-feedback-summary", headers=_auth(view
 assert resp.status_code == 200
 ```
 
-- [ ] **Step 5: Run RED**
+- [x] **Step 5: Run RED**
 
 Run:
 
@@ -386,7 +386,7 @@ pytest web_admin/tests/test_watch_api.py -q -k "keyword_feedback_summary"
 
 Expected: fails with 404.
 
-- [ ] **Step 6: Implement API endpoint**
+- [x] **Step 6: Implement API endpoint**
 
 Add Pydantic models for `KeywordFeedbackSummaryResponse` and endpoint:
 
@@ -398,7 +398,7 @@ def get_keyword_feedback_summary(...):
 
 Use `_read_dep`.
 
-- [ ] **Step 7: Run GREEN**
+- [x] **Step 7: Run GREEN**
 
 Run:
 
@@ -408,7 +408,7 @@ pytest content_watch/tests/test_store.py web_admin/tests/test_watch_api.py -q -k
 
 Expected: tests pass.
 
-- [ ] **Step 8: Commit**
+- [x] **Step 8: Commit**
 
 ```bash
 git add content_watch/store.py content_watch/tests/test_store.py web_admin/routers/watch.py web_admin/tests/test_watch_api.py web_admin/services/watch_operator.py
