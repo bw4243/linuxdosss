@@ -1328,7 +1328,36 @@ class TestCDKeyAPI:
         assert data["items"][0]["push_status"] == "pushed"
         assert data["offset"] == 10
         assert data["limit"] == 25
-        store.list_cdkey_detections.assert_called_once_with(limit=25, offset=10)
+        store.list_cdkey_detections.assert_called_once_with(
+            limit=25,
+            offset=10,
+            push_status=None,
+            claim_status=None,
+            source_key=None,
+            query=None,
+        )
+
+    def test_list_cdkey_history_passes_filters(self, client, viewer_token, mock_assembly):
+        store = mock_assembly.store.return_value
+        store.list_cdkey_detections.return_value = []
+
+        resp = client.get(
+            (
+                "/watch/cdkey/history?push_status=push_failed"
+                "&claim_status=claim_failed&source_key=latest&q=abc"
+            ),
+            headers=_auth(viewer_token),
+        )
+
+        assert resp.status_code == 200
+        store.list_cdkey_detections.assert_called_once_with(
+            limit=50,
+            offset=0,
+            push_status="push_failed",
+            claim_status="claim_failed",
+            source_key="latest",
+            query="abc",
+        )
 
     def test_list_cdkey_runs_as_viewer(self, client, viewer_token, mock_assembly):
         store = mock_assembly.store.return_value
@@ -1409,6 +1438,9 @@ class TestCDKeyAPI:
         assert resp.json()["manual_claim_queue_count"] == 2
         assert resp.json()["latest_scan_error"] == "scan boom"
         assert resp.json()["latest_claim_event"]["event_type"] == "risk_stop"
+        assert resp.json()["gate"]["decision"] == "no_go"
+        assert resp.json()["gate"]["has_live_har"] is False
+        assert resp.json()["gate"]["auto_claim_default_enabled"] is False
 
     def test_manual_cdkey_claim_requires_operator(self, client, viewer_token):
         resp = client.post("/watch/cdkey/1/claim", headers=_auth(viewer_token))

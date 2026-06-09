@@ -194,7 +194,7 @@ git commit -m "feat(watch): add operator event feed"
 - Modify: `web_admin/tests/test_watch_api.py`
 - Modify: `content_watch/tests/test_cdkey_store.py`
 
-- [ ] **Step 1: Write failing store tests for filtered CDKey history**
+- [x] **Step 1: Write failing store tests for filtered CDKey history**
 
 Add tests to `content_watch/tests/test_cdkey_store.py` that insert three detections with different `push_status`, `claim_status`, `source_key`, and titles, then assert:
 
@@ -211,7 +211,7 @@ assert [row["receive_uuid"] for row in rows] == ["...expected..."]
 
 Also test `query` matches topic title and receive UUID.
 
-- [ ] **Step 2: Run RED**
+- [x] **Step 2: Run RED**
 
 Run:
 
@@ -221,7 +221,7 @@ pytest content_watch/tests/test_cdkey_store.py -q -k "cdkey_filter"
 
 Expected: fails because `list_cdkey_detections()` does not accept filter kwargs.
 
-- [ ] **Step 3: Implement store filters**
+- [x] **Step 3: Implement store filters**
 
 Extend `WatchStore.list_cdkey_detections()` signature:
 
@@ -240,7 +240,7 @@ def list_cdkey_detections(
 
 Build SQL with parameters only. Query should search `topic_title`, `receive_uuid`, and `receive_url` with `LIKE`.
 
-- [ ] **Step 4: Write failing API tests**
+- [x] **Step 4: Write failing API tests**
 
 In `web_admin/tests/test_watch_api.py`, add tests for:
 
@@ -260,7 +260,7 @@ Add summary test asserting `/watch/cdkey/summary` includes:
 }
 ```
 
-- [ ] **Step 5: Run RED**
+- [x] **Step 5: Run RED**
 
 Run:
 
@@ -270,7 +270,7 @@ pytest web_admin/tests/test_watch_api.py -q -k "cdkey"
 
 Expected: fails because router does not pass filters and summary lacks `gate`.
 
-- [ ] **Step 6: Implement API filters and gate summary**
+- [x] **Step 6: Implement API filters and gate summary**
 
 Update `CDKeySummaryResponse` with a `gate: dict` or a typed `CDKeyGateSummaryResponse`.
 
@@ -287,7 +287,7 @@ Pass those to `store.list_cdkey_detections()`.
 
 Use `scripts.check_cdkey_auto_claim_gate.evaluate_gate(Path(...))` or a shared helper to populate gate summary without enabling auto-claim.
 
-- [ ] **Step 7: Run GREEN**
+- [x] **Step 7: Run GREEN**
 
 Run:
 
@@ -298,7 +298,7 @@ python3 scripts/check_cdkey_auto_claim_gate.py
 
 Expected: tests pass and gate remains `no_go`.
 
-- [ ] **Step 8: Commit**
+- [x] **Step 8: Commit**
 
 ```bash
 git add content_watch/store.py content_watch/tests/test_cdkey_store.py web_admin/routers/watch.py web_admin/tests/test_watch_api.py

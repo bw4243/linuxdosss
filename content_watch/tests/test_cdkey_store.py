@@ -123,6 +123,85 @@ class TestCDKeyDetections(_CDKeyStoreCase):
         self.assertEqual(row["push_status"], "pending")
         self.assertEqual(row["claim_status"], "not_attempted")
 
+    def test_cdkey_filter_by_push_status_claim_status_source_and_query(self) -> None:
+        first_id, _ = self.store.upsert_cdkey_detection(
+            receive_uuid="11111111-1111-1111-1111-111111111111",
+            receive_url="https://cdk.linux.do/receive/11111111-1111-1111-1111-111111111111",
+            topic_id=1,
+            topic_url="https://linux.do/t/topic/1",
+            topic_title="普通 CDKey",
+            source_key="latest",
+            found_in="body",
+            seen_at=_utc(10),
+        )
+        second_id, _ = self.store.upsert_cdkey_detection(
+            receive_uuid="22222222-2222-2222-2222-222222222222",
+            receive_url="https://cdk.linux.do/receive/22222222-2222-2222-2222-222222222222",
+            topic_id=2,
+            topic_url="https://linux.do/t/topic/2",
+            topic_title="失败 CDKey ABC",
+            source_key="latest",
+            found_in="body",
+            seen_at=_utc(11),
+        )
+        third_id, _ = self.store.upsert_cdkey_detection(
+            receive_uuid="33333333-3333-3333-3333-333333333333",
+            receive_url="https://cdk.linux.do/receive/33333333-3333-3333-3333-333333333333",
+            topic_id=3,
+            topic_url="https://linux.do/t/topic/3",
+            topic_title="其他来源 CDKey",
+            source_key="hot",
+            found_in="body",
+            seen_at=_utc(12),
+        )
+        self.store.mark_cdkey_push_failed(second_id, error="push boom")
+        self.store.mark_cdkey_claim_status(
+            second_id,
+            status="claim_failed",
+            attempted_at=_utc(12),
+            result_summary="claim boom",
+        )
+        self.store.mark_cdkey_pushed(first_id, pushed_at=_utc(13))
+        self.store.mark_cdkey_pushed(third_id, pushed_at=_utc(13))
+
+        rows = self.store.list_cdkey_detections(
+            limit=20,
+            push_status="push_failed",
+            claim_status="claim_failed",
+            source_key="latest",
+            query="ABC",
+        )
+
+        self.assertEqual([row["id"] for row in rows], [second_id])
+
+    def test_cdkey_filter_query_matches_receive_uuid_and_url(self) -> None:
+        self.store.upsert_cdkey_detection(
+            receive_uuid="aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+            receive_url="https://cdk.linux.do/receive/aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+            topic_id=1,
+            topic_url="https://linux.do/t/topic/1",
+            topic_title="普通 CDKey",
+            source_key="latest",
+            found_in="body",
+            seen_at=_utc(10),
+        )
+        second_id, _ = self.store.upsert_cdkey_detection(
+            receive_uuid="bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+            receive_url="https://cdk.linux.do/receive/bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+            topic_id=2,
+            topic_url="https://linux.do/t/topic/2",
+            topic_title="另一个 CDKey",
+            source_key="latest",
+            found_in="body",
+            seen_at=_utc(11),
+        )
+
+        by_uuid = self.store.list_cdkey_detections(limit=20, query="bbbbbbbb")
+        by_url = self.store.list_cdkey_detections(limit=20, query="/receive/bbbbbbbb")
+
+        self.assertEqual([row["id"] for row in by_uuid], [second_id])
+        self.assertEqual([row["id"] for row in by_url], [second_id])
+
     def test_mark_push_and_claim_status(self) -> None:
         detection_id, _ = self.store.upsert_cdkey_detection(
             receive_uuid="11111111-2222-3333-4444-555555555555",

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -335,10 +336,17 @@ class CDKeyClaimEventResponse(BaseModel):
     topic_url: Optional[str] = None
 
 
+class CDKeyGateSummaryResponse(BaseModel):
+    decision: str
+    has_live_har: bool
+    auto_claim_default_enabled: bool
+
+
 class CDKeySummaryResponse(BaseModel):
     manual_claim_queue_count: int
     latest_scan_error: Optional[str] = None
     latest_claim_event: Optional[CDKeyClaimEventResponse] = None
+    gate: CDKeyGateSummaryResponse
 
 
 class CDKeyClaimActionResponse(BaseModel):
@@ -550,9 +558,20 @@ def list_cdkey_history(
     user: User = Depends(_read_dep),
     offset: int = Query(0, ge=0),
     limit: int = Query(50, ge=1, le=200),
+    push_status: Optional[str] = None,
+    claim_status: Optional[str] = None,
+    source_key: Optional[str] = None,
+    q: Optional[str] = None,
 ):
     assembly = _get_assembly(request)
-    rows = assembly.store().list_cdkey_detections(limit=limit, offset=offset)
+    rows = assembly.store().list_cdkey_detections(
+        limit=limit,
+        offset=offset,
+        push_status=push_status,
+        claim_status=claim_status,
+        source_key=source_key,
+        query=q,
+    )
     return {"items": rows, "offset": offset, "limit": limit}
 
 
@@ -578,15 +597,23 @@ def list_cdkey_claim_events(
 
 @router.get("/cdkey/summary", response_model=CDKeySummaryResponse)
 def get_cdkey_summary(request: Request, user: User = Depends(_read_dep)):
+    from scripts.check_cdkey_auto_claim_gate import evaluate_gate
+
     assembly = _get_assembly(request)
     store = assembly.store()
     runs = store.list_recent_cdkey_runs(limit=1)
     events = store.list_recent_cdkey_claim_events(limit=1)
     latest_scan_error = runs[0].get("error") if runs else None
+    gate = evaluate_gate(Path(__file__).resolve().parents[2])
     return {
         "manual_claim_queue_count": store.count_cdkey_manual_claim_queue(),
         "latest_scan_error": latest_scan_error,
         "latest_claim_event": events[0] if events else None,
+        "gate": {
+            "decision": gate.get("decision", "no_go"),
+            "has_live_har": bool(gate.get("has_live_har")),
+            "auto_claim_default_enabled": bool(gate.get("auto_claim_default_enabled")),
+        },
     }
 
 

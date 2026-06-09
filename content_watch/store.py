@@ -1056,19 +1056,44 @@ class WatchStore:
             return int(row["id"]), inserted
 
     def list_cdkey_detections(
-        self, *, limit: int = 50, offset: int = 0
+        self,
+        *,
+        limit: int = 50,
+        offset: int = 0,
+        push_status: str | None = None,
+        claim_status: str | None = None,
+        source_key: str | None = None,
+        query: str | None = None,
     ) -> list[dict]:
         if limit <= 0:
             return []
+        where: list[str] = []
+        params: list[object] = []
+        if push_status:
+            where.append("push_status = ?")
+            params.append(str(push_status))
+        if claim_status:
+            where.append("claim_status = ?")
+            params.append(str(claim_status))
+        if source_key:
+            where.append("source_key = ?")
+            params.append(str(source_key))
+        if query:
+            like = f"%{str(query).strip()}%"
+            where.append("(topic_title LIKE ? OR receive_uuid LIKE ? OR receive_url LIKE ?)")
+            params.extend([like, like, like])
+        where_sql = f"WHERE {' AND '.join(where)}" if where else ""
+        params.extend([int(limit), int(offset)])
         with self._lock:
             rows = self._conn.execute(
-                """
+                f"""
                 SELECT *
                   FROM cdkey_detections
+                  {where_sql}
               ORDER BY last_seen_at DESC, id DESC
                  LIMIT ? OFFSET ?
                 """,
-                (int(limit), int(offset)),
+                tuple(params),
             ).fetchall()
         return [dict(row) for row in rows]
 
