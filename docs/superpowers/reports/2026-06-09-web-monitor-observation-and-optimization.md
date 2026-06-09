@@ -146,3 +146,120 @@ Web Admin/watch runtime process needs to be started or investigated deliberately
 This report does not start it because that could trigger live scans,
 notification pushes, or CDKey monitoring actions outside the read-only
 observation scope.
+
+## Authorized Live Watch Start
+
+After operator approval, Web Admin was started locally with the existing
+development profile and `/watch/start` was called once.
+
+Observed live results:
+
+- `/watch/start`: `{"detail":"Watch started"}`.
+- `/watch/status` after the first scan:
+  - `running=true`;
+  - `hits_total=116`;
+  - `pending_count=0`;
+  - `last_error=null`.
+- New keyword run:
+  - `id=78`;
+  - `run_at=2026-06-09T05:21:26.564069+00:00`;
+  - `source_key=latest`;
+  - `fetched_count=30`;
+  - `hit_count=7`;
+  - `notify_count=0`;
+  - `error=null`.
+- New CDKey run:
+  - `id=2`;
+  - `run_at=2026-06-09T05:22:27.319620+00:00`;
+  - `source_key=latest`;
+  - `candidate_count=0`;
+  - `detected_count=0`;
+  - `pushed_count=0`;
+  - `claimed_count=0`;
+  - `error=null`.
+
+The watch service was then stopped deliberately to avoid repeated live external
+requests while the observation findings were analysed.
+
+## Live Findings
+
+The live scan resolved the original stale-runtime observation, but exposed two
+follow-up issues:
+
+1. The collector encountered a Cloudflare challenge and attempted a browser
+   fallback, but the local optional dependency was unavailable:
+   `No module named 'cloakbrowser'`. This opened the circuit breaker for the
+   fallback path. This is an operational dependency/collector-hardening item,
+   not a CDKey auto-claim blocker.
+2. The keyword scan produced 7 rows with `status=pending` and
+   `judge_status=skipped_no_content`. Their evaluation observations had
+   `semantic_status=skipped_no_content` and `disposition=hit`. These rows should
+   not enter the pending push queue because no full content was available for
+   semantic judging.
+
+## Second Optimization Decision
+
+Treat `skipped_no_content` as a non-dispatchable runtime status even when the
+semantic verdict object is fail-open (`approved=True`). This keeps the semantic
+judge resilient to missing content while preventing queue pollution and
+accidental batch pushes.
+
+Implemented safeguards:
+
+1. `watch_runtime/ticks.py` now persists no-content semantic verdicts as
+   `status=skipped`, records evaluation disposition `skipped`, and does not call
+   instant dispatch for those hits.
+2. `content_watch/store.py` now respects the caller-provided hit status on
+   `REFRESH` and `NEW` conflict paths. The default is still `pending`, but
+   explicit semantic skips are no longer overwritten by storage upsert logic.
+3. `content_watch/push.py` now drains historical non-dispatchable semantic
+   rows such as `pending + judge_status=skipped_no_content` and
+   `pending + judge_status=rejected` by marking them `skipped` instead of
+   dispatching them. Only `None`, `approved`, and fail-open judge statuses are
+   eligible for push dispatch.
+4. `content_watch/store.py` base schema now includes the judge metadata columns
+   already required by the migration path, so fresh in-memory/new stores behave
+   consistently with migrated databases.
+5. The 7 local residual rows created by the authorized observation run were
+   repaired from `pending` to `skipped`.
+
+## Final Verification Snapshot
+
+Final read-only status after the fix and local residual repair:
+
+- `observed_at`: `2026-06-09T05:34:32.451611+00:00`.
+- `runtime.process.likely_running`: true.
+- Keyword:
+  - `runs_total`: 78;
+  - `hits_total`: 123;
+  - `pending_count`: 0;
+  - `notified_count`: 84;
+  - `skipped_count`: 39;
+  - `latest_error`: none;
+  - `health.stale`: false;
+  - `health.severity`: `ok`;
+  - `health.warnings`: `[]`.
+- CDKey:
+  - `mode`: `push_only`;
+  - `risk_acknowledged`: false;
+  - `runs_total`: 2;
+  - `detections_total`: 0;
+  - `manual_claim_queue_count`: 0;
+  - `claim_events_total`: 0;
+  - `health.stale`: false;
+  - `health.severity`: `ok`;
+  - `health.warnings`: `[]`.
+
+Regression checks:
+
+- `pytest watch_runtime/tests/test_ticks.py -q -k "skips_no_content_semantic_verdict"`
+- `pytest content_watch/tests/test_push.py -q -k "skipped_no_content_pending"`
+- `pytest content_watch/tests/test_push.py -q -k "rejected_pending"`
+- `pytest content_watch/tests/test_store.py -q -k "refresh_resets_status_to_pending or refresh_preserves_explicit_skipped"`
+- `pytest content_watch/tests/test_push.py content_watch/tests/test_store.py content_watch/tests/test_store_migration.py watch_runtime/tests/test_ticks.py tests/test_watch_monitor_status.py -q`
+- `python3 scripts/check_cdkey_auto_claim_gate.py`
+- `python3 scripts/check_web_monitor.py`
+
+All checks passed. CDKey auto-claim remains a no-go:
+`decision=no_go`, `default_mode=push_only`,
+`risk_acknowledged_default=false`.

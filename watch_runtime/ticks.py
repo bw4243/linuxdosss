@@ -357,8 +357,17 @@ async def run_scan_tick(
                     semantic_verdict = sem_verdicts.get(
                         _semantic_key(enriched_hit.item.topic_id, verdict.rule_hash)
                     )
+                    semantic_status = (
+                        _semantic_status(semantic_verdict)
+                        if semantic_verdict is not None
+                        else None
+                    )
                     semantic_approved = (
-                        semantic_verdict is None or bool(semantic_verdict.approved)
+                        semantic_verdict is None
+                        or (
+                            bool(semantic_verdict.approved)
+                            and semantic_status != "skipped_no_content"
+                        )
                     )
                     hit_status = "pending" if semantic_approved else "skipped"
                     hit_id = store.record_hit(
@@ -369,11 +378,6 @@ async def run_scan_tick(
                         status=hit_status,
                     )
                     try:
-                        semantic_status = (
-                            _semantic_status(semantic_verdict)
-                            if semantic_verdict is not None
-                            else None
-                        )
                         store.record_eval_observation(
                             observation_for_hit(
                                 item=enriched_hit.item,

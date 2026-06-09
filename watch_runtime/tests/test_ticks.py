@@ -278,6 +278,37 @@ def test_run_scan_tick_persists_approved_judge_status_and_dispatches():
     assert push_strategy.dispatched == [1]
 
 
+def test_run_scan_tick_skips_no_content_semantic_verdict_without_dispatching():
+    settings = _settings()
+    rule = _rule()
+    item = _item()
+    store = _Store(rule)
+    push_strategy = _PushStrategy()
+    semantic = _SemanticJudge(
+        SemanticVerdict(
+            approved=True,
+            confidence=1.0,
+            reason="no content; skipped semantic judge",
+        )
+    )
+
+    asyncio.run(
+        run_scan_tick(
+            runtime=_runtime(item, settings, semantic, push_strategy),
+            store=store,  # type: ignore[arg-type]
+            service_provider=lambda: None,
+        )
+    )
+
+    assert store.hit_statuses == ["skipped"]
+    assert store.judge_statuses == [
+        (1, "skipped_no_content", 1.0, "no content; skipped semantic judge")
+    ]
+    assert store.eval_observations[-1].semantic_status == "skipped_no_content"
+    assert store.eval_observations[-1].disposition == "skipped"
+    assert push_strategy.dispatched == []
+
+
 def test_run_scan_tick_persists_fail_open_verdict_status():
     settings = _settings()
     rule = _rule()

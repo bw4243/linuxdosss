@@ -48,6 +48,14 @@ from content_watch.store import WatchStore
 logger = logging.getLogger(__name__)
 
 _BATCH_BODY_CHAR_LIMIT = 1800
+_DISPATCHABLE_JUDGE_STATUSES = {
+    None,
+    "approved",
+    "fail_open_timeout",
+    "fail_open_parse",
+    "fail_open_api_error",
+    "fail_open_unknown",
+}
 PushLogHook = Callable[..., None]
 
 
@@ -205,6 +213,9 @@ class PushStrategy:
         rows = self._store.list_pending_hit_dispatch_rows(limit=limit)
         out: List[_PendingHit] = []
         for hit_id, _hit, item, score, reasons in rows:
+            if getattr(_hit, "judge_status", None) not in _DISPATCHABLE_JUDGE_STATUSES:
+                self._store.mark_hit_skipped(hit_id)
+                continue
             if score <= 0:
                 # Stale hit from before a rule edit reduced its score.
                 # Mark skipped so the batch sweep does not re-pick it.

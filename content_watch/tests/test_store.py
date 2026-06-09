@@ -555,6 +555,37 @@ class TestStoreHits(_StoreCase):
         self.assertEqual(after.status, "pending")
         self.assertEqual(after.last_seen_at, later)
 
+    def test_record_refresh_preserves_explicit_skipped_status(self) -> None:
+        first_seen = _utc(2026, 5, 4, 10, 0)
+        verdict_new = _make_verdict(
+            self.item, self.rule, DedupAction.NEW,
+            first_seen=first_seen, last_seen=first_seen,
+        )
+        hit_id = self.store.record_hit(
+            verdict_new, item_id=self.item_id, score=2.0, reasons=("a",)
+        )
+        self.assertTrue(self.store.mark_hit_notified(hit_id))
+
+        verdict_refresh = _make_verdict(
+            self.item,
+            self.rule,
+            DedupAction.REFRESH,
+            first_seen=first_seen,
+            last_seen=first_seen + timedelta(hours=48),
+        )
+        same_id = self.store.record_hit(
+            verdict_refresh,
+            item_id=self.item_id,
+            score=3.0,
+            reasons=("b",),
+            status="skipped",
+        )
+
+        self.assertEqual(same_id, hit_id)
+        after = self.store.get_hit_by_dedup_key(verdict_refresh.dedup_key)
+        assert after is not None
+        self.assertEqual(after.status, "skipped")
+
     def test_record_suppress_does_not_reset_status(self) -> None:
         first_seen = _utc(2026, 5, 4, 10, 0)
         verdict_new = _make_verdict(

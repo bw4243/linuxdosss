@@ -330,6 +330,52 @@ class TestDispatchPolicyGuards(_PushCase):
         # The hit should have been marked skipped, not left pending.
         self.assertEqual(len(self.store.list_pending_hits()), 0)
 
+    def test_skipped_no_content_pending_hit_is_not_dispatched(self) -> None:
+        """A stale no-content semantic hit should be drained, not pushed."""
+        hit_id = self._seed_hit(
+            _make_item(100, score=8.0, title="no content"),
+            score=8.0,
+        )
+        self.store.set_hit_judge_status(
+            hit_id,
+            status="skipped_no_content",
+            confidence=1.0,
+            reason="no content; skipped semantic judge",
+        )
+
+        outcome = self.strategy.dispatch_pending()
+
+        self.assertEqual(outcome.total_pushed, 0)
+        self.assertEqual(outcome.total_failed, 0)
+        self.assertEqual(self.channel.payloads, [])
+        self.assertEqual(self.store.list_pending_hits(), [])
+        hit_row = self.store.get_hit_by_dedup_key(
+            compute_dedup_key(_make_item(100, score=8.0, title="no content"), self.rule)
+        )
+        self.assertIsNotNone(hit_row)
+        self.assertEqual(hit_row.status, "skipped")
+
+    def test_rejected_pending_hit_is_not_dispatched(self) -> None:
+        """A stale LLM-rejected pending hit should be drained, not pushed."""
+        item = _make_item(101, score=8.0, title="rejected")
+        hit_id = self._seed_hit(item, score=8.0)
+        self.store.set_hit_judge_status(
+            hit_id,
+            status="rejected",
+            confidence=0.2,
+            reason="not relevant",
+        )
+
+        outcome = self.strategy.dispatch_pending()
+
+        self.assertEqual(outcome.total_pushed, 0)
+        self.assertEqual(outcome.total_failed, 0)
+        self.assertEqual(self.channel.payloads, [])
+        self.assertEqual(self.store.list_pending_hits(), [])
+        hit_row = self.store.get_hit_by_dedup_key(compute_dedup_key(item, self.rule))
+        self.assertIsNotNone(hit_row)
+        self.assertEqual(hit_row.status, "skipped")
+
     def test_suppress_verdict_new_row_inserted_as_skipped(self) -> None:
         """A SUPPRESS verdict with no pre-existing row stores as 'skipped',
         not 'pending', so the batch sweep never picks it up."""

@@ -263,7 +263,7 @@ class WatchStore:
             )
 
     def _bootstrap_in_memory(self) -> None:
-        # Mirrors 006/007 migrations. Kept as a single script so an
+        # Mirrors the watch-core migrations. Kept as a single script so an
         # in-memory store has the same shape as on-disk.
         ddl = """
             CREATE TABLE IF NOT EXISTS watch_rules (
@@ -338,6 +338,9 @@ class WatchStore:
               notified_at TEXT,
               score REAL NOT NULL DEFAULT 0.0,
               reasons TEXT NOT NULL DEFAULT '[]',
+              judge_status TEXT,
+              judge_confidence REAL,
+              judge_reason TEXT,
               FOREIGN KEY (item_id) REFERENCES watch_items(id) ON DELETE CASCADE
             );
             CREATE INDEX IF NOT EXISTS idx_watch_hits_status_pending
@@ -1504,9 +1507,12 @@ class WatchStore:
         """Persist a dedup verdict as a (possibly upserted) hit row.
 
         - ``DedupAction.NEW``      → INSERT a fresh row.
-        - ``DedupAction.REFRESH``  → UPDATE last_seen_at + status reset
-                                     to ``pending`` so the next batch
-                                     push can pick it up again.
+        - ``DedupAction.REFRESH``  → UPDATE last_seen_at + caller-provided
+                                     status. The default remains
+                                     ``pending`` so ordinary refreshes can be
+                                     picked up by the next batch push, while
+                                     LLM-rejected refreshes can be persisted as
+                                     ``skipped``.
         - ``DedupAction.SUPPRESS`` → still UPSERT last_seen_at so the
                                      row reflects the latest sighting,
                                      but caller should not push.
@@ -1545,7 +1551,8 @@ class WatchStore:
                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                         ON CONFLICT(dedup_key) DO UPDATE SET
                             last_seen_at=excluded.last_seen_at,
-                            status='pending',
+                            status=excluded.status,
+                            notified_at=excluded.notified_at,
                             score=excluded.score,
                             reasons=excluded.reasons
                         """,
@@ -1563,21 +1570,24 @@ class WatchStore:
                     )
                 else:
                     # REFRESH or SUPPRESS — keep first_seen_at, refresh
-                    # last_seen_at + score + reasons. REFRESH resets
-                    # the status to 'pending' so the batch push picks
-                    # it up; SUPPRESS leaves status alone.
+                    # last_seen_at + score + reasons. REFRESH applies
+                    # the caller-provided status (default: pending);
+                    # SUPPRESS leaves status alone.
                     if verdict.action == DedupAction.REFRESH:
                         conn.execute(
                             """
                             UPDATE watch_hits
                                SET last_seen_at = ?,
-                                   status = 'pending',
+                                   status = ?,
+                                   notified_at = ?,
                                    score = ?,
                                    reasons = ?
                              WHERE dedup_key = ?
                             """,
                             (
                                 _iso(verdict.last_seen_at),
+                                status,
+                                _iso(notified_at) if notified_at else None,
                                 score,
                                 _json_list(reasons),
                                 verdict.dedup_key,
@@ -1682,6 +1692,7 @@ class WatchStore:
                        h.last_seen_at  AS h_last_seen_at,
                        h.status        AS h_status,
                        h.notified_at   AS h_notified_at,
+                       h.judge_status  AS h_judge_status,
                        h.score         AS h_score,
                        h.reasons       AS h_reasons,
                        i.topic_id      AS i_topic_id,
@@ -1710,6 +1721,7 @@ class WatchStore:
                 last_seen_at=_parse_iso_required(row["h_last_seen_at"]),
                 status=row["h_status"],  # type: ignore[arg-type]
                 notified_at=_parse_iso(row["h_notified_at"]),
+                judge_status=row["h_judge_status"],
             )
             item = WatchItem(
                 topic_id=int(row["i_topic_id"]),
@@ -2215,6 +2227,7 @@ class WatchStore:
             last_seen_at=_parse_iso_required(row["last_seen_at"]),
             status=row["status"],  # type: ignore[arg-type]
             notified_at=_parse_iso(row["notified_at"]),
+            judge_status=row["judge_status"],
         )
 
     def list_dedup_state(

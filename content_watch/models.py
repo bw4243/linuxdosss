@@ -179,6 +179,7 @@ class WatchHit:
     last_seen_at: datetime
     status: WatchHitStatus = "pending"
     notified_at: Optional[datetime] = None
+    judge_status: Optional[str] = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.item_id, int) or isinstance(self.item_id, bool):
@@ -207,6 +208,8 @@ class WatchHit:
             raise ValueError(
                 "WatchHit.notified_at must be set when status is 'notified'"
             )
+        if self.judge_status is not None and not isinstance(self.judge_status, str):
+            raise ValueError("WatchHit.judge_status must be a str or None")
 
 
 @dataclass(frozen=True)
