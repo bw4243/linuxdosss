@@ -134,6 +134,40 @@ def test_validate_live_har_rejects_sensitive_headers() -> None:
     assert "sensitive header retained: X-Custom-Access-Token" in result.errors
 
 
+def test_validate_live_har_rejects_non_canonical_target_metadata() -> None:
+    payload = sanitize_cdkey_live_har(_har([_entry(TARGET_URL)]), TARGET_URL)
+    payload["linuxdosss_target_receive_url"] = f"{TARGET_URL}?csrf=secret"
+
+    result = validate_cdkey_live_har(payload)
+
+    assert result.valid is False
+    assert "target receive URL is not canonical" in result.errors
+
+
+def test_validate_live_har_rejects_retained_cookie_arrays() -> None:
+    payload = sanitize_cdkey_live_har(_har([_entry(TARGET_URL)]), TARGET_URL)
+    payload["log"]["entries"][0]["request"]["cookies"] = [{"name": "sid", "value": "secret"}]
+    payload["log"]["entries"][0]["response"]["cookies"] = [
+        {"name": "sid", "value": "secret"}
+    ]
+
+    result = validate_cdkey_live_har(payload)
+
+    assert result.valid is False
+    assert "request cookies retained" in result.errors
+    assert "response cookies retained" in result.errors
+
+
+def test_validate_live_har_rejects_duplicate_target_entries() -> None:
+    payload = sanitize_cdkey_live_har(_har([_entry(TARGET_URL)]), TARGET_URL)
+    payload["log"]["entries"].append(_entry(TARGET_URL))
+
+    result = validate_cdkey_live_har(payload)
+
+    assert result.valid is False
+    assert "expected exactly one retained receive exchange, found 2" in result.errors
+
+
 def test_sensitive_header_set_covers_expected_names() -> None:
     assert "cookie" in SENSITIVE_HEADER_NAMES
     assert "authorization" in SENSITIVE_HEADER_NAMES

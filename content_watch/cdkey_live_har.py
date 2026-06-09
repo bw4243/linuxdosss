@@ -100,14 +100,24 @@ def validate_cdkey_live_har(payload: dict[str, Any]) -> CDKeyLiveHarValidation:
     canonical_target = normalized_target[1] if normalized_target else None
     if canonical_target is None:
         errors.append("invalid target receive URL")
+    elif target_url != canonical_target:
+        errors.append("target receive URL is not canonical")
 
-    for entry in _entries(payload):
+    entries = _entries(payload)
+    if len(entries) != 1:
+        errors.append(f"expected exactly one retained receive exchange, found {len(entries)}")
+
+    for entry in entries:
         canonical_entry_url = _canonical_request_url(entry)
         if canonical_target is None or canonical_entry_url != canonical_target:
             errors.append("retained request is not the target receive URL")
 
         request = entry.get("request", {}) if isinstance(entry, dict) else {}
         response = entry.get("response", {}) if isinstance(entry, dict) else {}
+        if isinstance(request, dict) and request.get("cookies"):
+            errors.append("request cookies retained")
+        if isinstance(response, dict) and response.get("cookies"):
+            errors.append("response cookies retained")
         for header in _headers(request):
             if _is_sensitive_header_name(str(header.get("name", ""))):
                 errors.append(f"sensitive header retained: {header.get('name', '')}")
