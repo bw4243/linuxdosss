@@ -38,10 +38,15 @@ fails instead of creating or migrating a new database.
 Expected top-level sections:
 
 - `database`: database path and `read_only=true`;
+- `observed_at`: timestamp used for health calculations;
+- `schedule`: global scan and batch-push intervals from the Web Admin watch
+  profile;
+- `sources`: source-level intervals from the Web Admin watch sources profile;
 - `keyword`: total watch runs, total hits, pending/notified/skipped counts,
-  latest run, and latest error;
+  latest run, latest error, and health warnings;
 - `cdkey`: settings, detection count, manual claim queue count, CDKey run count,
-  latest CDKey run, latest detection, and latest error.
+  latest CDKey run, latest detection, latest error, cadence, and health
+  warnings.
 
 ## CDKey Cadence
 
@@ -78,7 +83,29 @@ Adding an independent CDKey scheduler is a later design decision.
 4. Check whether `keyword.pending_count` is growing across observations.
 5. Check whether `cdkey.manual_claim_queue_count` is stuck above zero.
 6. Confirm the CDKey cadence note matches the intended operational expectation.
-7. Record any proposed changes as observations, not immediate rule changes.
+7. Review `keyword.health.warnings` and `cdkey.health.warnings`.
+8. Record any proposed changes as observations, not immediate rule changes.
+
+Health warnings:
+
+- `keyword_latest_run_stale`: latest keyword run is older than twice the global
+  scan interval, or older than twice the latest source's explicit interval when
+  that source has a longer configured interval. Check
+  `keyword.health.expected_interval_source` and `keyword.health.basis` before
+  interpreting this as a stopped runtime.
+- `cdkey_latest_run_stale`: latest CDKey run is older than twice the effective
+  CDKey cadence.
+- `cdkey_candidates_without_detection`: latest CDKey scan saw candidate text but
+  no receive URL. This is informational unless it repeats with known CDKey share
+  posts.
+- `latest_run_error`: latest persisted run has an error and should be inspected
+  before changing rules or cadence.
+
+Health basis fields:
+
+- `expected_interval_minutes`: interval used for stale calculation.
+- `expected_interval_source`: `global`, `source`, or `cdkey_cadence`.
+- `basis`: source key used for the calculation, when available.
 
 ## Acceptance Gates
 

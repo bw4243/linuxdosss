@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import subprocess
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -202,6 +204,83 @@ def test_collect_status_handles_missing_cdkey_tables(tmp_path: Path) -> None:
     assert result["cdkey"]["manual_claim_queue_count"] == 0
 
 
+def test_collect_status_reports_cadence_and_stale_health(tmp_path: Path) -> None:
+    db_path = tmp_path / "watch.db"
+    profile_path = tmp_path / "web_admin_watch_profile.json"
+    _seed_db(db_path)
+    profile_path.write_text(
+        json.dumps({
+            "schema_version": 1,
+            "schedule": {
+                "scan_interval_minutes": 9,
+                "batch_push_interval_minutes": 30,
+            },
+        }),
+        encoding="utf-8",
+    )
+
+    result = collect_status(
+        db_path,
+        profile_path=profile_path,
+        observed_at=datetime(2026, 6, 9, 1, 40, 3, tzinfo=timezone.utc),
+    )
+
+    assert result["observed_at"] == "2026-06-09T01:40:03+00:00"
+    assert result["schedule"]["global_scan_interval_minutes"] == 9
+    assert result["keyword"]["health"]["stale"] is True
+    assert result["keyword"]["health"]["age_minutes"] == 38
+    assert result["keyword"]["health"]["expected_interval_minutes"] == 9
+    assert result["keyword"]["health"]["severity"] == "warning"
+    assert "keyword_latest_run_stale" in result["keyword"]["health"]["warnings"]
+    assert result["cdkey"]["cadence"]["global_scan_interval_minutes"] == 9
+    assert result["cdkey"]["cadence"]["effective_min_interval_minutes"] == 9
+    assert result["cdkey"]["cadence"]["bounded_by_global_scan"] is True
+    assert result["cdkey"]["health"]["stale"] is True
+    assert result["cdkey"]["health"]["age_minutes"] == 38
+    assert "cdkey_latest_run_stale" in result["cdkey"]["health"]["warnings"]
+
+
+def test_collect_status_uses_source_interval_for_keyword_stale_health(tmp_path: Path) -> None:
+    db_path = tmp_path / "watch.db"
+    profile_path = tmp_path / "web_admin_watch_profile.json"
+    sources_path = tmp_path / "web_admin_watch_sources.json"
+    _seed_db(db_path)
+    profile_path.write_text(
+        json.dumps({
+            "schema_version": 1,
+            "schedule": {
+                "scan_interval_minutes": 9,
+                "batch_push_interval_minutes": 30,
+            },
+        }),
+        encoding="utf-8",
+    )
+    sources_path.write_text(
+        json.dumps({
+            "schema_version": 2,
+            "sources": [
+                {"raw": "latest", "enabled": True, "interval_minutes": 60},
+            ],
+        }),
+        encoding="utf-8",
+    )
+
+    result = collect_status(
+        db_path,
+        profile_path=profile_path,
+        sources_path=sources_path,
+        observed_at=datetime(2026, 6, 9, 1, 40, 3, tzinfo=timezone.utc),
+    )
+
+    assert result["sources"]["intervals"] == {"latest": 60}
+    assert result["keyword"]["health"]["stale"] is False
+    assert result["keyword"]["health"]["age_minutes"] == 38
+    assert result["keyword"]["health"]["expected_interval_minutes"] == 60
+    assert result["keyword"]["health"]["expected_interval_source"] == "source"
+    assert result["keyword"]["health"]["basis"] == "latest"
+    assert result["keyword"]["health"]["warnings"] == []
+
+
 def test_collect_status_rejects_missing_db(tmp_path: Path) -> None:
     with pytest.raises(FileNotFoundError):
         collect_status(tmp_path / "missing.db")
@@ -216,3 +295,38 @@ def test_main_prints_json(tmp_path: Path, capsys: pytest.CaptureFixture[str]) ->
     payload = json.loads(capsys.readouterr().out)
     assert payload["keyword"]["latest_run"]["fetched_count"] == 30
     assert payload["cdkey"]["settings"]["mode"] == "push_only"
+
+
+def test_script_entrypoint_prints_json_with_local_imports(tmp_path: Path) -> None:
+    db_path = tmp_path / "watch.db"
+    profile_path = tmp_path / "web_admin_watch_profile.json"
+    _seed_db(db_path)
+    profile_path.write_text(
+        json.dumps({
+            "schema_version": 1,
+            "schedule": {
+                "scan_interval_minutes": 9,
+                "batch_push_interval_minutes": 30,
+            },
+        }),
+        encoding="utf-8",
+    )
+    repo_root = Path(__file__).resolve().parents[1]
+
+    result = subprocess.run(
+        [
+            sys.executable,
+            "scripts/watch_monitor_status.py",
+            "--db",
+            str(db_path),
+            "--profile",
+            str(profile_path),
+        ],
+        cwd=repo_root,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+
+    payload = json.loads(result.stdout)
+    assert payload["schedule"]["global_scan_interval_minutes"] == 9

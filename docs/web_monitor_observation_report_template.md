@@ -7,6 +7,9 @@
 - Environment:
 - Database path:
 - Observation window:
+- Observed at:
+- Global scan interval:
+- Source intervals:
 
 ## Snapshot Command
 
@@ -25,6 +28,13 @@ python3 scripts/watch_monitor_status.py --db user_data/web_admin.db
 - Latest source:
 - Latest collector:
 - Latest error:
+- Health severity:
+- Stale:
+- Age minutes:
+- Expected interval:
+- Expected interval source:
+- Health basis:
+- Health warnings:
 
 ## CDKey Monitor
 
@@ -37,10 +47,20 @@ python3 scripts/watch_monitor_status.py --db user_data/web_admin.db
 - Cadence note:
 - Detections total:
 - Manual claim queue count:
+- Claim events total:
 - Runs total:
 - Latest run time:
+- Latest run candidate count:
+- Latest run detected count:
 - Latest detection:
 - Latest error:
+- Health severity:
+- Stale:
+- Age minutes:
+- Expected interval:
+- Expected interval source:
+- Health basis:
+- Health warnings:
 
 ## Cadence Interpretation
 
@@ -64,6 +84,19 @@ Notes:
 - Problems observed:
 - Unknowns:
 - Proposed follow-up:
+
+## Health Warning Interpretation
+
+- `keyword_latest_run_stale`: latest keyword run is older than twice the
+  configured global scan interval. Confirm whether the Web Admin/runtime process
+  is expected to be running before changing rules.
+- `cdkey_latest_run_stale`: latest CDKey run is older than twice the effective
+  CDKey cadence. Confirm runtime state before changing CDKey detection behavior.
+- `cdkey_candidates_without_detection`: the latest CDKey scan found candidate
+  text but no receive URL. Treat this as informational unless it repeats with
+  known CDKey share posts.
+- `latest_run_error`: inspect the latest run error before changing rules or
+  cadence.
 
 ## Decision
 

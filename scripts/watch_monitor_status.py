@@ -12,12 +12,20 @@ import argparse
 import json
 import os
 import sqlite3
+import sys
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Sequence
 from urllib.parse import quote
 
 
+REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
 DEFAULT_DB_PATH = Path(os.getenv("WEB_ADMIN_DB_PATH", "user_data/web_admin.db"))
+DEFAULT_PROFILE_FILENAME = "web_admin_watch_profile.json"
+DEFAULT_SOURCES_FILENAME = "web_admin_watch_sources.json"
 
 
 def _connect_read_only(path: Path) -> sqlite3.Connection:
@@ -69,6 +77,123 @@ def _latest_row(
     )
 
 
+def _resolve_profile_path(db_path: Path, profile_path: str | Path | None) -> Path:
+    if profile_path is not None:
+        return Path(profile_path)
+    env_path = os.getenv("WEB_ADMIN_WATCH_PROFILE_PATH") or os.getenv("WATCH_PROFILE_PATH")
+    if env_path:
+        return Path(env_path)
+    return db_path.parent / DEFAULT_PROFILE_FILENAME
+
+
+def _resolve_sources_path(db_path: Path, sources_path: str | Path | None) -> Path:
+    if sources_path is not None:
+        return Path(sources_path)
+    env_path = os.getenv("WEB_ADMIN_WATCH_SOURCES_PATH") or os.getenv("WATCH_SOURCES_PATH")
+    if env_path:
+        return Path(env_path)
+    return db_path.parent / DEFAULT_SOURCES_FILENAME
+
+
+def _watch_schedule(profile_path: Path) -> dict[str, int]:
+    from content_watch.watch_profile import load_watch_profile
+
+    profile = load_watch_profile(profile_path)
+    return {
+        "global_scan_interval_minutes": int(profile.schedule.scan_interval_minutes),
+        "batch_push_interval_minutes": int(profile.schedule.batch_push_interval_minutes),
+    }
+
+
+def _source_intervals(sources_path: Path) -> dict[str, int]:
+    from watch_runtime.sources_store import load_sources_profile
+
+    profile = load_sources_profile(sources_path)
+    return profile.interval_map() if profile is not None else {}
+
+
+def _parse_datetime(value: Any) -> datetime | None:
+    if value is None:
+        return None
+    try:
+        text = str(value)
+        if text.endswith("Z"):
+            text = f"{text[:-1]}+00:00"
+        parsed = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
+def _run_health(
+    *,
+    latest_run: dict[str, Any] | None,
+    observed_at: datetime,
+    expected_interval_minutes: int,
+    stale_warning: str,
+    basis: str | None = None,
+    expected_interval_source: str = "global",
+) -> dict[str, Any]:
+    warnings: list[str] = []
+    latest_time = _parse_datetime(latest_run.get("run_at") if latest_run else None)
+    age_minutes: int | None = None
+    stale = False
+    if latest_time is None:
+        stale = True
+        warnings.append(stale_warning)
+        warnings.append("latest_run_missing")
+    else:
+        age_seconds = max(0.0, (observed_at - latest_time).total_seconds())
+        age_minutes = int(age_seconds // 60)
+        stale = age_minutes > int(expected_interval_minutes) * 2
+        if stale:
+            warnings.append(stale_warning)
+    if latest_run and latest_run.get("error"):
+        warnings.append("latest_run_error")
+    severity = "ok"
+    if latest_run and latest_run.get("error"):
+        severity = "error"
+    elif stale:
+        severity = "warning"
+    return {
+        "stale": stale,
+        "age_minutes": age_minutes,
+        "expected_interval_minutes": int(expected_interval_minutes),
+        "expected_interval_source": expected_interval_source,
+        "basis": basis,
+        "severity": severity,
+        "warnings": warnings,
+    }
+
+
+def _cdkey_health(
+    *,
+    latest_run: dict[str, Any] | None,
+    observed_at: datetime,
+    expected_interval_minutes: int,
+    basis: str | None = None,
+    expected_interval_source: str = "global",
+) -> dict[str, Any]:
+    health = _run_health(
+        latest_run=latest_run,
+        observed_at=observed_at,
+        expected_interval_minutes=expected_interval_minutes,
+        stale_warning="cdkey_latest_run_stale",
+        basis=basis,
+        expected_interval_source=expected_interval_source,
+    )
+    if latest_run:
+        candidate_count = int(latest_run.get("candidate_count") or 0)
+        detected_count = int(latest_run.get("detected_count") or 0)
+        if candidate_count > 0 and detected_count == 0:
+            health["warnings"].append("cdkey_candidates_without_detection")
+            if health["severity"] == "ok":
+                health["severity"] = "info"
+    return health
+
+
 def _cdkey_settings(conn: sqlite3.Connection) -> dict[str, Any]:
     default = {
         "enabled": False,
@@ -101,8 +226,17 @@ def _cdkey_settings(conn: sqlite3.Connection) -> dict[str, Any]:
     }
 
 
-def collect_status(db_path: str | Path = DEFAULT_DB_PATH) -> dict[str, Any]:
+def collect_status(
+    db_path: str | Path = DEFAULT_DB_PATH,
+    *,
+    profile_path: str | Path | None = None,
+    sources_path: str | Path | None = None,
+    observed_at: datetime | None = None,
+) -> dict[str, Any]:
     path = Path(db_path)
+    observed = (observed_at or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    schedule = _watch_schedule(_resolve_profile_path(path, profile_path))
+    source_intervals = _source_intervals(_resolve_sources_path(path, sources_path))
     with _connect_read_only(path) as conn:
         latest_watch_run = _latest_row(conn, "watch_runs", "run_at DESC, id DESC")
         latest_cdkey_run = _latest_row(conn, "cdkey_runs", "run_at DESC, id DESC")
@@ -116,10 +250,33 @@ def collect_status(db_path: str | Path = DEFAULT_DB_PATH) -> dict[str, Any]:
             "cdkey_claim_events",
             "event_at DESC, id DESC",
         )
+        cdkey_settings = _cdkey_settings(conn)
+        from watch_runtime.cdkey_schedule import describe_cdkey_cadence
+
+        cadence = describe_cdkey_cadence(
+            cdkey_scan_interval_minutes=cdkey_settings.get("scan_interval_minutes", 2),
+            global_scan_interval_minutes=schedule["global_scan_interval_minutes"],
+        )
+        latest_source = (
+            str(latest_watch_run.get("source_key"))
+            if latest_watch_run and latest_watch_run.get("source_key")
+            else None
+        )
+        source_interval = source_intervals.get(latest_source) if latest_source else None
+        keyword_expected_interval = max(
+            schedule["global_scan_interval_minutes"],
+            int(source_interval or 0),
+        )
+        keyword_interval_source = "source" if source_interval else "global"
         return {
+            "observed_at": observed.isoformat(),
             "database": {
                 "path": str(path),
                 "read_only": True,
+            },
+            "schedule": schedule,
+            "sources": {
+                "intervals": source_intervals,
             },
             "keyword": {
                 "runs_total": _count(conn, "watch_runs"),
@@ -139,9 +296,18 @@ def collect_status(db_path: str | Path = DEFAULT_DB_PATH) -> dict[str, Any]:
                 ),
                 "latest_run": latest_watch_run,
                 "latest_error": latest_watch_run.get("error") if latest_watch_run else None,
+                "health": _run_health(
+                    latest_run=latest_watch_run,
+                    observed_at=observed,
+                    expected_interval_minutes=keyword_expected_interval,
+                    stale_warning="keyword_latest_run_stale",
+                    basis=latest_source,
+                    expected_interval_source=keyword_interval_source,
+                ),
             },
             "cdkey": {
-                "settings": _cdkey_settings(conn),
+                "settings": cdkey_settings,
+                "cadence": cadence,
                 "detections_total": _count(conn, "cdkey_detections"),
                 "manual_claim_queue_count": _count(conn, "cdkey_manual_claim_queue"),
                 "claim_events_total": _count(conn, "cdkey_claim_events"),
@@ -150,6 +316,13 @@ def collect_status(db_path: str | Path = DEFAULT_DB_PATH) -> dict[str, Any]:
                 "latest_detection": latest_detection,
                 "latest_claim_event": latest_claim_event,
                 "latest_error": latest_cdkey_run.get("error") if latest_cdkey_run else None,
+                "health": _cdkey_health(
+                    latest_run=latest_cdkey_run,
+                    observed_at=observed,
+                    expected_interval_minutes=int(cadence["effective_min_interval_minutes"]),
+                    basis=latest_cdkey_run.get("source_key") if latest_cdkey_run else None,
+                    expected_interval_source="cdkey_cadence",
+                ),
             },
         }
 
@@ -161,8 +334,18 @@ def main(argv: Sequence[str] | None = None) -> int:
         default=str(DEFAULT_DB_PATH),
         help="Web Admin/watch SQLite DB path",
     )
+    parser.add_argument(
+        "--profile",
+        default=None,
+        help="Web Admin watch profile path; defaults to the database directory",
+    )
+    parser.add_argument(
+        "--sources",
+        default=None,
+        help="Web Admin watch sources path; defaults to the database directory",
+    )
     args = parser.parse_args(argv)
-    payload = collect_status(args.db)
+    payload = collect_status(args.db, profile_path=args.profile, sources_path=args.sources)
     print(json.dumps(payload, ensure_ascii=False, indent=2, default=str))
     return 0
 
