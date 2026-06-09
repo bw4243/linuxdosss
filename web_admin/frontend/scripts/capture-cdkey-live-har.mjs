@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import readline from "node:readline/promises";
 import { stdin as input, stdout as output } from "node:process";
+import { fileURLToPath } from "node:url";
 
 function parseArgs(argv) {
   const result = {};
@@ -26,12 +27,23 @@ if (!args.url || !args.output) {
   process.exit(2);
 }
 
-fs.mkdirSync(path.dirname(args.output), { recursive: true });
+const scriptPath = fileURLToPath(import.meta.url);
+const frontendDir = path.resolve(path.dirname(scriptPath), "..");
+const repoRoot = path.resolve(frontendDir, "..", "..");
+const rawHarRoot = path.resolve(repoRoot, ".evidence", "cdkey", "raw");
+const outputPath = path.resolve(args.output);
+
+if (outputPath !== rawHarRoot && !outputPath.startsWith(`${rawHarRoot}${path.sep}`)) {
+  console.error(`Raw HAR output must be under ${rawHarRoot}`);
+  process.exit(2);
+}
+
+fs.mkdirSync(path.dirname(outputPath), { recursive: true });
 
 const browser = await chromium.launch({ headless: false });
 const context = await browser.newContext({
   recordHar: {
-    path: args.output,
+    path: outputPath,
     mode: "full",
     content: "embed",
   },
@@ -47,4 +59,4 @@ rl.close();
 
 await context.close();
 await browser.close();
-console.log(`HAR saved to ${args.output}`);
+console.log(`HAR saved to ${outputPath}`);

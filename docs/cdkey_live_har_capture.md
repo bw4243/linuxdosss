@@ -4,8 +4,8 @@ This workflow captures live browser evidence for a single CDKey receive URL. It 
 
 ## Safety Boundary
 
-- The browser helper opens one receive URL and records HAR.
-- The operator performs all actions manually.
+- The browser helper opens a blank browser context with HAR recording.
+- The operator manually visits one receive URL.
 - Raw HAR files may contain secrets and must not be committed.
 - Sanitized HAR files must pass validation before they are considered evidence.
 - A passing validator does not approve automatic claiming.
