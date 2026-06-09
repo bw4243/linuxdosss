@@ -36,12 +36,18 @@ def build_operator_events(
     source_key: str | None = None,
     status: str | None = None,
 ) -> list[dict[str, Any]]:
+    gate_settings = _get_cdkey_settings(store)
     events: list[OperatorEvent] = []
     events.extend(_keyword_scan_events(store))
     events.extend(_keyword_push_events(push_log))
     events.extend(_cdkey_scan_events(store))
     events.extend(_cdkey_claim_events(store))
-    events.append(_cdkey_gate_event(repo_root or Path(__file__).resolve().parents[2]))
+    events.append(
+        _cdkey_gate_event(
+            repo_root or Path(__file__).resolve().parents[2],
+            gate_settings,
+        )
+    )
 
     filtered = [
         event
@@ -176,7 +182,7 @@ def _cdkey_claim_events(store: Any) -> Iterable[OperatorEvent]:
                 id=f"cdkey_claim:{event_id}",
                 at=str(row.get("event_at") or ""),
                 kind="cdkey_claim",
-                source_key=None,
+                source_key=row.get("source_key"),
                 status=_claim_status(raw_status),
                 title=f"CDKey claim {event_type}",
                 detail=str(summary or topic_title or raw_status),
@@ -188,21 +194,34 @@ def _cdkey_claim_events(store: Any) -> Iterable[OperatorEvent]:
     return events
 
 
-def _cdkey_gate_event(repo_root: Path) -> OperatorEvent:
+def cdkey_gate_summary(repo_root: Path, settings: dict[str, Any] | None = None) -> dict[str, Any]:
     try:
         from scripts.check_cdkey_auto_claim_gate import evaluate_gate
 
-        gate = evaluate_gate(repo_root)
-        decision = str(gate.get("decision") or "no_go")
-        status = "ok" if decision == "go" else "blocked"
-        detail = (
-            f"decision={decision}, live_har={bool(gate.get('has_live_har'))}, "
-            f"auto_claim_default={bool(gate.get('auto_claim_default_enabled'))}"
-        )
+        gate = evaluate_gate(repo_root, default_settings=settings)
     except Exception as exc:  # noqa: BLE001
-        decision = "no_go"
-        status = "blocked"
-        detail = f"gate evaluation failed: {exc}"
+        return {
+            "decision": "no_go",
+            "has_live_har": False,
+            "auto_claim_default_enabled": False,
+            "error": f"gate evaluation failed: {exc}",
+        }
+    return {
+        "decision": str(gate.get("decision") or "no_go"),
+        "has_live_har": bool(gate.get("has_live_har")),
+        "auto_claim_default_enabled": bool(gate.get("auto_claim_default_enabled")),
+    }
+
+
+def _cdkey_gate_event(repo_root: Path, settings: dict[str, Any] | None) -> OperatorEvent:
+    gate = cdkey_gate_summary(repo_root, settings)
+    decision = str(gate.get("decision") or "no_go")
+    unsafe_default = bool(gate.get("auto_claim_default_enabled"))
+    status = "ok" if decision == "go" and not unsafe_default else "blocked"
+    detail = str(gate.get("error") or (
+        f"decision={decision}, live_har={bool(gate.get('has_live_har'))}, "
+        f"auto_claim_default={unsafe_default}"
+    ))
     return OperatorEvent(
         id="cdkey_gate:current",
         at="1970-01-01T00:00:00+00:00",
@@ -240,7 +259,23 @@ def _claim_status(raw_status: str) -> str:
         return "ok"
     if lowered in {"queued", "claim_pending", "pending"}:
         return "warning"
+    if lowered in {
+        "duplicate_or_already_claimed",
+        "expired_or_unavailable",
+        "already_claimed",
+        "unavailable",
+        "expired",
+    }:
+        return "warning"
     return "unknown"
+
+
+def _get_cdkey_settings(store: Any) -> dict[str, Any] | None:
+    try:
+        settings = store.get_cdkey_settings()
+    except Exception:  # noqa: BLE001
+        return None
+    return settings if isinstance(settings, dict) else None
 
 
 def _coerce_iso(value: Any) -> str:

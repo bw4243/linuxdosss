@@ -1199,7 +1199,8 @@ class WatchStore:
                        d.receive_uuid,
                        d.receive_url,
                        d.topic_title,
-                       d.topic_url
+                       d.topic_url,
+                       d.source_key
                   FROM cdkey_claim_events e
              LEFT JOIN cdkey_detections d ON d.id = e.detection_id
               ORDER BY e.event_at DESC, e.id DESC

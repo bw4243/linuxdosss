@@ -52,11 +52,11 @@ def _default_cdkey_settings(root: Path) -> dict[str, Any]:
             store.close()
 
 
-def evaluate_gate(root: Path) -> dict[str, Any]:
+def evaluate_gate(root: Path, default_settings: dict[str, Any] | None = None) -> dict[str, Any]:
     root = root.resolve()
     fixture_path = root / "content_watch" / "tests" / "fixtures" / "cdkey_claim_receive_get.har.json"
     protocol_doc = root / "docs" / "cdkey_claim_protocol.md"
-    settings = _default_cdkey_settings(root)
+    settings = default_settings if default_settings is not None else _default_cdkey_settings(root)
     has_fixture = fixture_path.exists() and _load_json(fixture_path) is not None
     has_protocol_doc = protocol_doc.exists()
     has_live_har = _has_live_har(root)

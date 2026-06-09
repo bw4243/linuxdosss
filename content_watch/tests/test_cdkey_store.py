@@ -421,6 +421,7 @@ class TestCDKeyClaimEvents(_CDKeyStoreCase):
         self.assertEqual(rows[0]["detection_id"], detection_id)
         self.assertEqual(rows[0]["receive_uuid"], "66666666-2222-3333-4444-555555555555")
         self.assertEqual(rows[0]["topic_title"], "CDKey")
+        self.assertEqual(rows[0]["source_key"], "latest")
         self.assertEqual(rows[0]["status"], "claimed")
         self.assertEqual(rows[0]["summary"], "领取成功")
 

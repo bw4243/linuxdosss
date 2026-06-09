@@ -597,14 +597,14 @@ def list_cdkey_claim_events(
 
 @router.get("/cdkey/summary", response_model=CDKeySummaryResponse)
 def get_cdkey_summary(request: Request, user: User = Depends(_read_dep)):
-    from scripts.check_cdkey_auto_claim_gate import evaluate_gate
+    from web_admin.services.watch_operator import cdkey_gate_summary
 
     assembly = _get_assembly(request)
     store = assembly.store()
     runs = store.list_recent_cdkey_runs(limit=1)
     events = store.list_recent_cdkey_claim_events(limit=1)
     latest_scan_error = runs[0].get("error") if runs else None
-    gate = evaluate_gate(Path(__file__).resolve().parents[2])
+    gate = cdkey_gate_summary(Path(__file__).resolve().parents[2], store.get_cdkey_settings())
     return {
         "manual_claim_queue_count": store.count_cdkey_manual_claim_queue(),
         "latest_scan_error": latest_scan_error,
