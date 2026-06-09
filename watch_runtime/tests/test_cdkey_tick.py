@@ -73,6 +73,21 @@ class _FakeDispatcher:
         return [item], "json", "api"
 
 
+class _ExcerptReceiveUrlDispatcher(_FakeDispatcher):
+    async def fetch_topics(self, source):
+        self.fetch_calls.append(source)
+        item = WatchItem(
+            topic_id=2331323,
+            source_key=source.key,
+            title="普通分享帖",
+            url="https://linux.do/t/topic/2331323",
+            author="alice",
+            created_at=NOW,
+            excerpt=f"领取地址：{URL}",
+        )
+        return [item], "json", "api"
+
+
 class _FakeStore:
     def __init__(self) -> None:
         self.settings = {
@@ -212,6 +227,29 @@ async def test_cdkey_scan_detects_persists_and_pushes():
     assert store.runs[0]["detected_count"] == 1
     assert store.runs[0]["pushed_count"] == 1
     assert store.runs[0]["error"] is None
+
+
+@pytest.mark.asyncio
+async def test_cdkey_scan_detects_receive_url_from_excerpt_without_cdkey_title():
+    store = _FakeStore()
+    notifier = _FakeNotifier()
+    dispatcher = _ExcerptReceiveUrlDispatcher()
+
+    await run_cdkey_scan_tick(
+        runtime=_runtime(dispatcher=dispatcher, notifier=notifier),
+        store=store,
+        now=NOW,
+    )
+
+    assert store.runs[0]["candidate_count"] == 1
+    assert store.runs[0]["detected_count"] == 1
+    assert store.detections[0]["receive_url"] == URL
+    assert store.detections[0]["found_in"] == "excerpt"
+    assert store.pushed == [1]
+    assert len(notifier.payloads) == 1
+    assert notifier.payloads[0].url == URL
+    assert URL in notifier.payloads[0].body
+    assert "https://linux.do/t/topic/2331323" in notifier.payloads[0].body
 
 
 @pytest.mark.asyncio

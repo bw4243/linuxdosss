@@ -286,3 +286,34 @@ Regression checks:
 - `pytest tests/test_check_web_monitor.py tests/test_api_scraper_browser_fallback.py tests/test_watch_monitor_status.py -q`
 - `python3 scripts/check_cdkey_auto_claim_gate.py`
 - `python3 scripts/check_web_monitor.py`
+
+## Follow-Up Task 2: CDKey Receive-Link Regression
+
+Started from
+`docs/superpowers/plans/2026-06-09-web-monitor-next-tasks.md` Task 2.
+
+Change made:
+
+- Added parser regression coverage for a Linux.do topic body containing
+  `https://cdk.linux.do/receive/5efbf0cf-8db9-4e1a-9a93-454d05c33a0e`.
+- Added prefilter regression coverage proving the canonical receive URL itself
+  is enough to mark text as a CDKey candidate.
+- Added parameterized parser regression coverage for title, excerpt, body,
+  reply, HTML href, markdown, query/fragment, and whitespace-after-scheme
+  variants using the real receive UUID shape.
+- Added CDKey scan regression coverage for a topic whose title does not mention
+  CDKey but whose excerpt contains the receive URL. The scan records
+  `candidate_count=1`, `detected_count=1`, `found_in=excerpt`, and pushes the
+  detection in push-only mode. The test also asserts the push payload contains
+  both the receive URL and source topic URL.
+
+No production parser/runtime code change was required; existing behavior already
+covered this receive-link shape; this task locks that behavior with focused
+regression tests.
+
+Regression checks:
+
+- `pytest content_watch/tests/test_cdkey.py -q -k "shared_topic_body_shape or receive_url_without_cdkey_word"`
+- `pytest watch_runtime/tests/test_cdkey_tick.py -q -k "receive_url_from_excerpt"`
+- `pytest content_watch/tests/test_cdkey.py watch_runtime/tests/test_cdkey_tick.py -q`
+- `python3 scripts/check_cdkey_auto_claim_gate.py`

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from content_watch.cdkey import (
     CDKeyDetection,
     FoundIn,
@@ -96,6 +98,45 @@ def test_extract_deduplicates_by_uuid_per_call() -> None:
     detections = extract_cdkey_links(text, found_in="reply")
 
     assert [d.receive_uuid for d in detections] == [UUID, OTHER_UUID]
+
+
+def test_extracts_linux_do_shared_topic_body_shape() -> None:
+    text = (
+        "分享一个 CDKey："
+        "https://cdk.linux.do/receive/5efbf0cf-8db9-4e1a-9a93-454d05c33a0e"
+        "，先到先得"
+    )
+
+    detections = extract_cdkey_links(text, found_in="body")
+
+    assert [d.receive_url for d in detections] == [URL]
+
+
+def test_candidate_prefilter_detects_receive_url_without_cdkey_word() -> None:
+    assert is_cdkey_candidate_text(URL)
+
+
+@pytest.mark.parametrize(
+    ("text", "found_in"),
+    [
+        (f"标题领取 {URL}", "title"),
+        (f"摘要领取 {URL}", "excerpt"),
+        (f"正文领取 {URL}", "body"),
+        (f"回复领取 {URL}", "reply"),
+        (f'<a href="{URL}">领取</a>', "href"),
+        (f"[领取]({URL})", "body"),
+        (f"{URL}?utm=linuxdo#topic", "body"),
+        (f"https:// cdk.linux.do/receive/{UUID}", "body"),
+    ],
+)
+def test_extracts_receive_url_variants_from_expected_locations(
+    text: str,
+    found_in: FoundIn,
+) -> None:
+    detections = extract_cdkey_links(text, found_in=found_in)
+
+    assert [d.receive_url for d in detections] == [URL]
+    assert detections[0].found_in == found_in
 
 
 def test_candidate_text_prefilter() -> None:
