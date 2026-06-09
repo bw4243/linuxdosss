@@ -347,3 +347,29 @@ Regression checks:
 - `(cd web_admin/frontend && npm test -- src/pages/__tests__/CDKeyPage.test.tsx)`
 - `pytest tests/test_watch_monitor_status.py web_admin/tests/test_watch_api.py -q -k "cdkey"`
 - `python3 scripts/check_cdkey_auto_claim_gate.py`
+
+## Follow-Up Task 4: Watch Observe-Once Helper
+
+Started from
+`docs/superpowers/plans/2026-06-09-web-monitor-next-tasks.md` Task 4.
+
+Change made:
+
+- Added `scripts/watch_observe_once.py` with a pure
+  `build_observation_summary(...)` helper for start/stop/final-status
+  reporting.
+- Added an explicit CLI safety gate: without `--confirm-live-watch`, the script
+  exits with code `2` and prints
+  `Refusing to start live watch without --confirm-live-watch`.
+- Added confirmed-run orchestration that calls `/watch/start`, checks
+  `/watch/status`, calls `/watch/stop`, and checks final `/watch/status`.
+  Verification used injected fake requests only; no live watch was started.
+
+This task does not change keyword rules, CDKey detection, push, claim, or
+auto-claim behavior.
+
+Regression checks:
+
+- `pytest tests/test_watch_observe_once.py -q`
+- `python3 scripts/watch_observe_once.py --help`
+- `python3 scripts/check_cdkey_auto_claim_gate.py`
