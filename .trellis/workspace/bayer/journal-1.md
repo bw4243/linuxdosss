@@ -391,3 +391,36 @@ Added explicit-confirm observe-once helper for Web Monitor with TDD tests and sa
 ### Next Steps
 
 - None - task complete
+
+
+## Session 12: CDKey manual claim readiness
+
+**Date**: 2026-06-09
+**Task**: CDKey manual claim readiness
+**Branch**: `cloakBrowser`
+
+### Summary
+
+Added CDKey manual claim readiness fields, UI rendering, runtime-failure fallback, tests, and safety verification.
+
+### Main Changes
+
+(Add details)
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `fe1c6de` | (see git log) |
+
+### Testing
+
+- [OK] (Add test results)
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- None - task complete
