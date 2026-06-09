@@ -349,6 +349,8 @@ class CDKeyHealthResponse(BaseModel):
 
 class CDKeySummaryResponse(BaseModel):
     manual_claim_queue_count: int
+    manual_claim_ready: bool = False
+    manual_claim_blockers: list[str] = Field(default_factory=list)
     detections_total: int = 0
     push_failed_count: int = 0
     claim_failed_count: int = 0
@@ -669,6 +671,18 @@ def get_cdkey_summary(request: Request, user: User = Depends(_read_dep)):
     runs = store.list_recent_cdkey_runs(limit=10)
     events = store.list_recent_cdkey_claim_events(limit=1)
     status_summary = store.cdkey_detection_status_summary()
+    settings = store.get_cdkey_settings()
+    try:
+        runtime = assembly.runtime()
+    except Exception:  # noqa: BLE001
+        runtime = {}
+    executor_available = bool(runtime.get("cdkey_claim_executor"))
+    manual_claim_blockers = []
+    if not bool(settings.get("risk_acknowledged")):
+        manual_claim_blockers.append("risk_acknowledgement_required")
+    if not executor_available:
+        manual_claim_blockers.append("claim_executor_unavailable")
+    manual_claim_ready = not manual_claim_blockers
     latest_scan_error = runs[0].get("error") if runs else None
     candidate_misses = sum(
         1
@@ -686,9 +700,11 @@ def get_cdkey_summary(request: Request, user: User = Depends(_read_dep)):
     if candidate_misses >= 3:
         health["warnings"].append("cdkey_repeated_candidates_without_detection")
         health["severity"] = "warning"
-    gate = cdkey_gate_summary(Path(__file__).resolve().parents[2], store.get_cdkey_settings())
+    gate = cdkey_gate_summary(Path(__file__).resolve().parents[2], settings)
     return {
         "manual_claim_queue_count": store.count_cdkey_manual_claim_queue(),
+        "manual_claim_ready": manual_claim_ready,
+        "manual_claim_blockers": manual_claim_blockers,
         "detections_total": status_summary.get("detections_total", 0),
         "push_failed_count": status_summary.get("push_failed", 0),
         "claim_failed_count": status_summary.get("claim_failed", 0),

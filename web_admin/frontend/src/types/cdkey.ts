@@ -83,6 +83,8 @@ export interface CDKeyHealthSummary {
 
 export interface CDKeySummary {
   manual_claim_queue_count: number;
+  manual_claim_ready: boolean;
+  manual_claim_blockers: string[];
   detections_total: number;
   push_failed_count: number;
   claim_failed_count: number;

@@ -1,0 +1,4 @@
+{"file": ".trellis/spec/backend/index.md", "reason": "Backend API response conventions for watch summary changes"}
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "Backend test and quality expectations"}
+{"file": ".trellis/spec/frontend/index.md", "reason": "Frontend API/type/rendering conventions"}
+{"file": ".trellis/spec/frontend/api-client.md", "reason": "Frontend API client usage for CDKey page"}

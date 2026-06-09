@@ -85,6 +85,8 @@ describe('CDKeyPage', () => {
       if (url === '/watch/cdkey/summary') {
         return Promise.resolve({
           manual_claim_queue_count: 1,
+          manual_claim_ready: false,
+          manual_claim_blockers: ['risk_acknowledgement_required'],
           detections_total: 4,
           push_failed_count: 2,
           claim_failed_count: 1,
@@ -193,6 +195,8 @@ describe('CDKeyPage', () => {
     expect(screen.getByText(/实际最短约 10 分钟/)).toBeInTheDocument();
     expect(screen.getByText('待处理领取')).toBeInTheDocument();
     expect(screen.getByText('1 个')).toBeInTheDocument();
+    expect(screen.getByText('手动受阻')).toBeInTheDocument();
+    expect(screen.getByText('风险确认未完成')).toBeInTheDocument();
     expect(screen.getAllByText('推送失败').length).toBeGreaterThan(0);
     expect(screen.getAllByText('领取失败').length).toBeGreaterThan(0);
     expect(screen.getByText('风控阻断')).toBeInTheDocument();
@@ -309,6 +313,8 @@ describe('CDKeyPage', () => {
       if (url === '/watch/cdkey/summary') {
         return Promise.resolve({
           manual_claim_queue_count: 0,
+          manual_claim_ready: true,
+          manual_claim_blockers: [],
           detections_total: 1,
           push_failed_count: 0,
           claim_failed_count: 0,
@@ -364,6 +370,7 @@ describe('CDKeyPage', () => {
     renderPage();
 
     expect(await screen.findByLabelText('失败冷却（分钟）')).toBeInTheDocument();
+    expect(screen.getByText('手动就绪')).toBeInTheDocument();
     expect(screen.getAllByText('已领取').length).toBeGreaterThan(0);
     expect(screen.queryByRole('button', { name: '领取' })).not.toBeInTheDocument();
   });
@@ -409,6 +416,8 @@ describe('CDKeyPage', () => {
       if (url === '/watch/cdkey/summary') {
         return Promise.resolve({
           manual_claim_queue_count: 0,
+          manual_claim_ready: false,
+          manual_claim_blockers: ['claim_executor_unavailable'],
           detections_total: 0,
           push_failed_count: 0,
           claim_failed_count: 0,
@@ -444,5 +453,6 @@ describe('CDKeyPage', () => {
 
     expect(await screen.findByText('最近领取')).toBeInTheDocument();
     expect(screen.getByText('1 次')).toBeInTheDocument();
+    expect(screen.getByText('领取执行器不可用')).toBeInTheDocument();
   });
 });

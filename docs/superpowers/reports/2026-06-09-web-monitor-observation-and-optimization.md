@@ -373,3 +373,33 @@ Regression checks:
 - `pytest tests/test_watch_observe_once.py -q`
 - `python3 scripts/watch_observe_once.py --help`
 - `python3 scripts/check_cdkey_auto_claim_gate.py`
+
+## Follow-Up Task 5: CDKey Manual-Claim Readiness
+
+Started from
+`docs/superpowers/plans/2026-06-09-web-monitor-next-tasks.md` Task 5.
+
+Change made:
+
+- `/watch/cdkey/summary` now returns `manual_claim_ready` and
+  `manual_claim_blockers`.
+- Manual claim readiness is true only when `risk_acknowledged=true` and a
+  `cdkey_claim_executor` exists in the watch runtime.
+- If runtime construction fails while reading the summary, readiness degrades
+  to blocked with `claim_executor_unavailable` instead of failing the whole
+  summary response.
+- The CDKey page now renders an independent manual-claim readiness row. When
+  blocked, it shows the blocker reason, such as `风险确认未完成`.
+
+This only improves operator visibility for the push-only/manual workflow. It
+does not enqueue claims, execute claims, enable auto-claim, or change CDKey
+detection and push behavior.
+
+Regression checks:
+
+- `pytest web_admin/tests/test_watch_api.py -q -k "manual_claim"`
+- `pytest web_admin/tests/test_watch_api.py -q -k "cdkey_summary or cdkey"`
+- `pytest content_watch/tests/test_cdkey_claim.py -q`
+- `(cd web_admin/frontend && npm test -- src/pages/__tests__/CDKeyPage.test.tsx)`
+- `python3 scripts/check_cdkey_auto_claim_gate.py`
+- `python3 scripts/check_web_monitor.py`

@@ -1513,6 +1513,112 @@ class TestCDKeyAPI:
         assert resp.json()["claim_failed_count"] == 1
         assert resp.json()["risk_blocked_count"] == 3
 
+    def test_get_cdkey_summary_reports_manual_claim_not_ready_without_risk_ack(
+        self,
+        client,
+        viewer_token,
+        mock_assembly,
+    ):
+        store = mock_assembly.store.return_value
+        store.count_cdkey_manual_claim_queue.return_value = 0
+        store.cdkey_detection_status_summary.return_value = {
+            "detections_total": 0,
+            "push_failed": 0,
+            "claim_failed": 0,
+            "risk_blocked": 0,
+        }
+        store.list_recent_cdkey_runs.return_value = []
+        store.list_recent_cdkey_claim_events.return_value = []
+        store.get_cdkey_settings.return_value = {"risk_acknowledged": False}
+        mock_assembly.runtime.return_value = {"cdkey_claim_executor": MagicMock()}
+
+        resp = client.get("/watch/cdkey/summary", headers=_auth(viewer_token))
+
+        assert resp.status_code == 200
+        assert resp.json()["manual_claim_ready"] is False
+        assert resp.json()["manual_claim_blockers"] == [
+            "risk_acknowledgement_required"
+        ]
+
+    def test_get_cdkey_summary_reports_manual_claim_not_ready_without_executor(
+        self,
+        client,
+        viewer_token,
+        mock_assembly,
+    ):
+        store = mock_assembly.store.return_value
+        store.count_cdkey_manual_claim_queue.return_value = 0
+        store.cdkey_detection_status_summary.return_value = {
+            "detections_total": 0,
+            "push_failed": 0,
+            "claim_failed": 0,
+            "risk_blocked": 0,
+        }
+        store.list_recent_cdkey_runs.return_value = []
+        store.list_recent_cdkey_claim_events.return_value = []
+        store.get_cdkey_settings.return_value = {"risk_acknowledged": True}
+        mock_assembly.runtime.return_value = {}
+
+        resp = client.get("/watch/cdkey/summary", headers=_auth(viewer_token))
+
+        assert resp.status_code == 200
+        assert resp.json()["manual_claim_ready"] is False
+        assert resp.json()["manual_claim_blockers"] == [
+            "claim_executor_unavailable"
+        ]
+
+    def test_get_cdkey_summary_reports_manual_claim_blocked_when_runtime_fails(
+        self,
+        client,
+        viewer_token,
+        mock_assembly,
+    ):
+        store = mock_assembly.store.return_value
+        store.count_cdkey_manual_claim_queue.return_value = 0
+        store.cdkey_detection_status_summary.return_value = {
+            "detections_total": 0,
+            "push_failed": 0,
+            "claim_failed": 0,
+            "risk_blocked": 0,
+        }
+        store.list_recent_cdkey_runs.return_value = []
+        store.list_recent_cdkey_claim_events.return_value = []
+        store.get_cdkey_settings.return_value = {"risk_acknowledged": True}
+        mock_assembly.runtime.side_effect = RuntimeError("runtime boom")
+
+        resp = client.get("/watch/cdkey/summary", headers=_auth(viewer_token))
+
+        assert resp.status_code == 200
+        assert resp.json()["manual_claim_ready"] is False
+        assert resp.json()["manual_claim_blockers"] == [
+            "claim_executor_unavailable"
+        ]
+
+    def test_get_cdkey_summary_reports_manual_claim_ready(
+        self,
+        client,
+        viewer_token,
+        mock_assembly,
+    ):
+        store = mock_assembly.store.return_value
+        store.count_cdkey_manual_claim_queue.return_value = 0
+        store.cdkey_detection_status_summary.return_value = {
+            "detections_total": 0,
+            "push_failed": 0,
+            "claim_failed": 0,
+            "risk_blocked": 0,
+        }
+        store.list_recent_cdkey_runs.return_value = []
+        store.list_recent_cdkey_claim_events.return_value = []
+        store.get_cdkey_settings.return_value = {"risk_acknowledged": True}
+        mock_assembly.runtime.return_value = {"cdkey_claim_executor": MagicMock()}
+
+        resp = client.get("/watch/cdkey/summary", headers=_auth(viewer_token))
+
+        assert resp.status_code == 200
+        assert resp.json()["manual_claim_ready"] is True
+        assert resp.json()["manual_claim_blockers"] == []
+
     def test_get_cdkey_summary_reports_latest_candidate_miss_as_info(
         self,
         client,

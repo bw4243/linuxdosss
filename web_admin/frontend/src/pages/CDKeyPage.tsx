@@ -60,6 +60,18 @@ function gateLabel(decision: CDKeySummary['gate']['decision']): string {
   return decision === 'go' ? 'GO' : 'NO-GO';
 }
 
+function manualClaimReadinessLabel(summary: CDKeySummary): string {
+  return summary.manual_claim_ready ? '手动就绪' : '手动受阻';
+}
+
+function manualClaimBlockerLabel(value: string): string {
+  const labels: Record<string, string> = {
+    risk_acknowledgement_required: '风险确认未完成',
+    claim_executor_unavailable: '领取执行器不可用',
+  };
+  return labels[value] || value;
+}
+
 function eventStatusLabel(value: OperatorEvent['status']): string {
   const labels: Record<OperatorEvent['status'], string> = {
     ok: '正常',
@@ -210,6 +222,7 @@ export function CDKeyPage() {
   }
 
   const recentClaimed = runs.reduce((total, run) => total + run.claimed_count, 0);
+  const manualClaimBlockers = summary.manual_claim_blockers || [];
 
   return (
     <div className="page">
@@ -265,6 +278,20 @@ export function CDKeyPage() {
           <div className="status-detail__row">
             <span className="status-detail__label">待处理领取</span>
             <span>{summary.manual_claim_queue_count} 个</span>
+          </div>
+          <div className="status-detail__row">
+            <span className="status-detail__label">手动领取</span>
+            <span>
+              <span className={`status-badge ${summary.manual_claim_ready ? 'status-badge--running' : 'status-badge--error'}`}>
+                {manualClaimReadinessLabel(summary)}
+              </span>
+              {!summary.manual_claim_ready && manualClaimBlockers.length > 0 && (
+                <>
+                  <span> / </span>
+                  <span>{manualClaimBlockers.map(manualClaimBlockerLabel).join('、')}</span>
+                </>
+              )}
+            </span>
           </div>
           <div className="status-detail__row">
             <span className="status-detail__label">推送失败</span>
