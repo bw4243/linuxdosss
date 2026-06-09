@@ -86,6 +86,11 @@ describe('CDKeyPage', () => {
         return Promise.resolve({
           manual_claim_queue_count: 1,
           latest_scan_error: 'scan boom',
+          gate: {
+            decision: 'no_go',
+            has_live_har: false,
+            auto_claim_default_enabled: false,
+          },
           latest_claim_event: {
             id: 1,
             event_at: '2026-06-09T01:10:00+00:00',
@@ -116,6 +121,42 @@ describe('CDKeyPage', () => {
           topic_url: 'https://linux.do/t/1',
         }]);
       }
+      if (url.startsWith('/watch/operator/events')) {
+        return Promise.resolve({
+          items: [
+            {
+              id: 'cdkey_scan:2026-06-09T08:01:00+00:00:latest',
+              at: '2026-06-09T08:01:00+00:00',
+              kind: 'cdkey_scan',
+              source_key: 'latest',
+              status: 'ok',
+              title: 'CDKey scan latest',
+              detail: 'detected=1',
+              target_type: 'cdkey_run',
+              target_id: 'cdkey::latest',
+              url: null,
+            },
+          ],
+        });
+      }
+      if (url === '/watch/operator/keyword-feedback-summary') {
+        return Promise.resolve({
+          good: 2,
+          bad: 1,
+          unreviewed: 1,
+          unreviewed_hits: [
+            {
+              id: 9,
+              rule_name: 'linuxdo-cdkey',
+              topic_id: 2331323,
+              source_key: 'latest',
+              title: '待反馈命中',
+              last_seen_at: '2026-06-09T08:00:00+00:00',
+              judge_status: 'approved',
+            },
+          ],
+        });
+      }
       return Promise.reject(new Error(`unexpected ${url}`));
     });
   });
@@ -126,7 +167,7 @@ describe('CDKeyPage', () => {
     expect((await screen.findAllByText('分享 CDKey')).length).toBeGreaterThan(0);
     expect(screen.getByRole('heading', { name: 'CDKey 监控' })).toBeInTheDocument();
     expect(screen.getAllByText('只推送').length).toBeGreaterThan(0);
-    expect(screen.getByText('已推送')).toBeInTheDocument();
+    expect(screen.getAllByText('已推送').length).toBeGreaterThan(0);
     expect(screen.getByText('我理解自动领取会产生站点侧动作')).toBeInTheDocument();
     expect(screen.getByText(/实际最短约 10 分钟/)).toBeInTheDocument();
     expect(screen.getByText('待处理领取')).toBeInTheDocument();
@@ -135,6 +176,30 @@ describe('CDKeyPage', () => {
     expect(screen.getByText('最近扫描')).toBeInTheDocument();
     expect(screen.getAllByText('最近领取事件').length).toBeGreaterThan(0);
     expect(screen.getByText('领取成功')).toBeInTheDocument();
+  });
+
+  it('renders operator events, gate status, and keyword feedback summary', async () => {
+    renderPage();
+
+    expect(await screen.findByText('运行事件')).toBeInTheDocument();
+    expect(screen.getByText('CDKey gate')).toBeInTheDocument();
+    expect(screen.getByText('关键字反馈')).toBeInTheDocument();
+    expect(screen.getAllByText('待反馈命中').length).toBeGreaterThan(0);
+    expect(screen.getByText('CDKey scan latest')).toBeInTheDocument();
+  });
+
+  it('applies cdkey history filters through query parameters', async () => {
+    renderPage();
+
+    expect((await screen.findAllByText('分享 CDKey')).length).toBeGreaterThan(0);
+    await userEvent.selectOptions(screen.getByLabelText('推送状态'), 'push_failed');
+    await userEvent.type(screen.getByLabelText('搜索 CDKey'), 'abc');
+    await userEvent.click(screen.getByRole('button', { name: '应用筛选' }));
+
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith(
+      expect.stringContaining('push_status=push_failed'),
+    ));
+    expect(api.get).toHaveBeenCalledWith(expect.stringContaining('q=abc'));
   });
 
   it('saves edited settings', async () => {
@@ -204,10 +269,21 @@ describe('CDKeyPage', () => {
           manual_claim_queue_count: 0,
           latest_scan_error: null,
           latest_claim_event: null,
+          gate: {
+            decision: 'no_go',
+            has_live_har: false,
+            auto_claim_default_enabled: false,
+          },
         });
       }
       if (url === '/watch/cdkey/claim-events') {
         return Promise.resolve([]);
+      }
+      if (url.startsWith('/watch/operator/events')) {
+        return Promise.resolve({ items: [] });
+      }
+      if (url === '/watch/operator/keyword-feedback-summary') {
+        return Promise.resolve({ good: 0, bad: 0, unreviewed: 0, unreviewed_hits: [] });
       }
       return Promise.resolve({
         items: [{
@@ -236,7 +312,7 @@ describe('CDKeyPage', () => {
     renderPage();
 
     expect(await screen.findByLabelText('失败冷却（分钟）')).toBeInTheDocument();
-    expect(screen.getByText('已领取')).toBeInTheDocument();
+    expect(screen.getAllByText('已领取').length).toBeGreaterThan(0);
     expect(screen.queryByRole('button', { name: '领取' })).not.toBeInTheDocument();
   });
 
@@ -283,10 +359,21 @@ describe('CDKeyPage', () => {
           manual_claim_queue_count: 0,
           latest_scan_error: null,
           latest_claim_event: null,
+          gate: {
+            decision: 'no_go',
+            has_live_har: false,
+            auto_claim_default_enabled: false,
+          },
         });
       }
       if (url === '/watch/cdkey/claim-events') {
         return Promise.resolve([]);
+      }
+      if (url.startsWith('/watch/operator/events')) {
+        return Promise.resolve({ items: [] });
+      }
+      if (url === '/watch/operator/keyword-feedback-summary') {
+        return Promise.resolve({ good: 0, bad: 0, unreviewed: 0, unreviewed_hits: [] });
       }
       return Promise.reject(new Error(`unexpected ${url}`));
     });

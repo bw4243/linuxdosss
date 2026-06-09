@@ -70,8 +70,47 @@ export interface CDKeyClaimEvent {
   topic_url: string | null;
 }
 
+export interface CDKeyGateSummary {
+  decision: 'go' | 'no_go';
+  has_live_har: boolean;
+  auto_claim_default_enabled: boolean;
+}
+
 export interface CDKeySummary {
   manual_claim_queue_count: number;
   latest_scan_error: string | null;
   latest_claim_event: CDKeyClaimEvent | null;
+  gate: CDKeyGateSummary;
+}
+
+export interface OperatorEvent {
+  id: string;
+  at: string;
+  kind: string;
+  source_key: string | null;
+  status: 'ok' | 'warning' | 'error' | 'blocked' | 'unknown';
+  title: string;
+  detail: string;
+  target_type: string;
+  target_id: number | string | null;
+  url: string | null;
+}
+
+export interface OperatorEventsResponse {
+  items: OperatorEvent[];
+}
+
+export interface KeywordFeedbackSummary {
+  good: number;
+  bad: number;
+  unreviewed: number;
+  unreviewed_hits: Array<{
+    id: number;
+    rule_name: string;
+    topic_id: number;
+    source_key: string;
+    title: string;
+    last_seen_at: string;
+    judge_status: string | null;
+  }>;
 }

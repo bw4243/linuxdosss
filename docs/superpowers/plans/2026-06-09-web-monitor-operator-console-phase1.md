@@ -422,7 +422,7 @@ git commit -m "feat(watch): add keyword feedback summary"
 - Modify: `web_admin/frontend/src/pages/CDKeyPage.tsx`
 - Modify: `web_admin/frontend/src/pages/__tests__/CDKeyPage.test.tsx`
 
-- [ ] **Step 1: Write failing frontend tests**
+- [x] **Step 1: Write failing frontend tests**
 
 Update `web_admin/frontend/src/pages/__tests__/CDKeyPage.test.tsx` mock API responses for:
 
@@ -449,7 +449,7 @@ expect(api.get).toHaveBeenCalledWith(expect.stringContaining('push_status=push_f
 expect(api.get).toHaveBeenCalledWith(expect.stringContaining('q=abc'));
 ```
 
-- [ ] **Step 2: Run RED**
+- [x] **Step 2: Run RED**
 
 Run:
 
@@ -459,7 +459,7 @@ Run:
 
 Expected: fails because new UI text and API calls do not exist.
 
-- [ ] **Step 3: Add frontend types**
+- [x] **Step 3: Add frontend types**
 
 In `web_admin/frontend/src/types/cdkey.ts`, add:
 
@@ -505,7 +505,7 @@ export interface KeywordFeedbackSummary {
 
 Extend `CDKeySummary` with `gate: CDKeyGateSummary`.
 
-- [ ] **Step 4: Implement CDKeyPage UI**
+- [x] **Step 4: Implement CDKeyPage UI**
 
 Update `CDKeyPage.tsx` to:
 
@@ -518,7 +518,7 @@ Update `CDKeyPage.tsx` to:
 
 Do not add inline feedback buttons in Phase 1.
 
-- [ ] **Step 5: Run GREEN**
+- [x] **Step 5: Run GREEN**
 
 Run:
 
@@ -528,7 +528,7 @@ Run:
 
 Expected: tests pass.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add web_admin/frontend/src/types/cdkey.ts web_admin/frontend/src/pages/CDKeyPage.tsx web_admin/frontend/src/pages/__tests__/CDKeyPage.test.tsx

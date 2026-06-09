@@ -10,7 +10,17 @@ import type {
   CDKeyRun,
   CDKeySettings,
   CDKeySummary,
+  KeywordFeedbackSummary,
+  OperatorEvent,
+  OperatorEventsResponse,
 } from '../types/cdkey';
+
+interface CDKeyHistoryFilters {
+  push_status: string;
+  claim_status: string;
+  source_key: string;
+  q: string;
+}
 
 function formatTime(value: string | null | undefined): string {
   if (!value) return '--';
@@ -40,6 +50,30 @@ function statusLabel(value: string | null | undefined): string {
   return labels[value] || value;
 }
 
+function gateLabel(decision: CDKeySummary['gate']['decision']): string {
+  return decision === 'go' ? 'GO' : 'NO-GO';
+}
+
+function eventStatusLabel(value: OperatorEvent['status']): string {
+  const labels: Record<OperatorEvent['status'], string> = {
+    ok: '正常',
+    warning: '注意',
+    error: '错误',
+    blocked: '已阻断',
+    unknown: '未知',
+  };
+  return labels[value] || value;
+}
+
+function buildHistoryUrl(filters: CDKeyHistoryFilters): string {
+  const params = new URLSearchParams({ limit: '50' });
+  if (filters.push_status) params.set('push_status', filters.push_status);
+  if (filters.claim_status) params.set('claim_status', filters.claim_status);
+  if (filters.source_key.trim()) params.set('source_key', filters.source_key.trim());
+  if (filters.q.trim()) params.set('q', filters.q.trim());
+  return `/watch/cdkey/history?${params.toString()}`;
+}
+
 export function CDKeyPage() {
   const { user } = useAuth();
   const { showToast } = useToast();
@@ -50,24 +84,50 @@ export function CDKeyPage() {
   const [history, setHistory] = useState<CDKeyDetection[]>([]);
   const [runs, setRuns] = useState<CDKeyRun[]>([]);
   const [claimEvents, setClaimEvents] = useState<CDKeyClaimEvent[]>([]);
+  const [operatorEvents, setOperatorEvents] = useState<OperatorEvent[]>([]);
+  const [keywordSummary, setKeywordSummary] = useState<KeywordFeedbackSummary | null>(null);
+  const [filters, setFilters] = useState<CDKeyHistoryFilters>({
+    push_status: '',
+    claim_status: '',
+    source_key: '',
+    q: '',
+  });
+  const [appliedFilters, setAppliedFilters] = useState<CDKeyHistoryFilters>({
+    push_status: '',
+    claim_status: '',
+    source_key: '',
+    q: '',
+  });
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [settingsResp, historyResp, runsResp, summaryResp, claimEventsResp] = await Promise.all([
+      const [
+        settingsResp,
+        historyResp,
+        runsResp,
+        summaryResp,
+        claimEventsResp,
+        operatorEventsResp,
+        keywordSummaryResp,
+      ] = await Promise.all([
         api.get<CDKeySettings>('/watch/cdkey/settings'),
-        api.get<CDKeyHistoryResponse>('/watch/cdkey/history?limit=50'),
+        api.get<CDKeyHistoryResponse>(buildHistoryUrl(appliedFilters)),
         api.get<CDKeyRun[]>('/watch/cdkey/runs'),
         api.get<CDKeySummary>('/watch/cdkey/summary'),
         api.get<CDKeyClaimEvent[]>('/watch/cdkey/claim-events'),
+        api.get<OperatorEventsResponse>('/watch/operator/events?limit=30'),
+        api.get<KeywordFeedbackSummary>('/watch/operator/keyword-feedback-summary'),
       ]);
       setSettings(settingsResp);
       setHistory(historyResp.items);
       setRuns(runsResp);
       setSummary(summaryResp);
       setClaimEvents(claimEventsResp);
+      setOperatorEvents(operatorEventsResp.items);
+      setKeywordSummary(keywordSummaryResp);
     } catch (err) {
       showToast('error', '加载 CDKey 监控失败', {
         detail: err instanceof ApiRequestError ? err.detail : undefined,
@@ -76,7 +136,7 @@ export function CDKeyPage() {
     } finally {
       setLoading(false);
     }
-  }, [showToast]);
+  }, [appliedFilters, showToast]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -105,7 +165,11 @@ export function CDKeyPage() {
     }
   };
 
-  if (loading || !settings || !summary) {
+  const applyFilters = () => {
+    setAppliedFilters({ ...filters });
+  };
+
+  if (loading || !settings || !summary || !keywordSummary) {
     return (
       <div className="page">
         <h1>CDKey 监控</h1>
@@ -177,6 +241,97 @@ export function CDKeyPage() {
                 : '--'}
             </span>
           </div>
+          <div className="status-detail__row">
+            <span className="status-detail__label">CDKey gate</span>
+            <span>
+              {gateLabel(summary.gate.decision)}
+              {summary.gate.has_live_har ? ' / live HAR 已验证' : ' / live HAR 未验证'}
+            </span>
+          </div>
+        </div>
+      </div>
+
+      <div className="section">
+        <h2>运行事件</h2>
+        <div className="table-wrapper">
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th>时间</th>
+                <th>类型</th>
+                <th>来源</th>
+                <th>状态</th>
+                <th>标题</th>
+                <th>详情</th>
+              </tr>
+            </thead>
+            <tbody>
+              {operatorEvents.map((event) => (
+                <tr key={event.id}>
+                  <td className="td-nowrap">{formatTime(event.at)}</td>
+                  <td>{event.kind}</td>
+                  <td>{event.source_key || '--'}</td>
+                  <td>{eventStatusLabel(event.status)}</td>
+                  <td>
+                    {event.url ? (
+                      <a href={event.url} target="_blank" rel="noreferrer">
+                        {event.title}
+                      </a>
+                    ) : event.title}
+                  </td>
+                  <td>{event.detail || '--'}</td>
+                </tr>
+              ))}
+              {operatorEvents.length === 0 && (
+                <tr><td colSpan={6} className="td-muted">暂无运行事件</td></tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div className="section">
+        <h2>关键字反馈</h2>
+        <div className="status-detail" style={{ marginBottom: '1rem' }}>
+          <div className="status-detail__row">
+            <span className="status-detail__label">有效反馈</span>
+            <span>{keywordSummary.good} 条</span>
+          </div>
+          <div className="status-detail__row">
+            <span className="status-detail__label">误报反馈</span>
+            <span>{keywordSummary.bad} 条</span>
+          </div>
+          <div className="status-detail__row">
+            <span className="status-detail__label">待反馈命中</span>
+            <span>{keywordSummary.unreviewed} 条</span>
+          </div>
+        </div>
+        <div className="table-wrapper">
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th>时间</th>
+                <th>规则</th>
+                <th>来源</th>
+                <th>命中</th>
+                <th>判定</th>
+              </tr>
+            </thead>
+            <tbody>
+              {keywordSummary.unreviewed_hits.map((hit) => (
+                <tr key={hit.id}>
+                  <td className="td-nowrap">{formatTime(hit.last_seen_at)}</td>
+                  <td>{hit.rule_name}</td>
+                  <td>{hit.source_key}</td>
+                  <td><a href={`/hits/${hit.id}`}>{hit.title}</a></td>
+                  <td>{hit.judge_status || '--'}</td>
+                </tr>
+              ))}
+              {keywordSummary.unreviewed_hits.length === 0 && (
+                <tr><td colSpan={5} className="td-muted">暂无待反馈命中</td></tr>
+              )}
+            </tbody>
+          </table>
         </div>
       </div>
 
@@ -376,6 +531,69 @@ export function CDKeyPage() {
 
       <div className="section">
         <h2>历史</h2>
+        <div className="form-grid" style={{ marginBottom: '1rem' }}>
+          <div className="form-group">
+            <label className="form-label" htmlFor="cdkey-filter-push-status">推送状态</label>
+            <select
+              id="cdkey-filter-push-status"
+              className="form-input"
+              value={filters.push_status}
+              onChange={(e) => setFilters((prev) => ({ ...prev, push_status: e.target.value }))}
+            >
+              <option value="">全部</option>
+              <option value="pending">待推送</option>
+              <option value="pushed">已推送</option>
+              <option value="push_failed">推送失败</option>
+            </select>
+          </div>
+          <div className="form-group">
+            <label className="form-label" htmlFor="cdkey-filter-claim-status">领取状态</label>
+            <select
+              id="cdkey-filter-claim-status"
+              className="form-input"
+              value={filters.claim_status}
+              onChange={(e) => setFilters((prev) => ({ ...prev, claim_status: e.target.value }))}
+            >
+              <option value="">全部</option>
+              <option value="not_attempted">未领取</option>
+              <option value="claim_pending">领取中</option>
+              <option value="claimed">已领取</option>
+              <option value="claim_failed">领取失败</option>
+              <option value="expired_or_unavailable">已过期</option>
+              <option value="duplicate_or_already_claimed">已领过</option>
+              <option value="blocked_by_risk_control">风控拦截</option>
+            </select>
+          </div>
+          <div className="form-group">
+            <label className="form-label" htmlFor="cdkey-filter-source">来源</label>
+            <input
+              id="cdkey-filter-source"
+              className="form-input"
+              value={filters.source_key}
+              onChange={(e) => setFilters((prev) => ({ ...prev, source_key: e.target.value }))}
+            />
+          </div>
+          <div className="form-group">
+            <label className="form-label" htmlFor="cdkey-filter-query">搜索 CDKey</label>
+            <input
+              id="cdkey-filter-query"
+              className="form-input"
+              value={filters.q}
+              onChange={(e) => setFilters((prev) => ({ ...prev, q: e.target.value }))}
+            />
+          </div>
+          <div className="form-group">
+            <span className="form-label" aria-hidden="true">筛选</span>
+            <button
+              id="cdkey-filter-apply"
+              type="button"
+              className="btn"
+              onClick={applyFilters}
+            >
+              应用筛选
+            </button>
+          </div>
+        </div>
         <div className="table-wrapper">
           <table className="data-table">
             <thead>
