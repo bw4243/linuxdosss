@@ -16,6 +16,15 @@ class CommandSpec:
 
 def build_commands(python_executable: str) -> list[CommandSpec]:
     return [
+        CommandSpec(
+            [
+                python_executable,
+                "-m",
+                "pytest",
+                "tests/test_api_scraper_browser_fallback.py",
+                "-q",
+            ]
+        ),
         CommandSpec([python_executable, "-m", "pytest", "tests/test_watch_monitor_status.py", "-q"]),
         CommandSpec(
             [

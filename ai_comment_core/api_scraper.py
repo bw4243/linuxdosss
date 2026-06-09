@@ -84,6 +84,11 @@ class LinuxDoAPIClient:
         self.csrf_token = None
         self._browser_topic_page = None
         self._browser_topic_page_cookie_ready = False
+        self._browser_fallback_health: Dict[str, Any] = {
+            "available": None,
+            "reason": None,
+            "detail": None,
+        }
         self._last_request_blueprint: Dict[str, Any] = {}
         
         # Circuit breaker state for rate limiting (CF-8: thresholds from cfg).
@@ -554,6 +559,11 @@ class LinuxDoAPIClient:
         try:
             from browser_factory import create_browser_page
         except Exception as e:
+            self._browser_fallback_health = {
+                "available": False,
+                "reason": self._classify_browser_fallback_error(e),
+                "detail": str(e),
+            }
             log.warning(f"Browser fallback unavailable: {e}")
             return None
 
@@ -572,6 +582,11 @@ class LinuxDoAPIClient:
                 },
             )
         except Exception as e:
+            self._browser_fallback_health = {
+                "available": False,
+                "reason": self._classify_browser_fallback_error(e),
+                "detail": str(e),
+            }
             log.error(f"Failed to create browser fallback page: {e}")
             return None
 
@@ -607,7 +622,22 @@ class LinuxDoAPIClient:
             log.warning(f"Browser fallback cookie file not found: {cookies_path}")
 
         self._browser_topic_page = page
+        self._browser_fallback_health = {
+            "available": True,
+            "reason": None,
+            "detail": None,
+        }
         return self._browser_topic_page
+
+    def browser_fallback_health(self) -> Dict[str, Any]:
+        """Return the latest browser fallback availability snapshot."""
+        return dict(self._browser_fallback_health)
+
+    @staticmethod
+    def _classify_browser_fallback_error(exc: Exception) -> str:
+        if "no module named" in str(exc).casefold():
+            return "missing_dependency"
+        return "create_failed"
 
     def _fetch_topic_payload_via_browser_session(self, topic_id: int) -> Optional[Dict[str, Any]]:
         """通过浏览器会话请求主题 JSON，复用 challenge 已通过的 cookie/context。"""

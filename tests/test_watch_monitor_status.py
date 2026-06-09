@@ -343,6 +343,53 @@ def test_collect_status_detects_runtime_process_candidate(tmp_path: Path) -> Non
     assert result["runtime"]["warnings"] == []
 
 
+def test_collect_status_reports_browser_fallback_missing_dependency(tmp_path: Path) -> None:
+    db_path = tmp_path / "watch.db"
+    profile_path = tmp_path / "web_admin_watch_profile.json"
+    _seed_db(db_path)
+    profile_path.write_text(
+        json.dumps({
+            "schema_version": 1,
+            "schedule": {
+                "scan_interval_minutes": 9,
+                "batch_push_interval_minutes": 30,
+            },
+        }),
+        encoding="utf-8",
+    )
+    conn = sqlite3.connect(db_path)
+    try:
+        conn.execute(
+            """
+            INSERT INTO watch_runs
+              (run_at, source_key, collector, fetched_count, hit_count, notify_count, error)
+            VALUES
+              (?, 'latest', 'api', 30, 0, 0, ?)
+            """,
+            (
+                datetime(2026, 6, 9, 1, 10, 3, tzinfo=timezone.utc).isoformat(),
+                "Failed to create browser fallback page: No module named 'cloakbrowser'",
+            ),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    result = collect_status(
+        db_path,
+        profile_path=profile_path,
+        observed_at=datetime(2026, 6, 9, 1, 12, 3, tzinfo=timezone.utc),
+        process_rows=[
+            {"pid": 200, "cmd": "python3 -m web_admin.main"},
+        ],
+    )
+
+    assert result["runtime"]["browser_fallback"]["available"] is False
+    assert result["runtime"]["browser_fallback"]["reason"] == "missing_dependency"
+    assert "cloakbrowser" in result["runtime"]["browser_fallback"]["detail"]
+    assert "browser_fallback_unavailable" in result["keyword"]["health"]["warnings"]
+
+
 def test_collect_status_detects_uvicorn_and_gunicorn_runtime_candidates(tmp_path: Path) -> None:
     db_path = tmp_path / "watch.db"
     profile_path = tmp_path / "web_admin_watch_profile.json"

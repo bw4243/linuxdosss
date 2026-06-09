@@ -263,3 +263,26 @@ Regression checks:
 All checks passed. CDKey auto-claim remains a no-go:
 `decision=no_go`, `default_mode=push_only`,
 `risk_acknowledged_default=false`.
+
+## Follow-Up Task 1: Browser Fallback Health
+
+Started from
+`docs/superpowers/plans/2026-06-09-web-monitor-next-tasks.md` Task 1.
+
+Change made:
+
+- `LinuxDoAPIClient` now records browser fallback health after fallback import
+  failure, page creation failure, and successful fallback page creation.
+- `scripts/watch_monitor_status.py` now reports
+  `runtime.browser_fallback` from persisted watch run errors and adds
+  `browser_fallback_unavailable` to keyword health warnings when the latest
+  watch run indicates browser fallback failure.
+
+Regression checks:
+
+- `pytest tests/test_api_scraper_browser_fallback.py -q`
+- `pytest tests/test_watch_monitor_status.py -q -k "browser_fallback_missing_dependency"`
+- `pytest tests/test_api_scraper_browser_fallback.py tests/test_watch_monitor_status.py -q`
+- `pytest tests/test_check_web_monitor.py tests/test_api_scraper_browser_fallback.py tests/test_watch_monitor_status.py -q`
+- `python3 scripts/check_cdkey_auto_claim_gate.py`
+- `python3 scripts/check_web_monitor.py`

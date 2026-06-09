@@ -149,6 +149,28 @@ def _runtime_process_health(process_rows: Sequence[dict[str, Any]] | None) -> di
     }
 
 
+def _browser_fallback_health(latest_watch_run: dict[str, Any] | None) -> dict[str, Any]:
+    error = str(latest_watch_run.get("error") or "") if latest_watch_run else ""
+    lowered = error.casefold()
+    if not error or "browser fallback" not in lowered:
+        return {
+            "available": None,
+            "reason": None,
+            "detail": None,
+        }
+    if "no module named" in lowered:
+        return {
+            "available": False,
+            "reason": "missing_dependency",
+            "detail": error,
+        }
+    return {
+        "available": False,
+        "reason": "unavailable",
+        "detail": error,
+    }
+
+
 def _is_runtime_process(cmd: str) -> bool:
     if not cmd:
         return False
@@ -346,6 +368,11 @@ def collect_status(
             basis=latest_source,
             expected_interval_source=keyword_interval_source,
         )
+        browser_fallback = _browser_fallback_health(latest_watch_run)
+        if browser_fallback["available"] is False:
+            keyword_health["warnings"].append("browser_fallback_unavailable")
+            if keyword_health["severity"] == "ok":
+                keyword_health["severity"] = "warning"
         cdkey_health = _cdkey_health(
             latest_run=latest_cdkey_run,
             observed_at=observed,
@@ -376,6 +403,7 @@ def collect_status(
             },
             "runtime": {
                 "process": runtime_process,
+                "browser_fallback": browser_fallback,
                 "warnings": runtime_warnings,
             },
             "keyword": {
