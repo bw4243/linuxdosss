@@ -81,7 +81,7 @@ claims as part of the next backlog.
 - Modify: `web_admin/frontend/src/layout/navigation.ts`
 - Modify: `web_admin/frontend/src/types/cdkey.ts` or create `web_admin/frontend/src/types/watchOperator.ts`
 
-- [ ] **Step 1: Write failing CDKey page separation test**
+- [x] **Step 1: Write failing CDKey page separation test**
 
 Add a test to `web_admin/frontend/src/pages/__tests__/CDKeyPage.test.tsx` where
 the mocked `/watch/operator/events?limit=30` response includes one
@@ -97,7 +97,7 @@ npm test -- src/pages/__tests__/CDKeyPage.test.tsx
 
 Expected: FAIL because the current CDKey page renders all operator events.
 
-- [ ] **Step 2: Write failing keyword page route test**
+- [x] **Step 2: Write failing keyword page route test**
 
 Create `web_admin/frontend/src/pages/__tests__/KeywordMonitorPage.test.tsx`.
 Mock:
@@ -121,14 +121,14 @@ npm test -- src/pages/__tests__/KeywordMonitorPage.test.tsx
 
 Expected: FAIL because the page does not exist.
 
-- [ ] **Step 3: Extract shared frontend types**
+- [x] **Step 3: Extract shared frontend types**
 
 Move shared `OperatorEvent`, `OperatorEventsResponse`, and
 `KeywordFeedbackSummary` out of `web_admin/frontend/src/types/cdkey.ts` into
 `web_admin/frontend/src/types/watchOperator.ts`. Keep CDKey-specific types in
 `cdkey.ts`.
 
-- [ ] **Step 4: Implement `KeywordMonitorPage`**
+- [x] **Step 4: Implement `KeywordMonitorPage`**
 
 Create a page that owns keyword operator events and keyword feedback summary.
 It should filter rendered events to keyword kinds:
@@ -140,7 +140,7 @@ event.kind.startsWith('keyword_')
 It should call the existing keyword feedback summary endpoint and preserve the
 existing filters for rule name, source key, and judge status.
 
-- [ ] **Step 5: Narrow `CDKeyPage`**
+- [x] **Step 5: Narrow `CDKeyPage`**
 
 Remove keyword feedback state, keyword filters, keyword feedback API calls, and
 the keyword feedback section from `CDKeyPage.tsx`. Render only CDKey events:
@@ -151,7 +151,7 @@ event.kind.startsWith('cdkey_')
 
 Keep CDKey gate and CDKey claim events on the CDKey page.
 
-- [ ] **Step 6: Add route and navigation**
+- [x] **Step 6: Add route and navigation**
 
 Add route:
 
@@ -164,7 +164,7 @@ Add navigation item:
 ```ts
 {
   key: 'keyword',
-  label: 'Keyword',
+  label: '关键字',
   path: '/keyword',
   icon: '🔎',
   minRole: 'viewer',
@@ -172,7 +172,7 @@ Add navigation item:
 }
 ```
 
-- [ ] **Step 7: Verify**
+- [x] **Step 7: Verify**
 
 Run:
 
@@ -188,6 +188,20 @@ python3 scripts/check_cdkey_auto_claim_gate.py
 ```
 
 Expected: frontend tests pass and the CDKey gate remains `no_go`.
+
+Completed on 2026-06-09:
+
+- `CDKeyPage` no longer requests or renders keyword feedback summary.
+- `CDKeyPage` filters operator events to `cdkey_*`.
+- `KeywordMonitorPage` owns keyword operator events and keyword feedback
+  summary.
+- `/keyword` route and viewer-visible navigation item were added.
+- Shared operator/keyword types moved to `types/watchOperator.ts`.
+- Verification passed:
+  - `npm test -- src/pages/__tests__/CDKeyPage.test.tsx src/pages/__tests__/KeywordMonitorPage.test.tsx src/layout/__tests__/navigation.test.ts`;
+  - `npm run typecheck`;
+  - `python3 scripts/check_cdkey_auto_claim_gate.py`;
+  - `python3 scripts/check_web_monitor.py`.
 
 ### Task 2: Keyword Feedback Review Loop
 

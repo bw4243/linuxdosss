@@ -12,6 +12,7 @@ import { HitDetailPage } from './pages/HitDetailPage';
 import { SourcesPage } from './pages/SourcesPage';
 import { SchedulePage } from './pages/SchedulePage';
 import { CDKeyPage } from './pages/CDKeyPage';
+import { KeywordMonitorPage } from './pages/KeywordMonitorPage';
 import { MessagesPage } from './pages/MessagesPage';
 import { NotFoundPage } from './pages/NotFoundPage';
 import { ToastProvider } from './components/Toast';
@@ -65,6 +66,7 @@ export function App() {
                   <Route path="/sources" element={<SourcesPage />} />
                   <Route path="/schedule" element={<SchedulePage />} />
                   <Route path="/cdkey" element={<CDKeyPage />} />
+                  <Route path="/keyword" element={<KeywordMonitorPage />} />
                   <Route
                     path="/admin"
                     element={

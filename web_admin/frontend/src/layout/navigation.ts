@@ -36,6 +36,14 @@ export const navItems: NavItem[] = [
     readOnlyForViewer: true,
   },
   {
+    key: 'keyword',
+    label: '关键字',
+    path: '/keyword',
+    icon: '🔎',
+    minRole: 'viewer',
+    readOnlyForViewer: true,
+  },
+  {
     key: 'rules',
     label: 'Rules',
     path: '/rules',

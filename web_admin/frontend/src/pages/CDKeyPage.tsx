@@ -3,6 +3,10 @@ import { api, ApiRequestError } from '../api/client';
 import { useAuth } from '../auth/AuthProvider';
 import { isOperator } from '../auth/roles';
 import { useToast } from '../components/Toast';
+import {
+  CDKEY_OPERATOR_EVENT_KINDS,
+  fetchOperatorEventsByKinds,
+} from '../api/watchOperator';
 import type {
   CDKeyClaimEvent,
   CDKeyDetection,
@@ -10,22 +14,16 @@ import type {
   CDKeyRun,
   CDKeySettings,
   CDKeySummary,
-  KeywordFeedbackSummary,
-  OperatorEvent,
-  OperatorEventsResponse,
 } from '../types/cdkey';
+import type {
+  OperatorEvent,
+} from '../types/watchOperator';
 
 interface CDKeyHistoryFilters {
   push_status: string;
   claim_status: string;
   source_key: string;
   q: string;
-}
-
-interface KeywordFeedbackFilters {
-  rule_name: string;
-  source_key: string;
-  judge_status: string;
 }
 
 function formatTime(value: string | null | undefined): string {
@@ -92,17 +90,6 @@ function buildHistoryUrl(filters: CDKeyHistoryFilters): string {
   return `/watch/cdkey/history?${params.toString()}`;
 }
 
-function buildKeywordFeedbackUrl(filters: KeywordFeedbackFilters): string {
-  const params = new URLSearchParams();
-  if (filters.rule_name.trim()) params.set('rule_name', filters.rule_name.trim());
-  if (filters.source_key.trim()) params.set('source_key', filters.source_key.trim());
-  if (filters.judge_status) params.set('judge_status', filters.judge_status);
-  const query = params.toString();
-  return query
-    ? `/watch/operator/keyword-feedback-summary?${query}`
-    : '/watch/operator/keyword-feedback-summary';
-}
-
 export function CDKeyPage() {
   const { user } = useAuth();
   const { showToast } = useToast();
@@ -114,7 +101,6 @@ export function CDKeyPage() {
   const [runs, setRuns] = useState<CDKeyRun[]>([]);
   const [claimEvents, setClaimEvents] = useState<CDKeyClaimEvent[]>([]);
   const [operatorEvents, setOperatorEvents] = useState<OperatorEvent[]>([]);
-  const [keywordSummary, setKeywordSummary] = useState<KeywordFeedbackSummary | null>(null);
   const [filters, setFilters] = useState<CDKeyHistoryFilters>({
     push_status: '',
     claim_status: '',
@@ -126,16 +112,6 @@ export function CDKeyPage() {
     claim_status: '',
     source_key: '',
     q: '',
-  });
-  const [keywordFilters, setKeywordFilters] = useState<KeywordFeedbackFilters>({
-    rule_name: '',
-    source_key: '',
-    judge_status: '',
-  });
-  const [appliedKeywordFilters, setAppliedKeywordFilters] = useState<KeywordFeedbackFilters>({
-    rule_name: '',
-    source_key: '',
-    judge_status: '',
   });
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -149,24 +125,21 @@ export function CDKeyPage() {
         runsResp,
         summaryResp,
         claimEventsResp,
-        operatorEventsResp,
-        keywordSummaryResp,
+        cdkeyEventsResp,
       ] = await Promise.all([
         api.get<CDKeySettings>('/watch/cdkey/settings'),
         api.get<CDKeyHistoryResponse>(buildHistoryUrl(appliedFilters)),
         api.get<CDKeyRun[]>('/watch/cdkey/runs'),
         api.get<CDKeySummary>('/watch/cdkey/summary'),
         api.get<CDKeyClaimEvent[]>('/watch/cdkey/claim-events'),
-        api.get<OperatorEventsResponse>('/watch/operator/events?limit=30'),
-        api.get<KeywordFeedbackSummary>(buildKeywordFeedbackUrl(appliedKeywordFilters)),
+        fetchOperatorEventsByKinds(CDKEY_OPERATOR_EVENT_KINDS),
       ]);
       setSettings(settingsResp);
       setHistory(historyResp.items);
       setRuns(runsResp);
       setSummary(summaryResp);
       setClaimEvents(claimEventsResp);
-      setOperatorEvents(operatorEventsResp.items);
-      setKeywordSummary(keywordSummaryResp);
+      setOperatorEvents(cdkeyEventsResp);
     } catch (err) {
       showToast('error', '加载 CDKey 监控失败', {
         detail: err instanceof ApiRequestError ? err.detail : undefined,
@@ -175,7 +148,7 @@ export function CDKeyPage() {
     } finally {
       setLoading(false);
     }
-  }, [appliedFilters, appliedKeywordFilters, showToast]);
+  }, [appliedFilters, showToast]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -208,11 +181,7 @@ export function CDKeyPage() {
     setAppliedFilters({ ...filters });
   };
 
-  const applyKeywordFilters = () => {
-    setAppliedKeywordFilters({ ...keywordFilters });
-  };
-
-  if (loading || !settings || !summary || !keywordSummary) {
+  if (loading || !settings || !summary) {
     return (
       <div className="page">
         <h1>CDKey 监控</h1>
@@ -360,135 +329,6 @@ export function CDKeyPage() {
               ))}
               {operatorEvents.length === 0 && (
                 <tr><td colSpan={6} className="td-muted">暂无运行事件</td></tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      <div className="section">
-        <h2>关键字反馈</h2>
-        <div className="form-grid" style={{ marginBottom: '1rem' }}>
-          <div className="form-group">
-            <label className="form-label" htmlFor="keyword-feedback-rule">规则名</label>
-            <input
-              id="keyword-feedback-rule"
-              className="form-input"
-              value={keywordFilters.rule_name}
-              onChange={(e) => setKeywordFilters((prev) => ({
-                ...prev,
-                rule_name: e.target.value,
-              }))}
-            />
-          </div>
-          <div className="form-group">
-            <label className="form-label" htmlFor="keyword-feedback-source">关键字来源</label>
-            <input
-              id="keyword-feedback-source"
-              className="form-input"
-              value={keywordFilters.source_key}
-              onChange={(e) => setKeywordFilters((prev) => ({
-                ...prev,
-                source_key: e.target.value,
-              }))}
-            />
-          </div>
-          <div className="form-group">
-            <label className="form-label" htmlFor="keyword-feedback-judge">判定状态</label>
-            <select
-              id="keyword-feedback-judge"
-              className="form-input"
-              value={keywordFilters.judge_status}
-              onChange={(e) => setKeywordFilters((prev) => ({
-                ...prev,
-                judge_status: e.target.value,
-              }))}
-            >
-              <option value="">全部</option>
-              <option value="approved">approved</option>
-              <option value="rejected">rejected</option>
-              <option value="skipped_no_content">skipped_no_content</option>
-              <option value="fail_open_timeout">fail_open_timeout</option>
-            </select>
-          </div>
-          <div className="form-group">
-            <span className="form-label" aria-hidden="true">筛选</span>
-            <button
-              type="button"
-              className="btn"
-              onClick={applyKeywordFilters}
-            >
-              应用反馈筛选
-            </button>
-          </div>
-        </div>
-        <div className="status-detail" style={{ marginBottom: '1rem' }}>
-          <div className="status-detail__row">
-            <span className="status-detail__label">有效反馈</span>
-            <span>{keywordSummary.good} 条</span>
-          </div>
-          <div className="status-detail__row">
-            <span className="status-detail__label">误报反馈</span>
-            <span>{keywordSummary.bad} 条</span>
-          </div>
-          <div className="status-detail__row">
-            <span className="status-detail__label">待反馈命中</span>
-            <span>{keywordSummary.unreviewed} 条</span>
-          </div>
-        </div>
-        <div className="table-wrapper">
-          <table className="data-table">
-            <thead>
-              <tr>
-                <th>时间</th>
-                <th>规则</th>
-                <th>来源</th>
-                <th>命中</th>
-                <th>判定</th>
-              </tr>
-            </thead>
-            <tbody>
-              {keywordSummary.unreviewed_hits.map((hit) => (
-                <tr key={hit.id}>
-                  <td className="td-nowrap">{formatTime(hit.last_seen_at)}</td>
-                  <td>{hit.rule_name}</td>
-                  <td>{hit.source_key}</td>
-                  <td><a href={`/hits/${hit.id}`}>{hit.title}</a></td>
-                  <td>{hit.judge_status || '--'}</td>
-                </tr>
-              ))}
-              {keywordSummary.unreviewed_hits.length === 0 && (
-                <tr><td colSpan={5} className="td-muted">暂无待反馈命中</td></tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-        <h3 style={{ marginTop: '1rem' }}>疑似漏报</h3>
-        <div className="table-wrapper">
-          <table className="data-table">
-            <thead>
-              <tr>
-                <th>时间</th>
-                <th>规则</th>
-                <th>来源</th>
-                <th>帖子</th>
-                <th>阶段</th>
-                <th>语义状态</th>
-              </tr>
-            </thead>
-            <tbody>
-              {keywordSummary.false_negative_candidates.map((item) => (
-                <tr key={item.id}>
-                  <td className="td-nowrap">{formatTime(item.created_at)}</td>
-                  <td>{item.rule_name || '--'}</td>
-                  <td>{item.source_key}</td>
-                  <td>{item.title}</td>
-                  <td>{item.stage} / {item.disposition}</td>
-                  <td>{item.semantic_status || '--'}</td>
-                </tr>
-              ))}
-              {keywordSummary.false_negative_candidates.length === 0 && (
-                <tr><td colSpan={6} className="td-muted">暂无疑似漏报</td></tr>
               )}
             </tbody>
           </table>
