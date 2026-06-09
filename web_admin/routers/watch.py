@@ -347,6 +347,23 @@ class CDKeyClaimActionResponse(BaseModel):
     detail: str
 
 
+class OperatorEventResponse(BaseModel):
+    id: str
+    at: str
+    kind: str
+    source_key: Optional[str] = None
+    status: str
+    title: str
+    detail: str
+    target_type: str
+    target_id: Optional[int | str] = None
+    url: Optional[str] = None
+
+
+class OperatorEventsResponse(BaseModel):
+    items: list[OperatorEventResponse]
+
+
 # --- Helpers ---
 
 
@@ -446,6 +463,34 @@ def _validate_rule_data(name: str, data: dict):
 _read_dep = require_role(Role.viewer, Role.operator, Role.admin)
 _write_dep = require_role(Role.operator, Role.admin)
 _admin_dep = require_role(Role.admin)
+
+
+# --- Operator console ---
+
+
+@router.get("/operator/events", response_model=OperatorEventsResponse)
+def list_operator_events(
+    request: Request,
+    user: User = Depends(_read_dep),
+    limit: int = Query(50, ge=1, le=200),
+    kind: Optional[str] = None,
+    source_key: Optional[str] = None,
+    status: Optional[str] = None,
+):
+    from web_admin.services.watch_operator import build_operator_events
+
+    assembly = _get_assembly(request)
+    push_log = getattr(request.app.state, "push_log", None)
+    return {
+        "items": build_operator_events(
+            store=assembly.store(),
+            push_log=push_log,
+            limit=limit,
+            kind=kind,
+            source_key=source_key,
+            status=status,
+        )
+    }
 
 
 # --- CDKey monitor ---

@@ -1,0 +1,262 @@
+"""Read-only Web Monitor operator console read models."""
+
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Iterable
+
+
+@dataclass(frozen=True)
+class OperatorEvent:
+    id: str
+    at: str
+    kind: str
+    source_key: str | None
+    status: str
+    title: str
+    detail: str
+    target_type: str
+    target_id: int | str | None
+    url: str | None = None
+
+
+def operator_event_payload(event: OperatorEvent) -> dict[str, Any]:
+    return asdict(event)
+
+
+def build_operator_events(
+    *,
+    store: Any,
+    push_log: Any | None = None,
+    repo_root: Path | None = None,
+    limit: int = 50,
+    kind: str | None = None,
+    source_key: str | None = None,
+    status: str | None = None,
+) -> list[dict[str, Any]]:
+    events: list[OperatorEvent] = []
+    events.extend(_keyword_scan_events(store))
+    events.extend(_keyword_push_events(push_log))
+    events.extend(_cdkey_scan_events(store))
+    events.extend(_cdkey_claim_events(store))
+    events.append(_cdkey_gate_event(repo_root or Path(__file__).resolve().parents[2]))
+
+    filtered = [
+        event
+        for event in events
+        if (kind is None or event.kind == kind)
+        and (source_key is None or event.source_key == source_key)
+        and (status is None or event.status == status)
+    ]
+    filtered.sort(key=lambda event: (_event_sort_at(event.at), event.id), reverse=True)
+    return [operator_event_payload(event) for event in filtered[: max(0, int(limit))]]
+
+
+def _keyword_scan_events(store: Any) -> Iterable[OperatorEvent]:
+    try:
+        runs = store.list_recent_runs(limit=50)
+    except Exception as exc:  # noqa: BLE001 - diagnostic feed should degrade
+        return [_source_error_event("keyword_runs", str(exc))]
+
+    events: list[OperatorEvent] = []
+    for run in runs:
+        at = _coerce_iso(getattr(run, "run_at", None))
+        source = getattr(run, "source_key", None)
+        error = getattr(run, "error", None)
+        hit_count = int(getattr(run, "hit_count", 0) or 0)
+        fetched_count = int(getattr(run, "fetched_count", 0) or 0)
+        notify_count = int(getattr(run, "notify_count", 0) or 0)
+        events.append(
+            OperatorEvent(
+                id=f"keyword_scan:{at}:{source or 'unknown'}",
+                at=at,
+                kind="keyword_scan",
+                source_key=source,
+                status="error" if error else "ok",
+                title=f"Keyword scan {source or 'unknown'}",
+                detail=(
+                    str(error)
+                    if error
+                    else f"fetched={fetched_count}, hits={hit_count}, notified={notify_count}"
+                ),
+                target_type="none",
+                target_id=None,
+            )
+        )
+    return events
+
+
+def _keyword_push_events(push_log: Any | None) -> Iterable[OperatorEvent]:
+    if push_log is None:
+        return []
+    try:
+        rows = push_log.list_recent(limit=50)
+    except Exception as exc:  # noqa: BLE001
+        return [_source_error_event("push_log", str(exc))]
+
+    events: list[OperatorEvent] = []
+    for row in rows:
+        hit_id = getattr(row, "hit_id", None)
+        if hit_id is None:
+            continue
+        at = str(getattr(row, "timestamp", ""))
+        status = "ok" if getattr(row, "status", None) == "delivered" else "error"
+        channel = str(getattr(row, "channel", "") or "unknown")
+        title = str(getattr(row, "payload_title", "") or "Keyword push")
+        error = getattr(row, "error", None)
+        events.append(
+            OperatorEvent(
+                id=f"keyword_push:{getattr(row, 'id', hit_id)}",
+                at=at,
+                kind="keyword_push",
+                source_key=None,
+                status=status,
+                title=title,
+                detail=str(error) if error else f"channel={channel}",
+                target_type="hit",
+                target_id=int(hit_id),
+            )
+        )
+    return events
+
+
+def _cdkey_scan_events(store: Any) -> Iterable[OperatorEvent]:
+    try:
+        runs = store.list_recent_cdkey_runs(limit=50)
+    except Exception as exc:  # noqa: BLE001
+        return [_source_error_event("cdkey_runs", str(exc))]
+
+    events: list[OperatorEvent] = []
+    for run in runs:
+        at = str(run.get("run_at") or "")
+        source = run.get("source_key")
+        error = run.get("error")
+        events.append(
+            OperatorEvent(
+                id=f"cdkey_scan:{at}:{source or 'unknown'}",
+                at=at,
+                kind="cdkey_scan",
+                source_key=source,
+                status="error" if error else "ok",
+                title=f"CDKey scan {source or 'unknown'}",
+                detail=(
+                    str(error)
+                    if error
+                    else (
+                        f"candidates={int(run.get('candidate_count') or 0)}, "
+                        f"detected={int(run.get('detected_count') or 0)}, "
+                        f"pushed={int(run.get('pushed_count') or 0)}, "
+                        f"claimed={int(run.get('claimed_count') or 0)}"
+                    )
+                ),
+                target_type="cdkey_run",
+                target_id=run.get("task_key"),
+            )
+        )
+    return events
+
+
+def _cdkey_claim_events(store: Any) -> Iterable[OperatorEvent]:
+    try:
+        rows = store.list_recent_cdkey_claim_events(limit=50)
+    except Exception as exc:  # noqa: BLE001
+        return [_source_error_event("cdkey_claim_events", str(exc))]
+
+    events: list[OperatorEvent] = []
+    for row in rows:
+        event_id = row.get("id")
+        event_type = str(row.get("event_type") or "claim")
+        raw_status = str(row.get("status") or event_type)
+        topic_title = row.get("topic_title")
+        summary = row.get("summary")
+        events.append(
+            OperatorEvent(
+                id=f"cdkey_claim:{event_id}",
+                at=str(row.get("event_at") or ""),
+                kind="cdkey_claim",
+                source_key=None,
+                status=_claim_status(raw_status),
+                title=f"CDKey claim {event_type}",
+                detail=str(summary or topic_title or raw_status),
+                target_type="claim_event",
+                target_id=event_id,
+                url=row.get("topic_url") or row.get("receive_url"),
+            )
+        )
+    return events
+
+
+def _cdkey_gate_event(repo_root: Path) -> OperatorEvent:
+    try:
+        from scripts.check_cdkey_auto_claim_gate import evaluate_gate
+
+        gate = evaluate_gate(repo_root)
+        decision = str(gate.get("decision") or "no_go")
+        status = "ok" if decision == "go" else "blocked"
+        detail = (
+            f"decision={decision}, live_har={bool(gate.get('has_live_har'))}, "
+            f"auto_claim_default={bool(gate.get('auto_claim_default_enabled'))}"
+        )
+    except Exception as exc:  # noqa: BLE001
+        decision = "no_go"
+        status = "blocked"
+        detail = f"gate evaluation failed: {exc}"
+    return OperatorEvent(
+        id="cdkey_gate:current",
+        at="1970-01-01T00:00:00+00:00",
+        kind="cdkey_gate",
+        source_key=None,
+        status=status,
+        title=f"CDKey gate {decision}",
+        detail=detail,
+        target_type="none",
+        target_id=None,
+    )
+
+
+def _source_error_event(source: str, detail: str) -> OperatorEvent:
+    return OperatorEvent(
+        id=f"error:{source}",
+        at=datetime.now(tz=timezone.utc).isoformat(),
+        kind="error",
+        source_key=None,
+        status="error",
+        title=f"Operator feed source failed: {source}",
+        detail=detail,
+        target_type="none",
+        target_id=None,
+    )
+
+
+def _claim_status(raw_status: str) -> str:
+    lowered = raw_status.lower()
+    if "blocked" in lowered or "risk" in lowered:
+        return "blocked"
+    if "fail" in lowered or "error" in lowered:
+        return "error"
+    if lowered in {"claimed", "success", "succeeded"}:
+        return "ok"
+    if lowered in {"queued", "claim_pending", "pending"}:
+        return "warning"
+    return "unknown"
+
+
+def _coerce_iso(value: Any) -> str:
+    if isinstance(value, datetime):
+        return value.isoformat()
+    if value:
+        return str(value)
+    return "1970-01-01T00:00:00+00:00"
+
+
+def _event_sort_at(value: str) -> datetime:
+    try:
+        normalized = value.replace("Z", "+00:00")
+        parsed = datetime.fromisoformat(normalized)
+        if parsed.tzinfo is None:
+            return parsed.replace(tzinfo=timezone.utc)
+        return parsed
+    except Exception:  # noqa: BLE001
+        return datetime(1970, 1, 1, tzinfo=timezone.utc)

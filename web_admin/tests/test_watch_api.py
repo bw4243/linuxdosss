@@ -363,6 +363,114 @@ class TestRunHistory:
         assert resp.status_code == 401
 
 
+class TestOperatorEvents:
+    def test_list_operator_events_combines_recent_activity(
+        self, client, viewer_token, mock_assembly
+    ):
+        store = mock_assembly.store.return_value
+        keyword_run = type(
+            "Run",
+            (),
+            {
+                "run_at": datetime(2026, 6, 9, 8, 0, tzinfo=timezone.utc),
+                "source_key": "latest",
+                "collector": "api",
+                "fetched_count": 20,
+                "hit_count": 2,
+                "notify_count": 1,
+                "error": None,
+            },
+        )()
+        store.list_recent_runs.return_value = [keyword_run]
+        store.list_recent_cdkey_runs.return_value = [
+            {
+                "run_at": "2026-06-09T08:01:00+00:00",
+                "task_key": "cdkey::latest",
+                "source_key": "latest",
+                "collector": "api",
+                "fetched_count": 20,
+                "candidate_count": 3,
+                "detected_count": 1,
+                "pushed_count": 1,
+                "claimed_count": 0,
+                "error": None,
+            }
+        ]
+        store.list_recent_cdkey_claim_events.return_value = [
+            {
+                "id": 7,
+                "event_at": "2026-06-09T08:02:00+00:00",
+                "detection_id": 5,
+                "event_type": "risk_stop",
+                "source": "system",
+                "status": "blocked_by_risk_control",
+                "summary": "blocked",
+                "receive_uuid": None,
+                "receive_url": None,
+                "topic_title": None,
+                "topic_url": None,
+            }
+        ]
+
+        resp = client.get("/watch/operator/events", headers=_auth(viewer_token))
+
+        assert resp.status_code == 200
+        data = resp.json()
+        assert [item["kind"] for item in data["items"][:3]] == [
+            "cdkey_claim",
+            "cdkey_scan",
+            "keyword_scan",
+        ]
+        assert data["items"][0]["status"] == "blocked"
+        assert any(item["kind"] == "cdkey_gate" for item in data["items"])
+
+    def test_list_operator_events_filters_kind_source_and_status(
+        self, client, viewer_token, mock_assembly
+    ):
+        store = mock_assembly.store.return_value
+        keyword_run = type(
+            "Run",
+            (),
+            {
+                "run_at": datetime(2026, 6, 9, 8, 0, tzinfo=timezone.utc),
+                "source_key": "latest",
+                "collector": "api",
+                "fetched_count": 20,
+                "hit_count": 2,
+                "notify_count": 1,
+                "error": None,
+            },
+        )()
+        store.list_recent_runs.return_value = [keyword_run]
+        store.list_recent_cdkey_runs.return_value = [
+            {
+                "run_at": "2026-06-09T08:01:00+00:00",
+                "task_key": "cdkey::latest",
+                "source_key": "latest",
+                "collector": "api",
+                "fetched_count": 20,
+                "candidate_count": 3,
+                "detected_count": 1,
+                "pushed_count": 0,
+                "claimed_count": 0,
+                "error": "scan boom",
+            }
+        ]
+        store.list_recent_cdkey_claim_events.return_value = []
+
+        resp = client.get(
+            "/watch/operator/events?kind=cdkey_scan&source_key=latest&status=error&limit=1",
+            headers=_auth(viewer_token),
+        )
+
+        assert resp.status_code == 200
+        data = resp.json()
+        assert len(data["items"]) == 1
+        assert data["items"][0]["kind"] == "cdkey_scan"
+        assert data["items"][0]["source_key"] == "latest"
+        assert data["items"][0]["status"] == "error"
+
+
 class TestHitHistory:
     def test_list_hits(self, client, viewer_token, mock_assembly):
         mock_assembly.store().list_recent_hits_with_details.return_value = [

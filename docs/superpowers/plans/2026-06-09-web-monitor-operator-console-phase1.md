@@ -28,7 +28,7 @@
 - Modify: `web_admin/routers/watch.py`
 - Modify: `web_admin/tests/test_watch_api.py`
 
-- [ ] **Step 1: Write failing API tests for operator events**
+- [x] **Step 1: Write failing API tests for operator events**
 
 Append tests to `web_admin/tests/test_watch_api.py` that seed mock assembly/store return values and call:
 
@@ -95,7 +95,7 @@ assert data["items"][0]["status"] == "blocked"
 assert any(item["kind"] == "cdkey_gate" for item in data["items"])
 ```
 
-- [ ] **Step 2: Run RED**
+- [x] **Step 2: Run RED**
 
 Run:
 
@@ -105,7 +105,7 @@ pytest web_admin/tests/test_watch_api.py -q -k "operator_events"
 
 Expected: fails with 404 for `/watch/operator/events`.
 
-- [ ] **Step 3: Implement read model service**
+- [x] **Step 3: Implement read model service**
 
 Create `web_admin/services/watch_operator.py` with:
 
@@ -137,7 +137,7 @@ def operator_event_payload(event: OperatorEvent) -> dict[str, Any]:
 
 Add builder helpers for keyword runs, CDKey runs, claim events, and gate event. Sort by `at` descending and apply `kind`, `source_key`, `status`, and `limit` filters.
 
-- [ ] **Step 4: Add API endpoint**
+- [x] **Step 4: Add API endpoint**
 
 In `web_admin/routers/watch.py`, add Pydantic models:
 
@@ -169,7 +169,7 @@ def list_operator_events(...):
 
 Use existing `_read_dep`; do not mutate runtime state.
 
-- [ ] **Step 5: Run GREEN**
+- [x] **Step 5: Run GREEN**
 
 Run:
 
@@ -179,7 +179,7 @@ pytest web_admin/tests/test_watch_api.py -q -k "operator_events"
 
 Expected: tests pass.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add web_admin/services/watch_operator.py web_admin/routers/watch.py web_admin/tests/test_watch_api.py
