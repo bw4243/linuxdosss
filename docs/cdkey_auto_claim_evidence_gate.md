@@ -26,6 +26,8 @@ The committed fixture is an implementation contract for tests. It is not live-si
 
 ## Future HAR Capture Instructions
 
+Use the operator-assisted workflow in `docs/cdkey_live_har_capture.md` for capture, sanitation, and validation. The workflow opens a blank browser context with HAR recording; the operator manually visits the receive URL.
+
 Only perform these steps after explicit user approval for browser capture. Do not perform a live claim automatically.
 
 1. Start from a fresh browser session authenticated to Linux.do.

@@ -34,6 +34,24 @@ def build_commands(python_executable: str) -> list[CommandSpec]:
                 python_executable,
                 "-m",
                 "pytest",
+                "content_watch/tests/test_cdkey_live_har.py",
+                "-q",
+            ]
+        ),
+        CommandSpec(
+            [
+                python_executable,
+                "-m",
+                "pytest",
+                "tests/test_cdkey_live_har_capture_cli.py",
+                "-q",
+            ]
+        ),
+        CommandSpec(
+            [
+                python_executable,
+                "-m",
+                "pytest",
                 "content_watch/tests/test_cdkey_store.py",
                 "-q",
             ]

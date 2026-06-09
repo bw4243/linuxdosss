@@ -8,6 +8,8 @@ def test_build_commands_lists_keyword_and_cdkey_monitor_suites() -> None:
         CommandSpec(["python3", "-m", "pytest", "tests/test_watch_monitor_status.py", "-q"]),
         CommandSpec(["python3", "-m", "pytest", "watch_runtime/tests/test_cdkey_schedule.py", "-q"]),
         CommandSpec(["python3", "-m", "pytest", "tests/test_cdkey_auto_claim_gate.py", "-q"]),
+        CommandSpec(["python3", "-m", "pytest", "content_watch/tests/test_cdkey_live_har.py", "-q"]),
+        CommandSpec(["python3", "-m", "pytest", "tests/test_cdkey_live_har_capture_cli.py", "-q"]),
         CommandSpec(["python3", "-m", "pytest", "content_watch/tests/test_cdkey_store.py", "-q"]),
         CommandSpec(["python3", "-m", "pytest", "watch_runtime/tests/test_cdkey_tick.py", "-q"]),
         CommandSpec(["python3", "-m", "pytest", "watch_runtime/tests/test_ticks.py", "-q"]),
