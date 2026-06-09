@@ -523,3 +523,36 @@ Created independent KeywordMonitorPage, removed keyword feedback from CDKeyPage,
 ### Next Steps
 
 - None - task complete
+
+
+## Session 16: Keyword monitor feedback review loop
+
+**Date**: 2026-06-09
+**Task**: Keyword monitor feedback review loop
+**Branch**: `cloakBrowser`
+
+### Summary
+
+Added direct keyword hit feedback actions on KeywordMonitorPage, covered good/bad submissions, latest-filter refresh, API error toast recovery, and preserved CDKey auto-claim no-go gate.
+
+### Main Changes
+
+(Add details)
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `0953ac3` | (see git log) |
+
+### Testing
+
+- [OK] (Add test results)
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- None - task complete

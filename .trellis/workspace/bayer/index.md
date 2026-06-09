@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-1.md`
-- **Total Sessions**: 15
+- **Total Sessions**: 16
 - **Last Active**: 2026-06-09
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-1.md` | ~525 | Active |
+| `journal-1.md` | ~558 | Active |
 <!-- @@@/auto:active-documents -->
 
 ---
@@ -29,6 +29,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 16 | 2026-06-09 | Keyword monitor feedback review loop | `0953ac3` | `cloakBrowser` |
 | 15 | 2026-06-09 | Split keyword monitor surface from CDKey page | `1de4eb4` | `cloakBrowser` |
 | 14 | 2026-06-09 | Web monitor current state next backlog | `2cd6b9b` | `cloakBrowser` |
 | 13 | 2026-06-09 | CDKey auto-claim gate blockers | `93b41d1` | `cloakBrowser` |
