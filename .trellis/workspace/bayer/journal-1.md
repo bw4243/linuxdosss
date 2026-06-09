@@ -358,3 +358,36 @@ Completed the remaining known watch precision follow-up work: validated both arc
 ### Next Steps
 
 - None - task complete
+
+
+## Session 11: Watch observe-once helper
+
+**Date**: 2026-06-09
+**Task**: Watch observe-once helper
+**Branch**: `cloakBrowser`
+
+### Summary
+
+Added explicit-confirm observe-once helper for Web Monitor with TDD tests and safety gate verification.
+
+### Main Changes
+
+(Add details)
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `92c42c3` | (see git log) |
+
+### Testing
+
+- [OK] (Add test results)
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- None - task complete
