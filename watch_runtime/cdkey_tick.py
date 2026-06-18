@@ -51,7 +51,13 @@ async def run_cdkey_scan_tick(
         ):
             logger.info("cdkey scan: source %s skipped; interval not due", source_key)
             continue
-        await _scan_source(runtime=runtime, store=store, source=source, now=anchor)
+        await _scan_source(
+            runtime=runtime,
+            store=store,
+            source=source,
+            settings=settings,
+            now=anchor,
+        )
 
 
 async def run_cdkey_claim_tick(
@@ -84,77 +90,96 @@ async def run_cdkey_claim_tick(
         minutes=int(settings.get("claim_failure_cooldown_minutes", 0) or 0)
     )
     claimed_today = store.count_cdkey_claimed_today(now=anchor)
+    attempted_count = 0
+    claimed_count = 0
+    error: str | None = None
 
-    for detection_id in store.drain_cdkey_manual_claims(limit=20):
-        detection = store.get_cdkey_detection(detection_id)
-        if detection is None:
-            continue
-        if _claim_failed_within_cooldown(
-            store=store,
-            detection=detection,
-            now=anchor,
-            cooldown=failure_cooldown,
-        ):
-            continue
-        decision = should_attempt_claim(
-            settings=settings,
-            detection=detection,
-            claimed_today=claimed_today,
-            now=anchor,
-        )
-        if not decision.allowed:
-            continue
-        status, _summary = await _attempt_claim(
-            runtime=runtime,
-            store=store,
-            detection=detection,
-            now=anchor,
-            sleep=sleep,
-            random_uniform=random_uniform,
-            delay_min=delay_min,
-            delay_max=delay_max,
-            source="manual",
-        )
-        if status == "claimed":
-            claimed_today += 1
-        if status == "blocked_by_risk_control":
-            _record_risk_stop(store=store, detection=detection, now=anchor)
-            logger.warning("cdkey claim: stopping current run after risk-control block")
-            return
+    try:
+        for detection_id in store.drain_cdkey_manual_claims(limit=20):
+            detection = store.get_cdkey_detection(detection_id)
+            if detection is None:
+                continue
+            if _claim_failed_within_cooldown(
+                store=store,
+                detection=detection,
+                now=anchor,
+                cooldown=failure_cooldown,
+            ):
+                continue
+            decision = should_attempt_claim(
+                settings=settings,
+                detection=detection,
+                claimed_today=claimed_today,
+                now=anchor,
+            )
+            if not decision.allowed:
+                continue
+            status, _summary = await _attempt_claim(
+                runtime=runtime,
+                store=store,
+                detection=detection,
+                now=anchor,
+                sleep=sleep,
+                random_uniform=random_uniform,
+                delay_min=delay_min,
+                delay_max=delay_max,
+                source="manual",
+            )
+            attempted_count += 1
+            if status == "claimed":
+                claimed_today += 1
+                claimed_count += 1
+            if status == "blocked_by_risk_control":
+                _record_risk_stop(store=store, detection=detection, now=anchor)
+                logger.warning("cdkey claim: stopping current run after risk-control block")
+                return
 
-    for detection in store.list_cdkey_detections(limit=50, offset=0):
-        if _claim_failed_within_cooldown(
-            store=store,
-            detection=detection,
-            now=anchor,
-            cooldown=failure_cooldown,
-        ):
-            continue
-        decision = should_attempt_claim(
-            settings=settings,
-            detection=detection,
-            claimed_today=claimed_today,
-            now=anchor,
-        )
-        if not decision.allowed:
-            continue
+        for detection in store.list_cdkey_detections(limit=50, offset=0):
+            if _claim_failed_within_cooldown(
+                store=store,
+                detection=detection,
+                now=anchor,
+                cooldown=failure_cooldown,
+            ):
+                continue
+            decision = should_attempt_claim(
+                settings=settings,
+                detection=detection,
+                claimed_today=claimed_today,
+                now=anchor,
+            )
+            if not decision.allowed:
+                continue
 
-        status, _summary = await _attempt_claim(
-            runtime=runtime,
+            status, _summary = await _attempt_claim(
+                runtime=runtime,
+                store=store,
+                detection=detection,
+                now=anchor,
+                sleep=sleep,
+                random_uniform=random_uniform,
+                delay_min=delay_min,
+                delay_max=delay_max,
+            )
+            attempted_count += 1
+            if status == "claimed":
+                claimed_today += 1
+                claimed_count += 1
+            if status == "blocked_by_risk_control":
+                _record_risk_stop(store=store, detection=detection, now=anchor)
+                logger.warning("cdkey claim: stopping current run after risk-control block")
+                break
+    except Exception as exc:  # noqa: BLE001 - persist claim tick telemetry
+        error = str(exc) or exc.__class__.__name__
+        raise
+    finally:
+        _record_claim_run(
             store=store,
-            detection=detection,
             now=anchor,
-            sleep=sleep,
-            random_uniform=random_uniform,
-            delay_min=delay_min,
-            delay_max=delay_max,
+            attempted_count=attempted_count,
+            claimed_count=claimed_count,
+            error=error,
         )
-        if status == "claimed":
-            claimed_today += 1
-        if status == "blocked_by_risk_control":
-            _record_risk_stop(store=store, detection=detection, now=anchor)
-            logger.warning("cdkey claim: stopping current run after risk-control block")
-            break
 
 
 async def _scan_source(
@@ -162,6 +187,7 @@ async def _scan_source(
     runtime: Mapping[str, Any],
     store: Any,
     source: Any,
+    settings: Mapping[str, Any],
     now: datetime,
 ) -> None:
     source_key = getattr(source, "key", "")
@@ -176,21 +202,45 @@ async def _scan_source(
         dispatcher = runtime["dispatcher"]
         items, _method, collector_kind = await dispatcher.fetch_topics(source)
         fetched_count = len(items)
-        candidates = [
+        collector = dispatcher.get_collector(source)
+        max_replies = getattr(runtime["watch_settings"], "max_replies_per_topic", None)
+        candidates: list[tuple[Any, Any]] = []
+        title_candidates = [
             item
             for item in items
             if is_cdkey_candidate_text(getattr(item, "title", ""))
             or is_cdkey_candidate_text(getattr(item, "excerpt", ""))
         ]
-        candidate_count = len(candidates)
-
-        collector = dispatcher.get_collector(source)
-        max_replies = getattr(runtime["watch_settings"], "max_replies_per_topic", None)
-        for item in candidates:
+        candidate_count = len(title_candidates)
+        seen_topic_ids = {getattr(item, "topic_id", None) for item in title_candidates}
+        for item in title_candidates:
             content = await collector.fetch_topic_content(
                 item.topic_id,
                 max_replies=max_replies,
             )
+            candidates.append((item, content))
+        sample_limit = int(runtime.get("cdkey_body_sample_limit", 3) or 0)
+        if sample_limit > 0:
+            sampled = 0
+            for item in items:
+                if getattr(item, "topic_id", None) in seen_topic_ids:
+                    continue
+                if sampled >= sample_limit:
+                    break
+                content = await collector.fetch_topic_content(
+                    item.topic_id,
+                    max_replies=max_replies,
+                )
+                detections = _detections_for_item(item, content)
+                if not detections:
+                    sampled += 1
+                    continue
+                candidates.append((item, content))
+                candidate_count += 1
+                sampled += 1
+
+        cooldown_hours = int(settings.get("dedup_cooldown_hours", 24) or 0)
+        for item, content in candidates:
             for detection in _detections_for_item(item, content):
                 detected_count += 1
                 detection_id, inserted = store.upsert_cdkey_detection(
@@ -203,13 +253,20 @@ async def _scan_source(
                     found_in=detection.found_in,
                     seen_at=now,
                 )
-                if inserted and _push_detection(
+                should_push = inserted or _should_push_existing_detection(
+                    store=store,
+                    detection_id=detection_id,
+                    now=now,
+                    cooldown_hours=cooldown_hours,
+                )
+                if should_push and _push_detection(
                     runtime=runtime,
                     store=store,
                     detection_id=detection_id,
                     detection=detection,
                     item=item,
                     found_at=now,
+                    is_repeat=not inserted,
                 ):
                     pushed_count += 1
     except Exception as exc:  # noqa: BLE001 - isolate source failures
@@ -277,6 +334,7 @@ def _push_detection(
     detection: CDKeyDetection,
     item: Any,
     found_at: datetime,
+    is_repeat: bool,
 ) -> bool:
     payload = render_cdkey_detection_payload(
         topic_title=item.title,
@@ -284,7 +342,7 @@ def _push_detection(
         receive_url=detection.receive_url,
         source_key=item.source_key,
         found_at=found_at.isoformat(),
-        is_repeat=False,
+        is_repeat=is_repeat,
     )
     try:
         result = runtime["notifier"].notify(payload)
@@ -311,6 +369,50 @@ def _notify_succeeded(result: Any) -> bool:
     if hasattr(result, "all_delivered"):
         return bool(getattr(result, "all_delivered"))
     return bool(result)
+
+
+def _should_push_existing_detection(
+    *,
+    store: Any,
+    detection_id: int,
+    now: datetime,
+    cooldown_hours: int,
+) -> bool:
+    checker = getattr(store, "should_push_cdkey_detection", None)
+    if checker is None:
+        return False
+    return bool(
+        checker(
+            detection_id,
+            now=now,
+            cooldown_hours=cooldown_hours,
+        )
+    )
+
+
+def _record_claim_run(
+    *,
+    store: Any,
+    now: datetime,
+    attempted_count: int,
+    claimed_count: int,
+    error: str | None,
+) -> None:
+    recorder = getattr(store, "record_cdkey_run", None)
+    if recorder is None:
+        return
+    recorder(
+        run_at=now,
+        task_key="cdkey::claim",
+        source_key="claim",
+        collector="api",
+        fetched_count=int(attempted_count),
+        candidate_count=int(attempted_count),
+        detected_count=0,
+        pushed_count=0,
+        claimed_count=int(claimed_count),
+        error=error,
+    )
 
 
 def _push_claim_result(

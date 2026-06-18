@@ -27,14 +27,22 @@ class _FakeSource:
 class _FakeCollector:
     KIND = "api"
 
-    def __init__(self, *, error: Exception | None = None) -> None:
+    def __init__(
+        self,
+        *,
+        error: Exception | None = None,
+        content: TopicContent | None = None,
+    ) -> None:
         self.error = error
+        self.content = content
         self.topic_content_calls: list[tuple[int, int | None]] = []
 
     async def fetch_topic_content(self, topic_id, *, max_replies=None):
         self.topic_content_calls.append((topic_id, max_replies))
         if self.error is not None:
             raise self.error
+        if self.content is not None:
+            return self.content
         return TopicContent(
             topic_id=topic_id,
             title="分享 CDKey",
@@ -88,6 +96,34 @@ class _ExcerptReceiveUrlDispatcher(_FakeDispatcher):
         return [item], "json", "api"
 
 
+class _BodyOnlyReceiveUrlDispatcher(_FakeDispatcher):
+    def __init__(self) -> None:
+        super().__init__(
+            collector=_FakeCollector(
+                content=TopicContent(
+                    topic_id=2331323,
+                    title="普通分享帖",
+                    content=f"正文才有领取地址：{URL}",
+                    replies=[],
+                    reply_count=0,
+                )
+            )
+        )
+
+    async def fetch_topics(self, source):
+        self.fetch_calls.append(source)
+        item = WatchItem(
+            topic_id=2331323,
+            source_key=source.key,
+            title="普通分享帖",
+            url="https://linux.do/t/topic/2331323",
+            author="alice",
+            created_at=NOW,
+            excerpt="普通内容",
+        )
+        return [item], "json", "api"
+
+
 class _FakeStore:
     def __init__(self) -> None:
         self.settings = {
@@ -107,6 +143,7 @@ class _FakeStore:
         self.push_failures: list[tuple[int, str]] = []
         self.due = True
         self.inserted = True
+        self.should_push = None
 
     def get_cdkey_settings(self):
         return dict(self.settings)
@@ -120,6 +157,11 @@ class _FakeStore:
     def upsert_cdkey_detection(self, **kwargs):
         self.detections.append(kwargs)
         return len(self.detections), self.inserted
+
+    def should_push_cdkey_detection(self, detection_id, *, now, cooldown_hours):
+        if self.should_push is None:
+            return self.inserted
+        return self.should_push
 
     def mark_cdkey_pushed(self, detection_id, *, pushed_at):
         self.pushed.append(detection_id)
@@ -159,6 +201,7 @@ class _ClaimStore(_FakeStore):
         self.settings["daily_claim_limit"] = 5
         self.claim_updates: list[tuple[int, str, str]] = []
         self.claim_events: list[dict] = []
+        self.claim_runs: list[dict] = []
         self.claim_detections = [
             {
                 "id": 1,
@@ -203,6 +246,13 @@ class _ClaimStore(_FakeStore):
     def record_cdkey_claim_event(self, **kwargs):
         self.claim_events.append(kwargs)
         return len(self.claim_events)
+
+    def record_cdkey_run(self, **kwargs):
+        if kwargs.get("task_key") == "cdkey::claim":
+            self.claim_runs.append(kwargs)
+        else:
+            self.runs.append(kwargs)
+        return len(self.claim_runs) + len(self.runs)
 
 
 @pytest.mark.asyncio
@@ -306,6 +356,47 @@ async def test_cdkey_scan_does_not_push_duplicate_insertions():
 
 
 @pytest.mark.asyncio
+async def test_cdkey_scan_pushes_repeat_after_dedup_cooldown():
+    store = _FakeStore()
+    store.inserted = False
+    store.should_push = True
+    store.settings["dedup_cooldown_hours"] = 24
+    notifier = _FakeNotifier()
+
+    await run_cdkey_scan_tick(
+        runtime=_runtime(notifier=notifier),
+        store=store,
+        now=NOW,
+    )
+
+    assert store.pushed == [1]
+    assert store.runs[0]["pushed_count"] == 1
+    assert len(notifier.payloads) == 1
+    assert "再次发现" in notifier.payloads[0].body
+
+
+@pytest.mark.asyncio
+async def test_cdkey_scan_can_sample_body_when_title_and_excerpt_are_not_candidates():
+    store = _FakeStore()
+    notifier = _FakeNotifier()
+    dispatcher = _BodyOnlyReceiveUrlDispatcher()
+
+    await run_cdkey_scan_tick(
+        runtime={
+            **_runtime(dispatcher=dispatcher, notifier=notifier),
+            "cdkey_body_sample_limit": 1,
+        },
+        store=store,
+        now=NOW,
+    )
+
+    assert dispatcher.collector.topic_content_calls == [(2331323, 5)]
+    assert store.runs[0]["candidate_count"] == 1
+    assert store.runs[0]["detected_count"] == 1
+    assert store.detections[0]["found_in"] == "body"
+
+
+@pytest.mark.asyncio
 async def test_cdkey_scan_records_per_source_fetch_error():
     store = _FakeStore()
     dispatcher = _FakeDispatcher(collector=_FakeCollector(error=RuntimeError("boom")))
@@ -354,6 +445,20 @@ async def test_cdkey_claim_tick_uses_executor_when_enabled():
     ]
     assert store.claim_events[-1]["status"] == "claimed"
     assert len(notifier.payloads) == 1
+    assert store.claim_runs == [
+        {
+            "run_at": NOW,
+            "task_key": "cdkey::claim",
+            "source_key": "claim",
+            "collector": "api",
+            "fetched_count": 1,
+            "candidate_count": 1,
+            "detected_count": 0,
+            "pushed_count": 0,
+            "claimed_count": 1,
+            "error": None,
+        }
+    ]
 
 
 @pytest.mark.asyncio

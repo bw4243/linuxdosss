@@ -1126,6 +1126,29 @@ class WatchStore:
             ).fetchone()
         return dict(row) if row is not None else None
 
+    def should_push_cdkey_detection(
+        self,
+        detection_id: int,
+        *,
+        now: datetime,
+        cooldown_hours: int,
+    ) -> bool:
+        """Return whether a CDKey detection should be pushed now.
+
+        New detections are pushed by the caller via the ``inserted`` flag.
+        Existing detections only repeat-push after the configured cooldown.
+        """
+        if cooldown_hours <= 0:
+            return True
+        detection = self.get_cdkey_detection(detection_id)
+        if detection is None:
+            return False
+        pushed_at = _parse_iso(detection.get("pushed_at"))
+        if pushed_at is None:
+            return True
+        anchor = now if now.tzinfo is not None else now.replace(tzinfo=timezone.utc)
+        return anchor - pushed_at >= timedelta(hours=int(cooldown_hours))
+
     def enqueue_cdkey_manual_claim(self, detection_id: int) -> bool:
         now_dt = datetime.now(tz=timezone.utc)
         now = _iso(now_dt)

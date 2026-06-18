@@ -355,6 +355,43 @@ class TestCDKeyDetections(_CDKeyStoreCase):
         self.assertEqual(row["receive_uuid"], "55555555-2222-3333-4444-555555555555")
         self.assertIsNone(self.store.get_cdkey_detection(9999))
 
+    def test_should_push_cdkey_detection_honors_cooldown(self) -> None:
+        detection_id, _ = self.store.upsert_cdkey_detection(
+            receive_uuid="66666666-2222-3333-4444-555555555555",
+            receive_url="https://cdk.linux.do/receive/66666666-2222-3333-4444-555555555555",
+            topic_id=6,
+            topic_url="https://linux.do/t/6",
+            topic_title="CDKey",
+            source_key="latest",
+            found_in="body",
+            seen_at=_utc(10),
+        )
+
+        self.assertTrue(
+            self.store.should_push_cdkey_detection(
+                detection_id,
+                now=_utc(10),
+                cooldown_hours=24,
+            )
+        )
+
+        self.store.mark_cdkey_pushed(detection_id, pushed_at=_utc(10))
+
+        self.assertFalse(
+            self.store.should_push_cdkey_detection(
+                detection_id,
+                now=_utc(11),
+                cooldown_hours=24,
+            )
+        )
+        self.assertTrue(
+            self.store.should_push_cdkey_detection(
+                detection_id,
+                now=_utc(11, day=9),
+                cooldown_hours=24,
+            )
+        )
+
 
 class TestCDKeyRuns(_CDKeyStoreCase):
     def test_source_due_uses_cdkey_run_history_not_watch_runs(self) -> None:

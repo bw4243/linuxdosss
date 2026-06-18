@@ -1241,6 +1241,18 @@ class TestCDKeyAPI:
         mock_assembly,
     ):
         store = mock_assembly.store.return_value
+        store.save_cdkey_settings.return_value = {
+            "enabled": False,
+            "sources": "latest",
+            "scan_interval_minutes": 2,
+            "mode": "auto_claim",
+            "claim_delay_seconds_min": 3,
+            "claim_delay_seconds_max": 9,
+            "claim_failure_cooldown_minutes": 60,
+            "daily_claim_limit": 5,
+            "dedup_cooldown_hours": 24,
+            "risk_acknowledged": True,
+        }
 
         resp = client.put(
             "/watch/cdkey/settings",
@@ -1324,7 +1336,7 @@ class TestCDKeyAPI:
         assert "auto_claim requires risk_acknowledged=true" in resp.json()["detail"]
         store.save_cdkey_settings.assert_not_called()
 
-    def test_update_cdkey_settings_allows_auto_claim_with_submitted_risk_ack(
+    def test_update_cdkey_settings_rejects_auto_claim_when_gate_is_no_go(
         self,
         client,
         operator_token,
@@ -1350,9 +1362,47 @@ class TestCDKeyAPI:
             json={"mode": "auto_claim", "risk_acknowledged": True},
         )
 
+        assert resp.status_code == 422
+        assert "auto_claim requires release gate decision=go" in resp.json()["detail"]
+        store.save_cdkey_settings.assert_not_called()
+
+    def test_update_cdkey_settings_allows_auto_claim_with_submitted_risk_ack_and_go_gate(
+        self,
+        client,
+        operator_token,
+        mock_assembly,
+    ):
+        store = mock_assembly.store.return_value
+        store.save_cdkey_settings.return_value = {
+            "enabled": False,
+            "sources": "latest",
+            "scan_interval_minutes": 2,
+            "mode": "auto_claim",
+            "claim_delay_seconds_min": 3,
+            "claim_delay_seconds_max": 9,
+            "claim_failure_cooldown_minutes": 60,
+            "daily_claim_limit": 5,
+            "dedup_cooldown_hours": 24,
+            "risk_acknowledged": True,
+        }
+
+        with patch(
+            "web_admin.services.watch_operator.cdkey_gate_summary",
+            return_value={
+                "decision": "go",
+                "blockers": [],
+                "has_live_har": True,
+                "auto_claim_default_enabled": False,
+            },
+        ):
+            resp = client.put(
+                "/watch/cdkey/settings",
+                headers=_auth(operator_token),
+                json={"mode": "auto_claim", "risk_acknowledged": True},
+            )
+
         assert resp.status_code == 200
         assert resp.json()["risk_acknowledged"] is True
-        store.get_cdkey_settings.assert_not_called()
         store.save_cdkey_settings.assert_called_once_with(
             {"mode": "auto_claim", "risk_acknowledged": True}
         )

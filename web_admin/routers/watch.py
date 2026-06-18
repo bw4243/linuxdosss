@@ -611,6 +611,19 @@ def update_cdkey_settings(
             status_code=422,
             detail="auto_claim requires risk_acknowledged=true",
         )
+    if mode == "auto_claim":
+        from web_admin.services import watch_operator
+
+        gate = watch_operator.cdkey_gate_summary(
+            Path(__file__).resolve().parents[2],
+            {**store.get_cdkey_settings(), **payload},
+        )
+        if gate.get("decision") != "go":
+            blockers = ",".join(str(item) for item in gate.get("blockers", ()) or ())
+            detail = "auto_claim requires release gate decision=go"
+            if blockers:
+                detail = f"{detail}; blockers={blockers}"
+            raise HTTPException(status_code=422, detail=detail)
     try:
         saved = store.save_cdkey_settings(payload)
         assembly.reload_runtime()
