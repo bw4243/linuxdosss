@@ -5,8 +5,9 @@ from __future__ import annotations
 import json
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
+import httpx
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 
@@ -27,6 +28,7 @@ _API_COOKIES = _PROJECT_ROOT / "dev_data" / "user_data" / "cookies.json"
 # Auth cookie names (from GUI's _clear_stale_auth_cookies)
 _AUTH_COOKIES = ("_t", "_forum_session")
 _CF_COOKIE = "cf_clearance"
+_BASE_URL = "https://linux.do"
 
 
 # ── Response models ──────────────────────────────────────────────
@@ -36,6 +38,13 @@ class SessionStatus(BaseModel):
     has_cf_clearance: bool
     cookie_sources: Dict[str, bool]
     checked_at: str
+
+
+class VerifyResult(BaseModel):
+    valid: bool
+    username: Optional[str] = None
+    user_id: Optional[int] = None
+    message: Optional[str] = None
 
 
 # ── Helpers ──────────────────────────────────────────────────────
@@ -77,3 +86,42 @@ def session_status(user=Depends(_read_dep)) -> SessionStatus:
         },
         checked_at=datetime.now(timezone.utc).isoformat(),
     )
+
+
+@router.get("/verify", response_model=VerifyResult)
+def session_verify(user=Depends(_read_dep)) -> VerifyResult:
+    """Verify cookies against the live forum API.
+
+    Unlike /status (local-only), this makes an HTTP request to
+    /session/current.json to confirm the session is still valid.
+    """
+    cookies = _load_cookies(_API_COOKIES)
+    if not _has_auth(cookies):
+        return VerifyResult(valid=False, message="无有效 cookie")
+
+    cookie_header = "; ".join(f"{k}={v}" for k, v in cookies.items() if k in _AUTH_COOKIES)
+    try:
+        resp = httpx.get(
+            f"{_BASE_URL}/session/current.json",
+            headers={
+                "Cookie": cookie_header,
+                "Referer": _BASE_URL,
+                "Origin": _BASE_URL,
+            },
+            timeout=10,
+            follow_redirects=True,
+        )
+    except (httpx.RequestError, json.JSONDecodeError) as exc:
+        return VerifyResult(valid=False, message=str(exc))
+
+    if resp.status_code == 200:
+        data = resp.json()
+        user_info = data.get("user") or {}
+        return VerifyResult(
+            valid=True,
+            username=user_info.get("username"),
+            user_id=data.get("current_user_id") or user_info.get("id"),
+        )
+
+    # 401 / 403 -> cookies expired
+    return VerifyResult(valid=False, message="cookie 已过期，请重新登录")
