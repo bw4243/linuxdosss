@@ -14,10 +14,10 @@ export interface VerifyResult {
   valid: boolean;
   username: string | null;
   user_id: number | null;
-  message: string;
+  message: string | null;
 }
 
 export interface RefreshResult {
   success: boolean;
-  message: string;
+  message: string | null;
 }

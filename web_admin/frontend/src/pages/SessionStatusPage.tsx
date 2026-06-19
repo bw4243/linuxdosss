@@ -37,10 +37,10 @@ export function SessionStatusPage() {
     try {
       const result = await api.post<RefreshResult>('/session/refresh');
       if (result.success) {
-        showToast('success', result.message);
+        showToast('success', result.message || '刷新成功');
         status.refresh();
       } else {
-        showToast('error', result.message);
+        showToast('error', result.message || '刷新失败');
       }
     } catch (err) {
       if (err instanceof ApiRequestError) {
@@ -56,8 +56,8 @@ export function SessionStatusPage() {
   if (status.loading && !status.data) {
     return (
       <div className="page">
-        <h1 className="page__title">登录状态</h1>
-        <p>加载中...</p>
+        <h1>登录状态</h1>
+        <div className="card-loading"><div className="loading-spinner" /></div>
       </div>
     );
   }
@@ -65,8 +65,11 @@ export function SessionStatusPage() {
   if (status.error) {
     return (
       <div className="page">
-        <h1 className="page__title">登录状态</h1>
-        <p className="error-text">加载失败: {status.error}</p>
+        <h1>登录状态</h1>
+        <div className="error-alert">
+          <p>加载失败: {status.error}</p>
+          <button className="btn-retry" onClick={status.refresh}>重试</button>
+        </div>
       </div>
     );
   }
@@ -75,8 +78,7 @@ export function SessionStatusPage() {
 
   return (
     <div className="page">
-      <h1 className="page__title">登录状态</h1>
-      <p className="page__subtitle">Linux.do 论坛账号登录状态</p>
+      <h1>登录状态</h1>
 
       {/* Status card */}
       <div className="card" style={{ maxWidth: 560 }}>
@@ -91,61 +93,53 @@ export function SessionStatusPage() {
         </div>
 
         <div className="card__body">
-          <table className="detail-table" style={{ width: '100%' }}>
-            <tbody>
-              <tr>
-                <td className="detail-table__label">浏览器 Cookie</td>
-                <td>
-                  {s.cookie_sources.browser ? (
-                    <span className="status-badge status-badge--running">有效</span>
-                  ) : (
-                    <span className="status-badge status-badge--stopped">缺失</span>
-                  )}
-                </td>
-              </tr>
-              <tr>
-                <td className="detail-table__label">API Cookie</td>
-                <td>
-                  {s.cookie_sources.api ? (
-                    <span className="status-badge status-badge--running">有效</span>
-                  ) : (
-                    <span className="status-badge status-badge--stopped">缺失</span>
-                  )}
-                </td>
-              </tr>
-              <tr>
-                <td className="detail-table__label">CF Clearance</td>
-                <td>
-                  {s.has_cf_clearance ? (
-                    <span className="status-badge status-badge--running">存在</span>
-                  ) : (
-                    <span className="status-badge status-badge--unknown">缺失</span>
-                  )}
-                </td>
-              </tr>
-              <tr>
-                <td className="detail-table__label">检测时间</td>
-                <td className="detail-table__value">{formatTime(s.checked_at)}</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
+          <div className="status-detail">
+            <div className="status-detail__row">
+              <span className="status-detail__label">浏览器 Cookie</span>
+              {s.cookie_sources.browser ? (
+                <span className="status-badge status-badge--running">有效</span>
+              ) : (
+                <span className="status-badge status-badge--stopped">缺失</span>
+              )}
+            </div>
+            <div className="status-detail__row">
+              <span className="status-detail__label">API Cookie</span>
+              {s.cookie_sources.api ? (
+                <span className="status-badge status-badge--running">有效</span>
+              ) : (
+                <span className="status-badge status-badge--stopped">缺失</span>
+              )}
+            </div>
+            <div className="status-detail__row">
+              <span className="status-detail__label">CF Clearance</span>
+              {s.has_cf_clearance ? (
+                <span className="status-badge status-badge--running">存在</span>
+              ) : (
+                <span className="status-badge status-badge--unknown">缺失</span>
+              )}
+            </div>
+            <div className="status-detail__row">
+              <span className="status-detail__label">检测时间</span>
+              <span>{formatTime(s.checked_at)}</span>
+            </div>
+          </div>
 
-        <div className="card__footer" style={{ display: 'flex', gap: 8 }}>
-          <button
-            className="btn btn--primary"
-            onClick={handleVerify}
-            disabled={verifyLoading}
-          >
-            {verifyLoading ? '验证中...' : '在线验证'}
-          </button>
-          <button
-            className="btn btn--secondary"
-            onClick={handleRefresh}
-            disabled={refreshLoading}
-          >
-            {refreshLoading ? '刷新中...' : '刷新 Cookie'}
-          </button>
+          <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
+            <button
+              className="btn btn--primary"
+              onClick={handleVerify}
+              disabled={verifyLoading}
+            >
+              {verifyLoading ? '验证中...' : '在线验证'}
+            </button>
+            <button
+              className="btn btn--secondary"
+              onClick={handleRefresh}
+              disabled={refreshLoading}
+            >
+              {refreshLoading ? '刷新中...' : '刷新 Cookie'}
+            </button>
+          </div>
         </div>
       </div>
 
@@ -177,7 +171,7 @@ export function SessionStatusPage() {
           </div>
           <div className="card__body">
             <p>当前未检测到有效的登录 Cookie。请在服务器终端执行以下命令完成登录：</p>
-            <pre className="code-block" style={{ marginTop: 8 }}>
+            <pre style={{ marginTop: 8, padding: '8px 12px', background: 'var(--color-bg-muted)', borderRadius: 4, fontSize: 13, overflowX: 'auto' }}>
               python3 bootstrap_login_profile.py
             </pre>
             <p style={{ marginTop: 8, color: 'var(--color-text-muted)' }}>
