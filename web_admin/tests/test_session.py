@@ -1,9 +1,10 @@
-"""Tests for /session/status endpoint."""
+"""Tests for /session/status and /session/verify endpoints."""
 
 import json
 import os
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
@@ -111,3 +112,65 @@ def test_status_requires_auth(client):
     """Unauthenticated request -> 401."""
     resp = client.get("/session/status")
     assert resp.status_code == 401
+
+
+# ── /session/verify ─────────────────────────────────────────────
+
+
+def test_verify_success(client, token, tmp_path):
+    """Valid cookies + successful API call -> valid True with user info."""
+    api_file = tmp_path / "cookies.json"
+    api_file.write_text(json.dumps({"_t": "tok", "_forum_session": "sess"}))
+
+    mock_resp = MagicMock()
+    mock_resp.status_code = 200
+    mock_resp.json.return_value = {
+        "current_user_id": 42,
+        "user": {"id": 42, "username": "testuser"},
+    }
+
+    with patch("web_admin.routers.session._API_COOKIES", api_file), \
+         patch("httpx.get", return_value=mock_resp):
+        resp = client.get("/session/verify", headers=_auth(token))
+    data = resp.json()
+    assert data["valid"] is True
+    assert data["username"] == "testuser"
+    assert data["user_id"] == 42
+
+
+def test_verify_expired_cookies(client, token, tmp_path):
+    """API returns 401 -> valid False, message mentions expiry."""
+    api_file = tmp_path / "cookies.json"
+    api_file.write_text(json.dumps({"_t": "tok", "_forum_session": "sess"}))
+
+    mock_resp = MagicMock()
+    mock_resp.status_code = 401
+
+    with patch("web_admin.routers.session._API_COOKIES", api_file), \
+         patch("httpx.get", return_value=mock_resp):
+        resp = client.get("/session/verify", headers=_auth(token))
+    data = resp.json()
+    assert data["valid"] is False
+    assert "过期" in data["message"]
+
+
+def test_verify_no_local_cookies(client, token, tmp_path):
+    """No cookie file on disk -> valid False, message about missing cookies."""
+    with patch("web_admin.routers.session._API_COOKIES", tmp_path / "nope.json"):
+        resp = client.get("/session/verify", headers=_auth(token))
+    data = resp.json()
+    assert data["valid"] is False
+    assert "无有效 cookie" in data["message"]
+
+
+def test_verify_network_error(client, token, tmp_path):
+    """httpx.RequestError during verification -> valid False with error detail."""
+    api_file = tmp_path / "cookies.json"
+    api_file.write_text(json.dumps({"_t": "tok", "_forum_session": "sess"}))
+
+    with patch("web_admin.routers.session._API_COOKIES", api_file), \
+         patch("httpx.get", side_effect=httpx.ConnectError("timeout")):
+        resp = client.get("/session/verify", headers=_auth(token))
+    data = resp.json()
+    assert data["valid"] is False
+    assert "timeout" in data["message"]
