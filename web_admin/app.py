@@ -23,6 +23,7 @@ from .routers.health import router as health_router
 from .routers.messages import router as messages_router
 from .routers.metrics import router as metrics_router
 from .routers.recommendations import router as recommendations_router
+from .routers.session import router as session_router
 from .routers.watch import router as watch_router
 from .routers.watch_tuning import router as watch_tuning_router
 from .services.audit_log import AuditLog, AuditLogQueue
@@ -138,6 +139,7 @@ def create_app(config: WebAdminConfig | None = None) -> FastAPI:
     app.include_router(recommendations_router)
     app.include_router(experiments_router)
     app.include_router(messages_router)
+    app.include_router(session_router)
 
     # --- Frontend static files (production mode) ---
     _mount_frontend(app)
