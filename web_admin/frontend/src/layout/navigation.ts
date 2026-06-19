@@ -76,6 +76,13 @@ export const navItems: NavItem[] = [
     readOnlyForViewer: true,
   },
   {
+    key: 'session',
+    label: '登录状态',
+    path: '/session',
+    icon: '🔐',
+    minRole: 'viewer',
+  },
+  {
     key: 'notifier',
     label: 'Notifier',
     path: '/admin/notifier',
