@@ -174,3 +174,37 @@ def test_verify_network_error(client, token, tmp_path):
     data = resp.json()
     assert data["valid"] is False
     assert "timeout" in data["message"]
+
+
+# ── /session/refresh ─────────────────────────────────────────────
+
+
+def test_refresh_success(client, token):
+    mock_result = MagicMock()
+    mock_result.returncode = 0
+
+    with patch("subprocess.run", return_value=mock_result):
+        resp = client.post("/session/refresh", headers=_auth(token))
+    data = resp.json()
+    assert data["success"] is True
+
+
+def test_refresh_failure(client, token):
+    mock_result = MagicMock()
+    mock_result.returncode = 1
+    mock_result.stderr = "cookie file not found"
+
+    with patch("subprocess.run", return_value=mock_result):
+        resp = client.post("/session/refresh", headers=_auth(token))
+    data = resp.json()
+    assert data["success"] is False
+    assert "cookie file not found" in data["message"]
+
+
+def test_refresh_timeout(client, token):
+    import subprocess
+    with patch("subprocess.run", side_effect=subprocess.TimeoutExpired(cmd="x", timeout=60)):
+        resp = client.post("/session/refresh", headers=_auth(token))
+    data = resp.json()
+    assert data["success"] is False
+    assert "超时" in data["message"]
