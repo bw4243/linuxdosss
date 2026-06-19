@@ -117,11 +117,14 @@ def session_verify(user=Depends(_read_dep)) -> VerifyResult:
             timeout=10,
             follow_redirects=True,
         )
-    except (httpx.RequestError, json.JSONDecodeError) as exc:
-        return VerifyResult(valid=False, message=str(exc))
+    except httpx.RequestError as exc:
+        return VerifyResult(valid=False, message=f"验证请求失败: {exc}")
 
     if resp.status_code == 200:
-        data = resp.json()
+        try:
+            data = resp.json()
+        except json.JSONDecodeError:
+            return VerifyResult(valid=False, message="API 返回了非 JSON 响应")
         user_info = data.get("user") or {}
         return VerifyResult(
             valid=True,

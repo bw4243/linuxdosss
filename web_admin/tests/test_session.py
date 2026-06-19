@@ -176,6 +176,22 @@ def test_verify_network_error(client, token, tmp_path):
     assert "timeout" in data["message"]
 
 
+def test_verify_malformed_json_response(client, token, tmp_path):
+    """API returns HTTP 200 with non-JSON body -> valid False, no crash."""
+    api_file = tmp_path / "cookies.json"
+    api_file.write_text(json.dumps({"_t": "tok", "_forum_session": "sess"}))
+
+    mock_resp = MagicMock()
+    mock_resp.status_code = 200
+    mock_resp.json.side_effect = json.JSONDecodeError("bad json", "", 0)
+
+    with patch("web_admin.routers.session._API_COOKIES", api_file), \
+         patch("httpx.get", return_value=mock_resp):
+        resp = client.get("/session/verify", headers=_auth(token))
+    data = resp.json()
+    assert data["valid"] is False
+
+
 # ── /session/refresh ─────────────────────────────────────────────
 
 
