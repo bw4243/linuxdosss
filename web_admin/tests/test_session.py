@@ -183,10 +183,14 @@ def test_refresh_success(client, token):
     mock_result = MagicMock()
     mock_result.returncode = 0
 
-    with patch("subprocess.run", return_value=mock_result):
+    with patch("web_admin.routers.session.subprocess.run", return_value=mock_result) as mock_run:
         resp = client.post("/session/refresh", headers=_auth(token))
     data = resp.json()
     assert data["success"] is True
+    mock_run.assert_called_once()
+    cmd = mock_run.call_args[0][0]
+    assert cmd[0] == "python3"
+    assert cmd[-1] == "--once"
 
 
 def test_refresh_failure(client, token):
@@ -194,7 +198,7 @@ def test_refresh_failure(client, token):
     mock_result.returncode = 1
     mock_result.stderr = "cookie file not found"
 
-    with patch("subprocess.run", return_value=mock_result):
+    with patch("web_admin.routers.session.subprocess.run", return_value=mock_result):
         resp = client.post("/session/refresh", headers=_auth(token))
     data = resp.json()
     assert data["success"] is False
@@ -203,7 +207,7 @@ def test_refresh_failure(client, token):
 
 def test_refresh_timeout(client, token):
     import subprocess
-    with patch("subprocess.run", side_effect=subprocess.TimeoutExpired(cmd="x", timeout=60)):
+    with patch("web_admin.routers.session.subprocess.run", side_effect=subprocess.TimeoutExpired(cmd="x", timeout=60)):
         resp = client.post("/session/refresh", headers=_auth(token))
     data = resp.json()
     assert data["success"] is False

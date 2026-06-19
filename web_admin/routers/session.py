@@ -153,7 +153,7 @@ def session_refresh(user=Depends(_read_dep)) -> RefreshResult:
 
     try:
         result = subprocess.run(
-            ["python3", str(script)],
+            ["python3", str(script), "--once"],
             capture_output=True,
             text=True,
             timeout=60,
