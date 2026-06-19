@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Optional
@@ -44,6 +45,11 @@ class VerifyResult(BaseModel):
     valid: bool
     username: Optional[str] = None
     user_id: Optional[int] = None
+    message: Optional[str] = None
+
+
+class RefreshResult(BaseModel):
+    success: bool
     message: Optional[str] = None
 
 
@@ -125,3 +131,39 @@ def session_verify(user=Depends(_read_dep)) -> VerifyResult:
 
     # 401 / 403 -> cookies expired
     return VerifyResult(valid=False, message="cookie 已过期，请重新登录")
+
+
+_REFRESH_SCRIPT = _PROJECT_ROOT / "refresh_api_cookies.py"
+
+
+@router.post("/refresh", response_model=RefreshResult)
+def session_refresh(user=Depends(_read_dep)) -> RefreshResult:
+    """Run the cookie refresh script and return the result.
+
+    Validates that the script path is within the project root to prevent
+    path traversal attacks.
+    """
+    script = _REFRESH_SCRIPT
+    # Security: ensure the resolved script path stays inside the project root
+    if not script.resolve().is_relative_to(_PROJECT_ROOT):
+        return RefreshResult(success=False, message="脚本路径不安全")
+
+    if not script.is_file():
+        return RefreshResult(success=False, message="刷新脚本不存在")
+
+    try:
+        result = subprocess.run(
+            ["python3", str(script)],
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+    except subprocess.TimeoutExpired:
+        return RefreshResult(success=False, message="刷新超时")
+    except (subprocess.SubprocessError, OSError) as exc:
+        return RefreshResult(success=False, message=str(exc))
+
+    if result.returncode == 0:
+        return RefreshResult(success=True)
+
+    return RefreshResult(success=False, message=result.stderr or "刷新失败")
