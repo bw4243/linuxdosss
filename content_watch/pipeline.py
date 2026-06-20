@@ -142,6 +142,18 @@ class EnrichmentPipeline:
                 failed.append(topic_id)
                 continue
 
+            # Title-only fallback: when content fetch fails, build a
+            # minimal TopicContent from the title so the semantic judge
+            # can still evaluate it instead of marking as skipped_no_content.
+            if content is None:
+                content = TopicContent(
+                    topic_id=candidate.item.topic_id,
+                    title=candidate.item.title,
+                    content=candidate.item.title,
+                    replies=[],
+                    reply_count=0,
+                )
+
             content = self._cap_replies(content)
             verdict = score_item(
                 candidate_rules, candidate.item, self._weights, content=content

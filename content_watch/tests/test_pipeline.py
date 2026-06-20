@@ -125,6 +125,34 @@ def _run(coro):
 
 
 class TestEndToEnd:
+    def test_pipeline_creates_fallback_content_when_fetch_returns_none(self, weights) -> None:
+        """When fetch_topic_content returns None, pipeline should build
+        a minimal TopicContent from the title instead of skipping."""
+        items = [_item(201, "端午快乐！送出小米MIMO模型 380亿额度 免费分享")]
+        # Collector returns None for content fetch (empty contents dict)
+        collector = _FakeCollector(items, contents={})
+        rule = WatchRule(
+            name="mimo", enabled=True, source_expr="latest",
+            include_keywords=("mimo",), threshold=0.0,
+        )
+        pipeline = EnrichmentPipeline(
+            CollectorDispatcher(collector), weights
+        )
+
+        result = _run(pipeline.enrich(
+            candidates=[_candidate(items[0], weights)],
+            rules=[rule],
+            collector=collector,
+        ))
+
+        assert len(result.hits) == 1
+        hit = result.hits[0]
+        # Content should be the fallback TopicContent with title as content
+        assert hit.content is not None
+        assert hit.content.content == "端午快乐！送出小米MIMO模型 380亿额度 免费分享"
+        assert hit.content.replies == []
+        assert hit.content.reply_count == 0
+
     def test_scanner_then_pipeline_produces_enriched_hits(self, weights) -> None:
         """Integration test required by the DoD.
 
