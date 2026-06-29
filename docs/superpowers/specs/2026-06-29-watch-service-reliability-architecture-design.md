@@ -448,6 +448,11 @@ Success:
 - common operational changes do not require full Web Admin restart;
 - remaining restart cases are clear.
 
+Implementation plan note:
+
+- Runtime reload is delivered as `/watch/reload` plus assembly-level reload timestamp.
+- Config versioning remains out of scope for the first implementation.
+
 ## Acceptance Criteria
 
 The optimization is acceptable when:

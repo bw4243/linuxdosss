@@ -347,6 +347,15 @@ class TestLifecycle:
         assert resp.status_code == 200
         mock_assembly.service().restart.assert_called_once()
 
+    def test_watch_reload_endpoint_reports_reloaded(self, client, operator_token, mock_assembly):
+        mock_assembly.reload_runtime.return_value = None
+
+        resp = client.post("/watch/reload", headers=_auth(operator_token))
+
+        assert resp.status_code == 200
+        assert resp.json()["status"] == "reloaded"
+        mock_assembly.reload_runtime.assert_called_once()
+
     def test_start_as_viewer_forbidden(self, client, viewer_token):
         resp = client.post("/watch/start", headers=_auth(viewer_token))
         assert resp.status_code == 403

@@ -135,6 +135,7 @@ class WatchRuntimeAssembly:
         self._runtime: Optional[dict] = None
         self._service: Any = None
         self._last_error: Optional[str] = None
+        self._last_reload_at: Optional[str] = None
 
     # ------------------------------------------------------------------
     # Diagnostics
@@ -156,7 +157,10 @@ class WatchRuntimeAssembly:
             runtime = {}
         from .ticks import get_watch_health_snapshot
 
-        return get_watch_health_snapshot(runtime)
+        payload = get_watch_health_snapshot(runtime)
+        payload.setdefault("scheduler", {})
+        payload["scheduler"]["last_reload_at"] = self._last_reload_at
+        return payload
 
     # ------------------------------------------------------------------
     # Lazy accessors
@@ -419,6 +423,9 @@ class WatchRuntimeAssembly:
         self._rebuild_runtime()
         if was_running:
             self.service().start()
+        from datetime import datetime, timezone
+
+        self._last_reload_at = datetime.now(tz=timezone.utc).isoformat()
 
     def update_runtime_settings(self, settings: Any) -> bool:
         """Apply a settings snapshot to the cached runtime in place.

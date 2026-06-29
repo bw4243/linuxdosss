@@ -25,6 +25,7 @@ import pytest
 from ai_comment_core.api_scraper import Reply, TopicContent
 from ai_comment_core.monitor_source_parser import MonitorSource
 
+from content_watch.collectors import CollectorFetchError
 from content_watch.collectors.api_collector import ApiCollector
 from content_watch.models import WatchItem
 from content_watch.runner import WatchRunner
@@ -154,11 +155,13 @@ class TestFetchTopics:
         assert items == []
         assert method == "json"
 
-    def test_failed_method_marker_propagates(self, runner) -> None:
+    def test_failed_method_empty_response_raises_collector_error(self, runner) -> None:
         client = _FakeClient(topics=[], method="failed")
         collector = ApiCollector(client)
-        _, method = _run(runner, collector.fetch_topics(SOURCE))
-        assert method == "failed"
+        with pytest.raises(CollectorFetchError) as exc_info:
+            _run(runner, collector.fetch_topics(SOURCE))
+        assert exc_info.value.category == "unknown"
+        assert "no topics returned" in str(exc_info.value)
 
     def test_malformed_row_is_skipped_others_pass(self, runner, caplog) -> None:
         rows = [

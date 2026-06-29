@@ -103,6 +103,11 @@ class WatchStatusResponse(BaseModel):
     health: HealthResponse = Field(default_factory=HealthResponse)
 
 
+class ReloadResponse(BaseModel):
+    status: str
+    detail: str
+
+
 class SourcesResponse(BaseModel):
     schema_version: int = 2
     raw: str
@@ -1558,6 +1563,19 @@ def restart_watch(request: Request, user: User = Depends(_write_dep)):
     assembly = _get_assembly(request)
     assembly.service().restart()
     return {"detail": "Watch restarted"}
+
+
+@router.post("/reload", response_model=ReloadResponse)
+def reload_watch_runtime(request: Request, user: User = Depends(_write_dep)):
+    assembly = _get_assembly(request)
+    try:
+        assembly.reload_runtime()
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+    return ReloadResponse(
+        status="reloaded",
+        detail="Watch runtime reloaded",
+    )
 
 
 # --- Observability ---

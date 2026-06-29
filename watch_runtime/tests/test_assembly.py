@@ -182,6 +182,21 @@ class TestUpdateSources(unittest.TestCase):
             self.assertFalse(payload["sources"][1]["enabled"])
 
 
+class TestReloadRuntime(unittest.TestCase):
+    def test_reload_runtime_records_last_reload_at_in_health_snapshot(self):
+        config = WatchRuntimeConfig(
+            db_path="/tmp/test.db",
+            watch_profile_path=Path("/tmp/profile.json"),
+        )
+        assembly = WatchRuntimeAssembly(config)
+        assembly.runtime = MagicMock(return_value={})  # type: ignore[method-assign]
+
+        assembly.reload_runtime()
+        snapshot = assembly.health_snapshot()
+
+        self.assertIsNotNone(snapshot["scheduler"]["last_reload_at"])
+
+
 def _watch_settings(**overrides) -> WatchSettings:
     values = dict(
         scan_interval_minutes=5,
