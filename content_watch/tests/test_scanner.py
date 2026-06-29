@@ -12,7 +12,7 @@ from ai_comment_core.config import Config
 from ai_comment_core.monitor_source_parser import MonitorSource
 from ai_comment_core.settings import build_settings_for_test
 
-from content_watch.collectors import CollectorDispatcher
+from content_watch.collectors import CollectorDispatcher, CollectorFetchError
 from content_watch.models import WatchItem, WatchRule
 from content_watch.scanner import Scanner
 
@@ -254,6 +254,24 @@ class TestScanEdgeCases:
         assert result.error == "network gone"
         assert result.method == "failed"
         assert result.fetched == ()
+
+    def test_scanner_preserves_fetch_error_category(self, weights) -> None:
+        dispatcher = _dispatcher(
+            [],
+            raise_exc=CollectorFetchError(
+                "Cloudflare challenge response",
+                collector_kind="api",
+                cause=RuntimeError("blocked"),
+                category="cloudflare_challenge",
+            ),
+        )
+        scanner = Scanner(dispatcher, weights)
+
+        result = _run(scanner.scan(SOURCE, [], now=NOW))
+
+        assert result.error == "Cloudflare challenge response"
+        assert result.error_category == "cloudflare_challenge"
+        assert result.collector_kind == "api"
 
     def test_downgraded_gui_failure_records_gui_collector_kind(self, weights) -> None:
         api = _FakeCollector([], raise_exc=RuntimeError("api down"))

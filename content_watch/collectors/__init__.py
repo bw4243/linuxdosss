@@ -58,10 +58,12 @@ class CollectorFetchError(RuntimeError):
         *,
         collector_kind: WatchCollectorKind,
         cause: BaseException,
+        category: str = "unknown",
     ) -> None:
         super().__init__(message)
         self.collector_kind = collector_kind
         self.cause = cause
+        self.category = category
 
 
 @runtime_checkable
@@ -230,10 +232,13 @@ class CollectorDispatcher:
     ) -> Tuple[List[WatchItem], str, WatchCollectorKind]:
         fallback = self._fallback_collector(primary)
         if fallback is None:
+            if isinstance(primary_exc, CollectorFetchError):
+                raise primary_exc
             raise CollectorFetchError(
                 str(primary_exc) or primary_exc.__class__.__name__,
                 collector_kind=primary.KIND,
                 cause=primary_exc,
+                category=getattr(primary_exc, "category", "unknown"),
             ) from primary_exc
         return await self._do_fallback(source, primary, fallback)
 
@@ -259,6 +264,7 @@ class CollectorDispatcher:
                 str(exc) or exc.__class__.__name__,
                 collector_kind=fallback.KIND,
                 cause=exc,
+                category=getattr(exc, "category", "unknown"),
             ) from exc
         return items, method, fallback.KIND
 

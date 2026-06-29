@@ -28,8 +28,10 @@ from datetime import datetime, timezone
 from typing import List, Optional, Tuple
 
 from ai_comment_core.api_scraper import LinuxDoAPIClient, Reply, TopicContent
+from ai_comment_core.fetch_failures import format_fetch_failure
 from ai_comment_core.monitor_source_parser import MonitorSource
 
+from content_watch.collectors import CollectorFetchError
 from content_watch.models import WatchItem
 
 logger = logging.getLogger(__name__)
@@ -91,6 +93,21 @@ class ApiCollector:
         topics_6tuple, fetch_method = await loop.run_in_executor(
             None, self._client.fetch_source_topics, source
         )
+        if fetch_method == "failed" and not topics_6tuple:
+            failure = getattr(self._client, "last_fetch_failure", lambda: None)()
+            if failure is not None:
+                raise CollectorFetchError(
+                    format_fetch_failure(source.key, failure),
+                    collector_kind=self.KIND,
+                    cause=RuntimeError(failure.detail),
+                    category=failure.category,
+                )
+            raise CollectorFetchError(
+                f"source fetch failed for '{source.key}' [unknown] no topics returned",
+                collector_kind=self.KIND,
+                cause=RuntimeError("no topics returned"),
+                category="unknown",
+            )
 
         items: List[WatchItem] = []
         for row in topics_6tuple:

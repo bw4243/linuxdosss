@@ -88,6 +88,8 @@ class ScanResult:
         too_old_count:     Items dropped by the time prefilter.
         error:             Set when the dispatcher raised; otherwise
                           ``None`` (an empty source is not an error).
+        error_category:    Stable machine-readable failure category
+                          when ``error`` is set.
     """
 
     source_key: str
@@ -98,6 +100,7 @@ class ScanResult:
     blocked_count: int = 0
     too_old_count: int = 0
     error: Optional[str] = None
+    error_category: Optional[str] = None
 
 
 class Scanner:
@@ -163,6 +166,7 @@ class Scanner:
                 fetched=(),
                 candidates=(),
                 error=str(exc) or exc.__class__.__name__,
+                error_category=getattr(exc, "category", "unknown"),
             )
 
         # Detect silent fetch failure: dispatcher returned without raising
@@ -181,6 +185,7 @@ class Scanner:
                 fetched=(),
                 candidates=(),
                 error=error_msg,
+                error_category="unknown",
             )
 
         candidates: List[ScanCandidate] = []
