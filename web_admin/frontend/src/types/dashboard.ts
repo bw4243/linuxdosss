@@ -48,6 +48,24 @@ export interface WatchStatus {
   pending_count: number;
   last_scan_at: string | null;
   last_error: string | null;
+  health?: WatchHealth;
+}
+
+export interface WatchHealth {
+  overall_status: string;
+  sources: Record<string, unknown>;
+  cookie: {
+    has_cf_clearance?: boolean;
+    last_probe?: {
+      ok: boolean | null;
+      category: string | null;
+      detail: string | null;
+      status_code: number | null;
+    };
+    [key: string]: unknown;
+  };
+  notifiers: Record<string, unknown>;
+  scheduler: Record<string, unknown>;
 }
 
 export interface LogEntry {
@@ -66,5 +84,9 @@ export interface SourceHealth {
   interval_minutes: number | null;
   last_run_at: string | null;
   last_error: string | null;
+  consecutive_failures?: number;
+  last_error_category?: string | null;
+  last_success_at?: string | null;
+  last_failure_at?: string | null;
   health_status: 'ok' | 'error' | 'disabled' | 'never_run' | string;
 }

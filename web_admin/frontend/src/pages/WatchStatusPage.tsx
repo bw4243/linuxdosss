@@ -25,6 +25,9 @@ function SourceStatusBadge({ status }: { status: string }) {
   const classMap: Record<string, string> = {
     ok: 'status-badge--running',
     error: 'status-badge--error',
+    degraded: 'status-badge--error',
+    blocked: 'status-badge--error',
+    warning: 'status-badge--unknown',
     disabled: 'status-badge--stopped',
     never_run: 'status-badge--unknown',
   };
@@ -39,6 +42,16 @@ function SourceStatusBadge({ status }: { status: string }) {
       {labelMap[status] || status}
     </span>
   );
+}
+
+function HealthBadge({ status }: { status: string | undefined }) {
+  const value = status || 'unknown';
+  const className = value === 'ok'
+    ? 'status-badge--running'
+    : value === 'degraded' || value === 'blocked'
+      ? 'status-badge--error'
+      : 'status-badge--unknown';
+  return <span className={`status-badge ${className}`}>{value}</span>;
 }
 
 export function WatchStatusPage() {
@@ -148,6 +161,20 @@ export function WatchStatusPage() {
               <StatusBadge running={statusResult.data.running} lastError={statusResult.data.last_error} />
             </div>
             <div className="status-detail__row">
+              <span className="status-detail__label">总体健康</span>
+              <HealthBadge status={statusResult.data.health?.overall_status} />
+            </div>
+            {statusResult.data.health?.cookie?.last_probe ? (
+              <div className="status-detail__row">
+                <span className="status-detail__label">Cookie 探测</span>
+                <span>
+                  {statusResult.data.health.cookie.last_probe.ok
+                    ? '正常'
+                    : statusResult.data.health.cookie.last_probe.category || '异常'}
+                </span>
+              </div>
+            ) : null}
+            <div className="status-detail__row">
               <span className="status-detail__label">当前源</span>
               <span>{statusResult.data.current_source || '--'}</span>
             </div>
@@ -192,6 +219,8 @@ export function WatchStatusPage() {
                 <tr>
                   <th>源名称</th>
                   <th>状态</th>
+                  <th>连续失败</th>
+                  <th>错误类别</th>
                   <th>最近运行</th>
                   <th>错误信息</th>
                 </tr>
@@ -201,6 +230,8 @@ export function WatchStatusPage() {
                   <tr key={source.key}>
                     <td>{source.value || source.raw || source.key}</td>
                     <td><SourceStatusBadge status={source.health_status} /></td>
+                    <td>{source.consecutive_failures ? `连续失败 ${source.consecutive_failures} 次` : '--'}</td>
+                    <td className="td-muted">{source.last_error_category || '--'}</td>
                     <td className="td-nowrap">{formatTime(source.last_run_at)}</td>
                     <td className="td-muted">{source.last_error || '--'}</td>
                   </tr>
