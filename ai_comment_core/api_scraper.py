@@ -96,6 +96,13 @@ class LinuxDoAPIClient:
         }
         self._last_request_blueprint: Dict[str, Any] = {}
         self._last_fetch_failure: Optional[FetchFailure] = None
+        self._cookie_file_mtime_ns = self._cookie_mtime_ns()
+        self._last_cookie_probe: Dict[str, Any] = {
+            "ok": None,
+            "category": None,
+            "detail": None,
+            "status_code": None,
+        }
         
         # Circuit breaker state for rate limiting (CF-8: thresholds from cfg).
         self._circuit_breaker_failures = 0
@@ -112,6 +119,68 @@ class LinuxDoAPIClient:
 
     def _record_fetch_failure(self, failure: FetchFailure) -> None:
         self._last_fetch_failure = failure
+
+    def _cookie_mtime_ns(self) -> Optional[int]:
+        path = getattr(self.cookie_manager, "cookie_file", None)
+        try:
+            if path is not None and Path(path).exists():
+                return Path(path).stat().st_mtime_ns
+        except OSError:
+            return None
+        return None
+
+    def reload_cookies_if_changed(self) -> bool:
+        """Reload cookies.json when another process refreshed it."""
+        current_mtime = self._cookie_mtime_ns()
+        if current_mtime is None:
+            return False
+        if self._cookie_file_mtime_ns == current_mtime:
+            return False
+        self.cookies = self.cookie_manager.load_cookies()
+        self._cookie_file_mtime_ns = current_mtime
+        log.info("Reloaded API cookies after file change")
+        return True
+
+    def cookie_health_snapshot(self) -> Dict[str, Any]:
+        summary = self.cookie_manager.get_cookie_summary()
+        cookies = self.cookies or {}
+        return {
+            **summary,
+            "has_cf_clearance": bool(cookies.get("cf_clearance")),
+            "has_auth_cookies": bool(cookies.get("_t") and cookies.get("_forum_session")),
+            "cf_clearance_age_seconds": self.cookie_manager.get_cf_clearance_age_seconds(),
+            "last_probe": dict(self._last_cookie_probe),
+        }
+
+    def probe_cookie_health(self) -> Dict[str, Any]:
+        """Probe a cheap JSON endpoint and cache the cookie health result."""
+        url = f"{self.base_url}/latest.json"
+        try:
+            response = self._make_request("GET", url, header_flow="api_json")
+            failure = classify_http_response(response, url=url)
+            if failure is None:
+                self._last_cookie_probe = {
+                    "ok": True,
+                    "category": None,
+                    "detail": None,
+                    "status_code": int(getattr(response, "status_code", 0) or 0),
+                }
+            else:
+                self._last_cookie_probe = {
+                    "ok": False,
+                    "category": failure.category,
+                    "detail": failure.detail,
+                    "status_code": failure.status_code,
+                }
+        except Exception as exc:  # noqa: BLE001
+            failure = classify_exception(exc, url=url)
+            self._last_cookie_probe = {
+                "ok": False,
+                "category": failure.category,
+                "detail": failure.detail,
+                "status_code": failure.status_code,
+            }
+        return dict(self._last_cookie_probe)
 
     def _build_http2_pseudo_headers(self, method: str, url: str) -> Dict[str, str]:
         """构造仅用于对齐语义的 HTTP/2 pseudo-header 蓝图。"""
@@ -304,6 +373,7 @@ class LinuxDoAPIClient:
         # CF_CLEARANCE_TTL_SECONDS (0 disables), AUTO_REFRESH_COOKIES (master
         # switch from CF-4), and the circuit breaker.
         self._maybe_proactive_refresh()
+        self.reload_cookies_if_changed()
 
         if not self.session:
             self.session = self._create_session()
