@@ -104,6 +104,9 @@ def create_app(config: WebAdminConfig | None = None) -> FastAPI:
             push_log_hook=lambda **kw: _push_log_and_message(
                 push_log, messages_service, sse_broadcaster, **kw
             ),
+            system_alert_hook=lambda event: _system_alert_message(
+                messages_service, sse_broadcaster, event
+            ),
             extra_notify_channels_factory=lambda: [InAppNotifyChannel()],
             audit_hook=lambda **kw: audit_log.record(
                 user=kw.pop("user", None),
@@ -171,6 +174,21 @@ def _push_log_and_message(
         )
         for username, data in messages.items():
             sse_broadcaster.publish(username, data)
+
+
+def _system_alert_message(
+    messages_service: "InAppMessageService",
+    sse_broadcaster: "SSEBroadcaster",
+    event,
+) -> None:
+    created = messages_service.create_broadcast_messages(
+        title=event.title,
+        body=event.body,
+        category="system",
+        link=None,
+    )
+    for username, data in created.items():
+        sse_broadcaster.publish(username, data)
 
 
 # Paths that are handled by backend routers and must NOT be served as SPA.

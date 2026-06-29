@@ -83,6 +83,7 @@ class WatchRuntimeConfig:
     telemetry_hook: Optional[Callable[..., None]] = None
     push_log_hook: Optional[Callable[..., None]] = None
     audit_hook: Optional[Callable[..., None]] = None
+    system_alert_hook: Optional[Callable[[Any], None]] = None
     extra_notify_channels_factory: Optional[Callable[[], list[Any]]] = None
     judge_system_prompt: Optional[str] = None
     judge_user_prompt_template: Optional[str] = None
@@ -210,6 +211,14 @@ class WatchRuntimeAssembly:
         except Exception as exc:  # noqa: BLE001
             self._last_error = f"内容监控运行时初始化失败：{exc}"
             raise WatchRuntimeError(self._last_error) from exc
+        if self._config.system_alert_hook is not None:
+            from .system_alerts import SystemAlertDispatcher
+
+            runtime["system_alert_dispatcher"] = SystemAlertDispatcher(
+                threshold=3,
+                cooldown_seconds=3600,
+                deliver=self._config.system_alert_hook,
+            )
         with self._lock:
             if self._runtime is None:
                 self._runtime = runtime

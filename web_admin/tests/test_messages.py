@@ -135,6 +135,35 @@ def test_push_hook_deduplicates_inapp_message_per_hit(client):
     assert push_count == 2
 
 
+def test_system_alert_hook_creates_broadcast_message(client):
+    from watch_runtime.system_alerts import SystemAlertEvent
+    from web_admin.app import _system_alert_message
+
+    config = client.app.state.config
+    create_user(config.db_path, "op1", "pass123", Role.operator)
+    messages = InAppMessageService(config.db_path)
+    broadcaster = SSEBroadcaster()
+
+    _system_alert_message(
+        messages,
+        broadcaster,
+        SystemAlertEvent(
+            component="source",
+            key="latest",
+            status="degraded",
+            category="cloudflare_challenge",
+            detail="Cloudflare challenge response",
+            consecutive_failures=3,
+        ),
+    )
+
+    rows = messages.list_messages("op1")
+
+    assert rows[0]["category"] == "system"
+    assert rows[0]["title"] == "Watch degraded: latest"
+    assert "cloudflare_challenge" in rows[0]["body"]
+
+
 def test_web_admin_runtime_has_inapp_channel_without_external_notifier(client):
     runtime = client.app.state.watch_assembly.runtime()
     notifier = runtime["notifier"]
@@ -145,6 +174,12 @@ def test_web_admin_runtime_has_inapp_channel_without_external_notifier(client):
     )
 
     assert result.delivered_count == 1
+
+
+def test_web_admin_runtime_has_system_alert_dispatcher(client):
+    runtime = client.app.state.watch_assembly.runtime()
+
+    assert runtime["system_alert_dispatcher"] is not None
 
 
 def test_stream_token_is_short_lived_and_access_token_query_is_rejected(client):

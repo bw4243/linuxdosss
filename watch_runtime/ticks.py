@@ -162,6 +162,20 @@ async def run_scan_tick(
                     threshold,
                     scan_result.error,
                 )
+            alert_dispatcher = runtime.get("system_alert_dispatcher")
+            if alert_dispatcher is not None:
+                from .system_alerts import SystemAlertEvent
+
+                alert_dispatcher.maybe_alert(
+                    SystemAlertEvent(
+                        component="source",
+                        key=source.key,
+                        status=state.status,
+                        category=state.last_error_category,
+                        detail=state.last_error_detail or "",
+                        consecutive_failures=state.consecutive_failures,
+                    )
+                )
             errors.append(f"{source.key}: {scan_result.error}")
             continue
 
@@ -475,6 +489,20 @@ async def run_scan_tick(
                     hit_count=hit_count,
                     collector=scan_result.collector_kind,
                 )
+                alert_dispatcher = runtime.get("system_alert_dispatcher")
+                if alert_dispatcher is not None:
+                    from .system_alerts import SystemAlertEvent
+
+                    alert_dispatcher.maybe_alert(
+                        SystemAlertEvent(
+                            component="source",
+                            key=source.key,
+                            status="ok",
+                            category=None,
+                            detail="source recovered",
+                            consecutive_failures=0,
+                        )
+                    )
         except Exception as exc:  # noqa: BLE001 — per-source isolation
             logger.exception("watch scan: source %s failed", source.key)
             errors.append(f"{source.key}: {exc}")

@@ -42,6 +42,8 @@ class WatchRuntimeComponents(TypedDict, total=False):
     dedup: Any
     notifier: Any
     push_strategy: Any
+    api_client: Any
+    system_alert_dispatcher: Any
     watch_run_cls: Any
     semantic_judge: Any
     cdkey_claim_executor: Any
@@ -273,6 +275,7 @@ def build_watch_runtime(
     return {
         "settings": settings,
         "watch_settings": watch_settings,
+        "api_client": api_client,
         "sources_raw": normalized_sources,
         "parse_sources": parse_sources,
         "source_intervals": source_intervals,
@@ -288,6 +291,7 @@ def build_watch_runtime(
             push_log_hook=push_log_hook,
         ),
         "watch_run_cls": WatchRun,
+        "system_alert_dispatcher": None,
         "semantic_judge": semantic_judge,
         "cdkey_claim_executor": _build_cdkey_claim_executor(store, api_client),
         "marginal_only": bool(getattr(watch_settings, "llm_marginal_only", False)),

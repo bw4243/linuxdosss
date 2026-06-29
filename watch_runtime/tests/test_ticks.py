@@ -359,6 +359,101 @@ def test_run_scan_tick_records_source_health_failure_category():
     assert snapshot["sources"]["latest"]["consecutive_failures"] == 1
 
 
+def test_run_scan_tick_alerts_on_source_degradation():
+    from watch_runtime.system_alerts import SystemAlertDispatcher
+
+    _reset_runtime_health_state()
+    settings = _settings()
+    rule = _rule()
+    item = _item()
+    store = _Store(rule)
+    push_strategy = _PushStrategy()
+    runtime = _runtime(item, settings, None, push_strategy)
+    runtime["consecutive_fail_threshold"] = 1
+    delivered = []
+    runtime["system_alert_dispatcher"] = SystemAlertDispatcher(
+        threshold=1,
+        cooldown_seconds=3600,
+        deliver=delivered.append,
+    )
+
+    class _FailingScanner:
+        async def scan(self, source, rules):
+            return SimpleNamespace(
+                error="Cloudflare challenge response",
+                error_category="cloudflare_challenge",
+                fetched=(),
+                candidates=(),
+                collector_kind="api",
+            )
+
+    runtime["scanner"] = _FailingScanner()
+
+    with pytest.raises(RuntimeError):
+        asyncio.run(
+            run_scan_tick(
+                runtime=runtime,
+                store=store,  # type: ignore[arg-type]
+                service_provider=lambda: None,
+            )
+        )
+
+    assert len(delivered) == 1
+    assert delivered[0].key == "latest"
+    assert delivered[0].category == "cloudflare_challenge"
+
+
+def test_run_scan_tick_alerts_on_source_recovery_after_degradation():
+    from watch_runtime.system_alerts import SystemAlertDispatcher
+
+    _reset_runtime_health_state()
+    settings = _settings()
+    rule = _rule()
+    item = _item()
+    store = _Store(rule)
+    push_strategy = _PushStrategy()
+    runtime = _runtime(item, settings, None, push_strategy)
+    runtime["consecutive_fail_threshold"] = 1
+    delivered = []
+    runtime["system_alert_dispatcher"] = SystemAlertDispatcher(
+        threshold=1,
+        cooldown_seconds=3600,
+        deliver=delivered.append,
+    )
+
+    class _FailingScanner:
+        async def scan(self, source, rules):
+            return SimpleNamespace(
+                error="Cloudflare challenge response",
+                error_category="cloudflare_challenge",
+                fetched=(),
+                candidates=(),
+                collector_kind="api",
+            )
+
+    runtime["scanner"] = _FailingScanner()
+    with pytest.raises(RuntimeError):
+        asyncio.run(
+            run_scan_tick(
+                runtime=runtime,
+                store=store,  # type: ignore[arg-type]
+                service_provider=lambda: None,
+            )
+        )
+
+    runtime["scanner"] = _Scanner(item)
+    asyncio.run(
+        run_scan_tick(
+            runtime=runtime,
+            store=store,  # type: ignore[arg-type]
+            service_provider=lambda: None,
+        )
+    )
+
+    assert [event.status for event in delivered] == ["degraded", "ok"]
+    assert delivered[-1].detail == "source recovered"
+
+
 def test_run_scan_tick_persists_fail_open_verdict_status():
     settings = _settings()
     rule = _rule()
