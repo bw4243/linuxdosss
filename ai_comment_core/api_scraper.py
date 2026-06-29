@@ -27,6 +27,11 @@ from .cookie_manager import CookieManager
 from .monitor_source_parser import MonitorSource, EndpointCandidate, build_candidate_urls
 from .ai_reply_errors import CloudflareChallengeError
 from .cloudflare import is_cloudflare_challenge_response
+from .fetch_failures import (
+    FetchFailure,
+    classify_exception,
+    classify_http_response,
+)
 
 try:
     from .structured_logging import get_logger, log_scraping_result
@@ -90,12 +95,23 @@ class LinuxDoAPIClient:
             "detail": None,
         }
         self._last_request_blueprint: Dict[str, Any] = {}
+        self._last_fetch_failure: Optional[FetchFailure] = None
         
         # Circuit breaker state for rate limiting (CF-8: thresholds from cfg).
         self._circuit_breaker_failures = 0
         self._circuit_breaker_opened_at = None
         self._circuit_breaker_threshold = cfg.circuit_breaker_threshold
         self._circuit_breaker_timeout = cfg.circuit_breaker_timeout_seconds
+
+    def last_fetch_failure(self) -> Optional[FetchFailure]:
+        """Return the last typed source-fetch failure, if any."""
+        return self._last_fetch_failure
+
+    def _clear_last_fetch_failure(self) -> None:
+        self._last_fetch_failure = None
+
+    def _record_fetch_failure(self, failure: FetchFailure) -> None:
+        self._last_fetch_failure = failure
 
     def _build_http2_pseudo_headers(self, method: str, url: str) -> Dict[str, str]:
         """构造仅用于对齐语义的 HTTP/2 pseudo-header 蓝图。"""
@@ -1276,6 +1292,7 @@ class LinuxDoAPIClient:
         site = urlparse(self.base_url).netloc or "linux.do"
         topics = []
         fetch_method = "failed"
+        self._clear_last_fetch_failure()
         
         # Build candidate URLs with priority order
         candidates = build_candidate_urls(source, self.base_url)
@@ -1298,14 +1315,19 @@ class LinuxDoAPIClient:
                             if topics:
                                 fetch_method = "json"
                                 log.info(f"Successfully fetched {len(topics)} topics from JSON endpoint: {candidate.url}")
+                                self._clear_last_fetch_failure()
                                 return topics, fetch_method
                             else:
                                 log.debug(f"JSON endpoint returned no topics: {candidate.url}")
                                 
                         except (json.JSONDecodeError, KeyError) as e:
                             log.debug(f"Failed to parse JSON from {candidate.url}: {e}")
+                            self._record_fetch_failure(classify_exception(e, url=candidate.url))
                             continue
                     else:
+                        failure = classify_http_response(response, url=candidate.url)
+                        if failure is not None:
+                            self._record_fetch_failure(failure)
                         log.debug(f"JSON endpoint returned status {response.status_code}: {candidate.url}")
                         
                 elif candidate.endpoint_type == "html":
@@ -1320,6 +1342,7 @@ class LinuxDoAPIClient:
                         if topics:
                             fetch_method = "html"
                             log.info(f"Successfully fetched {len(topics)} topics from HTML endpoint: {candidate.url}")
+                            self._clear_last_fetch_failure()
                             return topics, fetch_method
                         else:
                             log.debug(f"HTML endpoint returned no valid topics: {candidate.url}")
@@ -1331,6 +1354,7 @@ class LinuxDoAPIClient:
                     log.warning(f"Cloudflare challenge blocked fetch from {candidate.url}: {e}")
                 else:
                     log.debug(f"Failed to fetch from {candidate.url}: {e}")
+                self._record_fetch_failure(classify_exception(e, url=candidate.url))
                 continue
         
         # If all candidates failed
