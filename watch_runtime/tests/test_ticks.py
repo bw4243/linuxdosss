@@ -232,6 +232,15 @@ def _runtime(item: WatchItem, settings: WatchSettings, semantic_judge, push_stra
     }
 
 
+def _reset_runtime_health_state() -> None:
+    from watch_runtime import ticks
+
+    ticks._source_consecutive_failures.clear()
+    health_states = getattr(ticks, "_source_health_states", None)
+    if health_states is not None:
+        health_states.clear()
+
+
 def test_run_scan_tick_persists_rejected_judge_status():
     settings = _settings()
     rule = _rule()
@@ -307,6 +316,47 @@ def test_run_scan_tick_skips_no_content_semantic_verdict_without_dispatching():
     assert store.eval_observations[-1].semantic_status == "skipped_no_content"
     assert store.eval_observations[-1].disposition == "skipped"
     assert push_strategy.dispatched == []
+
+
+def test_run_scan_tick_records_source_health_failure_category():
+    from watch_runtime.ticks import get_watch_health_snapshot
+
+    _reset_runtime_health_state()
+    settings = _settings()
+    rule = _rule()
+    item = _item()
+    store = _Store(rule)
+    push_strategy = _PushStrategy()
+    runtime = _runtime(item, settings, None, push_strategy)
+    runtime["consecutive_fail_threshold"] = 1
+
+    class _FailingScanner:
+        async def scan(self, source, rules):
+            return SimpleNamespace(
+                error="Cloudflare challenge response",
+                error_category="cloudflare_challenge",
+                fetched=(),
+                candidates=(),
+                collector_kind="api",
+            )
+
+    runtime["scanner"] = _FailingScanner()
+
+    with pytest.raises(RuntimeError):
+        asyncio.run(
+            run_scan_tick(
+                runtime=runtime,
+                store=store,  # type: ignore[arg-type]
+                service_provider=lambda: None,
+            )
+        )
+
+    snapshot = get_watch_health_snapshot(runtime)
+
+    assert snapshot["overall_status"] == "degraded"
+    assert snapshot["sources"]["latest"]["status"] == "degraded"
+    assert snapshot["sources"]["latest"]["last_error_category"] == "cloudflare_challenge"
+    assert snapshot["sources"]["latest"]["consecutive_failures"] == 1
 
 
 def test_run_scan_tick_persists_fail_open_verdict_status():

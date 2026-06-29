@@ -15,6 +15,7 @@ from typing import Any, Callable, Mapping, Optional
 from content_watch.semantic import SemanticVerdict
 from content_watch.models import WatchItem
 from content_watch.store import WatchStore
+from watch_runtime.health import SourceHealthState, WatchHealthSnapshot
 
 logger = logging.getLogger(__name__)
 
@@ -22,6 +23,7 @@ logger = logging.getLogger(__name__)
 # a source returned fetched=0 or method="failed". Reset on success.
 # Module-level so it persists across tick invocations within one process.
 _source_consecutive_failures: dict[str, int] = {}
+_source_health_states: dict[str, SourceHealthState] = {}
 
 # Default threshold before upgrading to WARNING. Can be overridden via
 # runtime["consecutive_fail_threshold"].
@@ -139,20 +141,24 @@ async def run_scan_tick(
                 )
             except Exception:
                 logger.exception("watch scan: failed to record error run")
-            # Track consecutive failures for health monitoring
-            _source_consecutive_failures[source.key] = (
-                _source_consecutive_failures.get(source.key, 0) + 1
-            )
-            fail_count = _source_consecutive_failures[source.key]
             threshold = int(
                 runtime.get("consecutive_fail_threshold", _DEFAULT_CONSECUTIVE_FAIL_THRESHOLD)
             )
-            if fail_count >= threshold:
+            category = getattr(scan_result, "error_category", None) or "unknown"
+            state = record_source_failure(
+                source.key,
+                run_at=run_at,
+                category=category,
+                detail=scan_result.error,
+                collector=scan_result.collector_kind,
+                threshold=threshold,
+            )
+            if state.consecutive_failures >= threshold:
                 logger.warning(
                     "watch scan: source %s has %d consecutive failures "
                     "(threshold=%d) — possible cookie expiry or network issue: %s",
                     source.key,
-                    fail_count,
+                    state.consecutive_failures,
                     threshold,
                     scan_result.error,
                 )
@@ -461,6 +467,14 @@ async def run_scan_tick(
                     notify_count=notify_count,
                 )
             )
+            if not scan_result.error:
+                record_source_success(
+                    source.key,
+                    run_at=run_at,
+                    fetched_count=len(scan_result.fetched),
+                    hit_count=hit_count,
+                    collector=scan_result.collector_kind,
+                )
         except Exception as exc:  # noqa: BLE001 — per-source isolation
             logger.exception("watch scan: source %s failed", source.key)
             errors.append(f"{source.key}: {exc}")
@@ -560,6 +574,77 @@ def get_source_health() -> dict[str, int]:
     health without requiring persistent storage.
     """
     return dict(_source_consecutive_failures)
+
+
+def record_source_success(
+    source_key: str,
+    *,
+    run_at: datetime,
+    fetched_count: int,
+    hit_count: int,
+    collector: str,
+) -> None:
+    _source_consecutive_failures.pop(source_key, None)
+    _source_health_states[source_key] = SourceHealthState(
+        source_key=source_key,
+        enabled=True,
+        status="ok",
+        last_success_at=run_at,
+        last_failure_at=None,
+        consecutive_failures=0,
+        last_error_category=None,
+        last_error_detail=None,
+        last_fetched_count=fetched_count,
+        last_hit_count=hit_count,
+        collector=collector,
+    )
+
+
+def record_source_failure(
+    source_key: str,
+    *,
+    run_at: datetime,
+    category: str,
+    detail: str,
+    collector: str,
+    threshold: int,
+) -> SourceHealthState:
+    failures = _source_consecutive_failures.get(source_key, 0) + 1
+    _source_consecutive_failures[source_key] = failures
+    status = "degraded" if failures >= threshold else "warning"
+    previous = _source_health_states.get(source_key)
+    state = SourceHealthState(
+        source_key=source_key,
+        enabled=True,
+        status=status,
+        last_success_at=previous.last_success_at if previous is not None else None,
+        last_failure_at=run_at,
+        consecutive_failures=failures,
+        last_error_category=category,
+        last_error_detail=detail,
+        collector=collector,
+    )
+    _source_health_states[source_key] = state
+    return state
+
+
+def get_source_health_snapshot() -> dict[str, dict]:
+    return {key: state.to_dict() for key, state in _source_health_states.items()}
+
+
+def get_watch_health_snapshot(runtime: Mapping[str, Any] | None = None) -> dict:
+    cookie = {}
+    if runtime is not None:
+        api_client = runtime.get("api_client")
+        snapshot = getattr(api_client, "cookie_health_snapshot", None)
+        if callable(snapshot):
+            cookie = snapshot()
+    return WatchHealthSnapshot(
+        sources=dict(_source_health_states),
+        cookie=cookie,
+        notifiers={},
+        scheduler={},
+    ).to_dict()
 
 
 def _semantic_status(verdict: Any) -> str:

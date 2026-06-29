@@ -148,6 +148,15 @@ class WatchRuntimeAssembly:
         """User-facing message describing the most recent init failure."""
         return self._last_error
 
+    def health_snapshot(self) -> dict:
+        try:
+            runtime = self.runtime()
+        except Exception:  # noqa: BLE001
+            runtime = {}
+        from .ticks import get_watch_health_snapshot
+
+        return get_watch_health_snapshot(runtime)
+
     # ------------------------------------------------------------------
     # Lazy accessors
     # ------------------------------------------------------------------
