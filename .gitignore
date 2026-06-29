@@ -83,6 +83,7 @@ downloaded_files/
 # Codex CLI artifacts (review P1-C)
 .codex
 .codex/
+.worktrees/
 
 # AI agent process docs (review P1-C) — keep README/CLAUDE/CHANGELOG/CONTRIBUTING/AGENTS
 LinuxDo/TASK_*_SUMMARY.md
