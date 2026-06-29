@@ -300,6 +300,38 @@ class TestLifecycle:
         assert data["running"] is False
         assert data["hits_total"] == 0
 
+    def test_status_includes_health_summary(self, client, viewer_token, mock_assembly):
+        mock_assembly.health_snapshot.return_value = {
+            "overall_status": "degraded",
+            "sources": {
+                "latest": {
+                    "source_key": "latest",
+                    "status": "degraded",
+                    "consecutive_failures": 3,
+                    "last_error_category": "cloudflare_challenge",
+                    "last_error_detail": "Cloudflare challenge response",
+                }
+            },
+            "cookie": {
+                "has_cf_clearance": True,
+                "last_probe": {
+                    "ok": False,
+                    "category": "cloudflare_challenge",
+                    "detail": "Cloudflare challenge response",
+                    "status_code": 403,
+                },
+            },
+            "notifiers": {},
+            "scheduler": {},
+        }
+
+        resp = client.get("/watch/status", headers=_auth(viewer_token))
+
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["health"]["overall_status"] == "degraded"
+        assert data["health"]["cookie"]["last_probe"]["category"] == "cloudflare_challenge"
+
     def test_start_as_operator(self, client, operator_token, mock_assembly):
         resp = client.post("/watch/start", headers=_auth(operator_token))
         assert resp.status_code == 200
@@ -861,6 +893,34 @@ class TestSources:
         assert data[0]["key"] == "latest"
         assert data[0]["health_status"] == "degraded"
         assert data[0]["consecutive_failures"] == 2
+
+    def test_sources_health_includes_runtime_error_category(self, client, viewer_token, mock_assembly):
+        from watch_runtime.sources_store import profile_from_sources
+
+        mock_run = MagicMock()
+        mock_run.run_at = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        mock_run.error = "Cloudflare challenge response"
+        mock_assembly.sources_profile.return_value = profile_from_sources(
+            [{"raw": "latest", "enabled": True, "interval_minutes": 5}]
+        )
+        mock_assembly.store().list_recent_runs.return_value = [mock_run]
+        mock_assembly.health_snapshot.return_value = {
+            "sources": {
+                "latest": {
+                    "last_error_category": "cloudflare_challenge",
+                    "last_success_at": "2026-01-01T00:00:00+00:00",
+                    "last_failure_at": "2026-01-01T01:00:00+00:00",
+                }
+            }
+        }
+
+        resp = client.get("/watch/sources/health", headers=_auth(viewer_token))
+
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data[0]["last_error_category"] == "cloudflare_challenge"
+        assert data[0]["last_success_at"] == "2026-01-01T00:00:00+00:00"
+        assert data[0]["last_failure_at"] == "2026-01-01T01:00:00+00:00"
 
 
 class TestLogs:

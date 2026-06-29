@@ -85,6 +85,14 @@ class ScheduleUpdate(BaseModel):
     batch_push_interval_minutes: Optional[int] = None
 
 
+class HealthResponse(BaseModel):
+    overall_status: str = "unknown"
+    sources: dict = Field(default_factory=dict)
+    cookie: dict = Field(default_factory=dict)
+    notifiers: dict = Field(default_factory=dict)
+    scheduler: dict = Field(default_factory=dict)
+
+
 class WatchStatusResponse(BaseModel):
     running: bool
     current_source: Optional[str] = None
@@ -92,6 +100,7 @@ class WatchStatusResponse(BaseModel):
     pending_count: int = 0
     last_scan_at: Optional[str] = None
     last_error: Optional[str] = None
+    health: HealthResponse = Field(default_factory=HealthResponse)
 
 
 class SourcesResponse(BaseModel):
@@ -126,6 +135,9 @@ class SourceResponse(BaseModel):
     interval_minutes: Optional[int] = None
     last_run_at: Optional[str] = None
     last_error: Optional[str] = None
+    last_error_category: Optional[str] = None
+    last_success_at: Optional[str] = None
+    last_failure_at: Optional[str] = None
     health_status: str
     consecutive_failures: int = 0
 
@@ -1324,6 +1336,20 @@ def _source_rows(assembly, profile) -> list[SourceResponse]:
         health_counts = get_source_health()
     except Exception:
         health_counts = {}
+    health_snapshot = {}
+    health_getter = getattr(assembly, "health_snapshot", None)
+    if callable(health_getter):
+        try:
+            candidate = health_getter()
+            if isinstance(candidate, dict):
+                health_snapshot = candidate
+        except Exception:  # noqa: BLE001
+            health_snapshot = {}
+    source_health = (
+        health_snapshot.get("sources") or {}
+        if isinstance(health_snapshot, dict)
+        else {}
+    )
 
     rows: list[SourceResponse] = []
     for entry in profile.sources:
@@ -1333,6 +1359,9 @@ def _source_rows(assembly, profile) -> list[SourceResponse]:
         last_run_at = _dt_to_iso(getattr(latest, "run_at", None)) if latest else None
         last_error = None if latest is None else getattr(latest, "error", None)
         consecutive = health_counts.get(key, 0)
+        runtime_source = source_health.get(key, {}) if isinstance(source_health, dict) else {}
+        if not isinstance(runtime_source, dict):
+            runtime_source = {}
         if not entry.enabled:
             health = "disabled"
         elif latest is None:
@@ -1353,6 +1382,9 @@ def _source_rows(assembly, profile) -> list[SourceResponse]:
                 interval_minutes=entry.interval_minutes,
                 last_run_at=last_run_at,
                 last_error=None if last_error is None else str(last_error),
+                last_error_category=runtime_source.get("last_error_category"),
+                last_success_at=runtime_source.get("last_success_at"),
+                last_failure_at=runtime_source.get("last_failure_at"),
                 health_status=health,
                 consecutive_failures=consecutive,
             )
@@ -1487,6 +1519,15 @@ def get_status(request: Request, user: User = Depends(_read_dep)):
                 "last_error": assembly.last_error or str(exc),
             },
         ) from exc
+    health = {}
+    health_getter = getattr(assembly, "health_snapshot", None)
+    if callable(health_getter):
+        try:
+            candidate = health_getter()
+            if isinstance(candidate, dict):
+                health = candidate
+        except Exception:  # noqa: BLE001
+            logger.debug("watch status: health_snapshot failed", exc_info=True)
     return WatchStatusResponse(
         running=snap.state == "running",
         current_source=snap.current_source,
@@ -1494,6 +1535,7 @@ def get_status(request: Request, user: User = Depends(_read_dep)):
         pending_count=snap.pending_count,
         last_scan_at=snap.last_run_at.isoformat() if snap.last_run_at else None,
         last_error=snap.last_error,
+        health=HealthResponse(**health) if isinstance(health, dict) else HealthResponse(),
     )
 
 

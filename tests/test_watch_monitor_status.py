@@ -184,6 +184,27 @@ def test_collect_status_reads_existing_db_without_writing(tmp_path: Path) -> Non
     assert result["cdkey"]["latest_claim_event"]["event_type"] == "claimed"
 
 
+def test_collect_status_extracts_keyword_error_category(tmp_path: Path) -> None:
+    db_path = tmp_path / "watch.db"
+    _seed_db(db_path)
+    conn = sqlite3.connect(db_path)
+    try:
+        conn.execute(
+            "UPDATE watch_runs SET error = ? WHERE source_key = 'latest'",
+            (
+                "source fetch failed for 'latest' "
+                "[cloudflare_challenge status=403] Cloudflare challenge response",
+            ),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    result = collect_status(db_path)
+
+    assert result["keyword"]["health"]["latest_error_category"] == "cloudflare_challenge"
+
+
 def test_collect_status_handles_missing_cdkey_tables(tmp_path: Path) -> None:
     db_path = tmp_path / "watch.db"
     conn = sqlite3.connect(db_path)

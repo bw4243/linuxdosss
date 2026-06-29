@@ -171,6 +171,17 @@ def _browser_fallback_health(latest_watch_run: dict[str, Any] | None) -> dict[st
     }
 
 
+def _extract_error_category(error: str | None) -> str | None:
+    if not error:
+        return None
+    start = error.find("[")
+    end = error.find("]", start + 1)
+    if start == -1 or end == -1:
+        return None
+    token = error[start + 1 : end].split()[0].strip()
+    return token or None
+
+
 def _is_runtime_process(cmd: str) -> bool:
     if not cmd:
         return False
@@ -396,6 +407,9 @@ def collect_status(
             stale_warning="keyword_latest_run_stale",
             basis=latest_source,
             expected_interval_source=keyword_interval_source,
+        )
+        keyword_health["latest_error_category"] = _extract_error_category(
+            latest_watch_run.get("error") if latest_watch_run else None
         )
         browser_fallback = _browser_fallback_health(latest_watch_run)
         if browser_fallback["available"] is False:
