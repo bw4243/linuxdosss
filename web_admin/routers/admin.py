@@ -277,8 +277,10 @@ def update_llm_config(
     try:
         if body.backend is not None:
             backend = body.backend.strip().lower()
-            if backend not in {"gemini_native", "openai_compatible"}:
-                raise SettingsError("backend must be gemini_native or openai_compatible")
+            if backend not in {"gemini_native", "openai_compatible", "anthropic_compatible"}:
+                raise SettingsError(
+                    "backend must be gemini_native, openai_compatible, or anthropic_compatible"
+                )
             service.set("AI_BACKEND", backend, user=user.username)
         if body.model is not None:
             service.set("AI_MODEL_NAME", body.model, user=user.username)

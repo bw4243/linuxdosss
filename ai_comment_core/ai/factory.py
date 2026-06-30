@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from .errors import AIConfigurationError
 from .service import AIService
+from .backends.anthropic_compatible import AnthropicCompatibleBackend
 from .backends.gemini_native import GeminiNativeBackend
 from .backends.openai_compatible import OpenAICompatibleBackend
 from ..config import cfg
@@ -21,6 +22,12 @@ def build_ai_service_from_config() -> AIService:
 
     if backend_name == "openai_compatible":
         backend = OpenAICompatibleBackend(
+            api_key=ai_api_key,
+            base_url=ai_base_url,
+            model_name=ai_model_name,
+        )
+    elif backend_name == "anthropic_compatible":
+        backend = AnthropicCompatibleBackend(
             api_key=ai_api_key,
             base_url=ai_base_url,
             model_name=ai_model_name,
@@ -60,6 +67,12 @@ def build_ai_service_from_settings(settings) -> AIService:
 
     if backend_name == "openai_compatible":
         backend = OpenAICompatibleBackend(
+            api_key=ai_api_key,
+            base_url=ai_base_url,
+            model_name=ai_model_name,
+        )
+    elif backend_name == "anthropic_compatible":
+        backend = AnthropicCompatibleBackend(
             api_key=ai_api_key,
             base_url=ai_base_url,
             model_name=ai_model_name,

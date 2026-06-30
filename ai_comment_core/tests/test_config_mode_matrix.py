@@ -32,7 +32,10 @@ _MODE_ENV_KEYS = (
     "AI_REPLY_MODE",
     "AI_REPLY_ENABLED",
     "AI_REPLY_PREVIEW_ONLY",
+    "AI_BACKEND",
     "AI_API_KEY",
+    "AI_BASE_URL",
+    "AI_MODEL_NAME",
     "GOOGLE_API_KEY",
     "AI_REPLY_VALIDATE_CONTENT",
     "AI_REPLY_EXTRACT_REQUIREMENTS",
@@ -134,6 +137,18 @@ class TestModeResolutionMatrix:
         with _clean_mode_env(AI_REPLY_ENABLED="false", AI_API_KEY="sk-test-key-1234567890"):
             s = _settings_from_env()
             assert s.ai_reply.mode == "off"
+
+    def test_anthropic_backend_is_accepted_from_env(self):
+        with _clean_mode_env(
+            AI_BACKEND="anthropic_compatible",
+            AI_API_KEY="sk-test-key-1234567890",
+            AI_BASE_URL="https://api.example.test/v1",
+            AI_MODEL_NAME="claude-test",
+        ):
+            s = _settings_from_env()
+            assert s.ai_reply.ai_backend == "anthropic_compatible"
+            assert s.ai_reply.ai_base_url == "https://api.example.test/v1"
+            assert s.ai_reply.ai_model_name == "claude-test"
 
 
 class TestProcessLotteryPostsEntryGate:

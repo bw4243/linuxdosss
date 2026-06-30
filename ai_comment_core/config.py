@@ -469,7 +469,7 @@ class Config:
 
             # AI settings
             explicit_ai_backend = (_env("AI_BACKEND", "") or "").strip().lower()
-            valid_ai_backends = {"gemini_native", "openai_compatible"}
+            valid_ai_backends = {"gemini_native", "openai_compatible", "anthropic_compatible"}
             if explicit_ai_backend and explicit_ai_backend not in valid_ai_backends:
                 errors.append(
                     f"AI_BACKEND must be one of {sorted(valid_ai_backends)}, got: {explicit_ai_backend}"

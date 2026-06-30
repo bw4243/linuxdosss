@@ -89,6 +89,15 @@ class TestLLMConfig:
         assert data["api_key"].startswith("****")
         assert data["base_url"] == "https://llm.example.test/v1"
 
+    def test_put_accepts_anthropic_compatible_backend(self, client, admin_token):
+        resp = client.put(
+            "/admin/llm-config",
+            headers=_auth(admin_token),
+            json={"backend": "anthropic_compatible"},
+        )
+        assert resp.status_code == 200
+        assert resp.json()["backend"] == "anthropic_compatible"
+
     def test_put_requires_admin(self, client, viewer_token):
         resp = client.put(
             "/admin/llm-config",
