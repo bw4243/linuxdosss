@@ -85,8 +85,8 @@ class _FakeAIService:
 # ---------------------------------------------------------------------------
 
 
-class TestDefaultPromptsProduceSameOutput:
-    """Default template must produce identical output to the old hardcoded logic."""
+class TestDefaultPromptsProduceExpectedOutput:
+    """Default template must render the watch relevance contract."""
 
     def test_default_system_prompt_value(self):
         assert DEFAULT_SYSTEM_PROMPT == "你是论坛帖子相关性审查器，只返回 JSON 数组。"
@@ -94,20 +94,23 @@ class TestDefaultPromptsProduceSameOutput:
     def test_default_user_prompt_template_renders(self):
         items_text = "section1\n\nsection2"
         result = DEFAULT_USER_PROMPT_TEMPLATE.format(count=2, items_text=items_text)
-        assert "请判断以下 2 个帖子" in result
+        assert "请判断以下 2 个帖子是否关于**免费赠送AI服务或公益AI站**" in result
+        assert "免费赠送AI模型token、额度、API密钥" in result
+        assert "AI工具使用技巧、编程实践（非赠送）" in result
         assert "section1\n\nsection2" in result
         assert '{"topic_id": ..., "is_relevant": true/false' in result
         assert "请只返回 JSON 数组：[{...}, ...]" in result
 
-    def test_batch_prompt_matches_old_format(self):
-        """The rendered prompt must match the old hardcoded format exactly."""
+    def test_batch_prompt_matches_default_template(self):
+        """The rendered prompt must include the default relevance instructions and item facts."""
         ai = _FakeAIService()
         judge = ContentSemanticJudge(ai, relevance_threshold=0.7)
         items = [(_item(), _content(), _score())]
         prompt = judge._build_batch_prompt(items)
 
-        # Verify structure matches old format
-        assert prompt.startswith("请判断以下 1 个帖子是否真的围绕命中关键词展开")
+        assert prompt.startswith("请判断以下 1 个帖子是否关于**免费赠送AI服务或公益AI站**")
+        assert "公益站上线、开放注册、恢复服务" in prompt
+        assert "纯粹的中转站付费推广（无免费内容）" in prompt
         assert '{"topic_id": ..., "is_relevant": true/false, "confidence": 0.0-1.0, "reason": "一句话原因"}' in prompt
         assert "[帖子] topic_id: 42" in prompt
         assert "标题: GPU coupon" in prompt

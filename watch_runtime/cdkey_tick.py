@@ -8,7 +8,12 @@ import random
 from datetime import datetime, timedelta, timezone
 from typing import Any, Iterable, Mapping
 
-from content_watch.cdkey import CDKeyDetection, extract_cdkey_links, is_cdkey_candidate_text
+from content_watch.cdkey import (
+    CDKeyDetection,
+    extract_api_key_tokens,
+    extract_cdkey_links,
+    is_cdkey_candidate_text,
+)
 from content_watch.cdkey_claim import should_attempt_claim
 from content_watch.notifier import (
     render_cdkey_claim_payload,
@@ -292,17 +297,54 @@ def _detections_for_item(item: Any, content: Any) -> tuple[CDKeyDetection, ...]:
     detections: list[CDKeyDetection] = [
         *extract_cdkey_links(getattr(item, "title", ""), found_in="title"),
         *extract_cdkey_links(getattr(item, "excerpt", ""), found_in="excerpt"),
+        *extract_api_key_tokens(
+            getattr(item, "title", ""),
+            found_in="title",
+            topic_url=getattr(item, "url", ""),
+        ),
+        *extract_api_key_tokens(
+            getattr(item, "excerpt", ""),
+            found_in="excerpt",
+            topic_url=getattr(item, "url", ""),
+        ),
     ]
     if content is not None:
         detections.extend(
             extract_cdkey_links(getattr(content, "title", ""), found_in="title")
         )
         detections.extend(
-            extract_cdkey_links(getattr(content, "content", ""), found_in="body")
+            extract_api_key_tokens(
+                getattr(content, "title", ""),
+                found_in="title",
+                topic_url=getattr(item, "url", ""),
+            )
+        )
+        # Prefer content_html (cooked HTML) for body scanning — it preserves
+        # <a href> and <aside data-onebox-src> attributes that the plain-text
+        # content field strips.  Fall back to plain text when HTML is absent
+        # (e.g. browser-fallback path).
+        body_html = getattr(content, "content_html", "") or ""
+        body_text = getattr(content, "content", "") or ""
+        detections.extend(
+            extract_cdkey_links(body_html or body_text, found_in="body")
+        )
+        detections.extend(
+            extract_api_key_tokens(
+                body_html or body_text,
+                found_in="body",
+                topic_url=getattr(item, "url", ""),
+            )
         )
         for reply in getattr(content, "replies", ()) or ():
             detections.extend(
                 extract_cdkey_links(_reply_content(reply), found_in="reply")
+            )
+            detections.extend(
+                extract_api_key_tokens(
+                    _reply_content(reply),
+                    found_in="reply",
+                    topic_url=getattr(item, "url", ""),
+                )
             )
     return _dedupe_detections(detections)
 

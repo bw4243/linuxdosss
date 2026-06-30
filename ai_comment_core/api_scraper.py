@@ -4,6 +4,7 @@ import logging
 import os
 import random
 import re
+import threading
 import time
 from pathlib import Path
 from dataclasses import dataclass
@@ -58,6 +59,11 @@ class TopicContent:
     the original poster's identity so downstream consumers (watch-mode
     blacklist rules, reply generation filters) do not have to infer it
     from the reply list.
+
+    ``content_html`` preserves the raw cooked HTML so callers that need
+    link structure (e.g. CDKey receive-URL extraction) can work against
+    it instead of the plain-text ``content`` which strips ``<a href>``
+    attributes.
     """
     topic_id: int
     title: str
@@ -66,6 +72,7 @@ class TopicContent:
     reply_count: int
     main_author_id: int = 0
     main_author_username: str = ""
+    content_html: str = ""
 
 
 class LinuxDoAPIClient:
@@ -88,6 +95,7 @@ class LinuxDoAPIClient:
         self.cookies = self.cookie_manager.load_cookies()
         self.csrf_token = None
         self._browser_topic_page = None
+        self._browser_topic_page_thread_id: Optional[int] = None
         self._browser_topic_page_cookie_ready = False
         self._browser_fallback_health: Dict[str, Any] = {
             "available": None,
@@ -458,7 +466,7 @@ class LinuxDoAPIClient:
         except Exception as e:
             msg = str(e)
             # Fallbacks for curl_cffi option errors (e.g., unsupported impersonate)
-            if HAS_CURL_CFFI and (('CurlOpt.URL' in msg) or ('Failed to set error buffer' in msg) or ('impersonate' in msg)):
+            if HAS_CURL_CFFI and (('CurlOpt.URL' in msg) or ('Failed to set error buffer' in msg) or ('impersonat' in msg.lower())):
                 for fallback in ('chrome120', None):
                     try:
                         alt_kwargs = dict(kwargs)
@@ -640,7 +648,16 @@ class LinuxDoAPIClient:
     def _get_browser_topic_page(self):
         """惰性创建浏览器会话，供 API 被 Cloudflare 阻断时回退抓取。"""
         if self._browser_topic_page is not None:
-            return self._browser_topic_page
+            current_thread_id = threading.get_ident()
+            if self._browser_topic_page_thread_id == current_thread_id:
+                return self._browser_topic_page
+            try:
+                self._browser_topic_page.quit()
+            except Exception:
+                pass
+            self._browser_topic_page = None
+            self._browser_topic_page_thread_id = None
+            self._browser_topic_page_cookie_ready = False
 
         try:
             from browser_factory import create_browser_page
@@ -708,6 +725,7 @@ class LinuxDoAPIClient:
             log.warning(f"Browser fallback cookie file not found: {cookies_path}")
 
         self._browser_topic_page = page
+        self._browser_topic_page_thread_id = threading.get_ident()
         self._browser_fallback_health = {
             "available": True,
             "reason": None,
@@ -905,8 +923,8 @@ class LinuxDoAPIClient:
             main_author_username=(main_post.get("username") or "").strip(),
         )
 
-    async def _fetch_topic_content_via_browser(self, topic_id: int) -> Optional[TopicContent]:
-        """Cloudflare challenge 后自动桥接到浏览器会话抓取主题内容。"""
+    def _fetch_topic_content_via_browser_sync(self, topic_id: int) -> Optional[TopicContent]:
+        """Blocking browser-session topic fetch used from a worker thread."""
         payload = self._fetch_topic_payload_via_browser_session(topic_id)
         topic_content = self._topic_content_from_browser_payload(topic_id, payload)
         if topic_content:
@@ -937,6 +955,125 @@ class LinuxDoAPIClient:
             )
             return topic_content
         return None
+
+    async def _fetch_topic_content_via_browser(self, topic_id: int) -> Optional[TopicContent]:
+        """Cloudflare challenge 后自动桥接到浏览器会话抓取主题内容。"""
+        return await asyncio.to_thread(
+            self._fetch_topic_content_via_browser_sync,
+            topic_id,
+        )
+
+    def _browser_source_landing_url(
+        self, source: MonitorSource, candidates: List[EndpointCandidate]
+    ) -> str:
+        """Pick the HTML page URL the browser should visit before XHR."""
+        for candidate in candidates:
+            if candidate.endpoint_type == "html":
+                return candidate.url
+        if candidates:
+            url = candidates[0].url
+            return url[:-5] if url.endswith(".json") else url
+        return self.base_url
+
+    def _fetch_source_topics_via_browser_session(
+        self,
+        source: MonitorSource,
+        candidates: List[EndpointCandidate],
+        site: str,
+    ) -> List[Tuple[int, str, str, Optional[int], Optional[str], str]]:
+        """Fetch a source list through the browser session after CF blocks HTTP."""
+        page = self._get_browser_topic_page()
+        if page is None:
+            return []
+
+        landing_url = self._browser_source_landing_url(source, candidates)
+        json_paths = []
+        for candidate in candidates:
+            if candidate.endpoint_type != "json":
+                continue
+            parsed = urlparse(candidate.url)
+            path = parsed.path or "/"
+            if parsed.query:
+                path = f"{path}?{parsed.query}"
+            json_paths.append(path)
+
+        try:
+            page.get(landing_url, auto_handle_challenge=True, wait_time=4.0)
+            if page.has_human_verification(strict=True):
+                page.try_handle_bot_challenge(wait_time=4.0, strict=True)
+            if page.has_human_verification(strict=True):
+                self._record_fetch_failure(
+                    FetchFailure(
+                        category="cloudflare_challenge",
+                        detail="challenge still active after browser source fallback",
+                        url=landing_url,
+                        status_code=403,
+                    )
+                )
+                return []
+
+            payload = page.run_js(
+                f"""
+                return (function() {{
+                    const paths = {json.dumps(json_paths)};
+                    for (const path of paths) {{
+                        try {{
+                            const xhr = new XMLHttpRequest();
+                            xhr.open("GET", path, false);
+                            xhr.setRequestHeader("Accept", "application/json");
+                            xhr.send(null);
+                            if (xhr.status >= 200 && xhr.status < 300) {{
+                                return {{
+                                    ok: true,
+                                    path: path,
+                                    data: JSON.parse(xhr.responseText || "{{}}")
+                                }};
+                            }}
+                        }} catch (e) {{
+                            // Try the next candidate path.
+                        }}
+                    }}
+                    return {{ ok: false, error: "all browser JSON candidates failed" }};
+                }})();
+                """
+            )
+        except Exception as exc:
+            self._record_fetch_failure(classify_exception(exc, url=landing_url))
+            log.warning(f"Browser source fallback failed for {source.key}: {exc}")
+            return []
+
+        if not isinstance(payload, dict) or not payload.get("ok"):
+            detail = "browser source fallback returned no JSON topics"
+            if isinstance(payload, dict) and payload.get("error"):
+                detail = str(payload.get("error"))
+            self._record_fetch_failure(
+                FetchFailure(
+                    category="cloudflare_challenge",
+                    detail=detail,
+                    url=landing_url,
+                    status_code=403,
+                )
+            )
+            return []
+
+        data = payload.get("data")
+        if not isinstance(data, dict):
+            self._record_fetch_failure(
+                FetchFailure(
+                    category="parse_error",
+                    detail="browser source fallback returned non-object JSON",
+                    url=landing_url,
+                )
+            )
+            return []
+
+        topics = self._parse_json_topics(data, site)
+        if topics:
+            self._clear_last_fetch_failure()
+            log.info(
+                f"Fetched {len(topics)} topics via browser source fallback: {source.key}"
+            )
+        return topics
     
     def get_latest_topics_api(self) -> List[Dict[str, Any]]:
         """Fetch latest topics using Discourse API."""
@@ -1090,14 +1227,16 @@ class LinuxDoAPIClient:
                 
             # First post is the main topic content
             main_post = posts[0]
-            content = main_post.get('cooked', '')  # HTML content
+            content_html = main_post.get('cooked', '')  # raw HTML for link extraction
             main_author_id = int(main_post.get('user_id') or 0)
             main_author_username = (main_post.get('username') or '').strip()
-            
+
             # Convert HTML to plain text for content
-            if content:
-                soup = self._parse_html(content)
+            if content_html:
+                soup = self._parse_html(content_html)
                 content = soup.get_text(strip=True)
+            else:
+                content = ""
             
             # Get all replies (excluding the first post which is the main content)
             replies = []
@@ -1138,6 +1277,7 @@ class LinuxDoAPIClient:
                 reply_count=reply_count,
                 main_author_id=main_author_id,
                 main_author_username=main_author_username,
+                content_html=content_html,
             )
             
         except CloudflareChallengeError:
@@ -1427,6 +1567,14 @@ class LinuxDoAPIClient:
                 self._record_fetch_failure(classify_exception(e, url=candidate.url))
                 continue
         
+        failure = self.last_fetch_failure()
+        if failure is not None and failure.category == "cloudflare_challenge":
+            browser_topics = self._fetch_source_topics_via_browser_session(
+                source, candidates, site
+            )
+            if browser_topics:
+                return browser_topics, "browser"
+
         # If all candidates failed
         log.warning(f"All {len(candidates)} candidate endpoints failed for source '{source.key}'")
         return [], fetch_method
@@ -1557,6 +1705,7 @@ class LinuxDoAPIClient:
             except Exception:
                 pass
             self._browser_topic_page = None
+            self._browser_topic_page_thread_id = None
 
 
 def aggregate_sources(

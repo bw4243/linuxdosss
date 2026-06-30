@@ -1,10 +1,14 @@
 from __future__ import annotations
 
+import asyncio
 import builtins
 import sys
+import threading
 from types import ModuleType
 
+from ai_comment_core.ai_reply_errors import CloudflareChallengeError
 from ai_comment_core.api_scraper import LinuxDoAPIClient
+from ai_comment_core.monitor_source_parser import MonitorSource
 
 
 def test_browser_fallback_records_missing_dependency(monkeypatch):
@@ -39,3 +43,136 @@ def test_browser_fallback_create_failure_classifies_missing_dependency(monkeypat
     assert client.browser_fallback_health()["available"] is False
     assert client.browser_fallback_health()["reason"] == "missing_dependency"
     assert "cloakbrowser" in client.browser_fallback_health()["detail"]
+
+
+def test_topic_browser_fallback_runs_outside_event_loop_thread(monkeypatch):
+    client = LinuxDoAPIClient()
+    loop_thread_id = None
+    fallback_thread_id = None
+
+    def fake_payload(topic_id):
+        nonlocal fallback_thread_id
+        fallback_thread_id = threading.get_ident()
+        return {
+            "topic_id": topic_id,
+            "title": "CDKey",
+            "posts": [
+                {
+                    "post_number": 1,
+                    "content": "receive link",
+                    "user_id": 1,
+                    "username": "alice",
+                }
+            ],
+        }
+
+    monkeypatch.setattr(client, "_fetch_topic_payload_via_browser_session", fake_payload)
+
+    async def run_fallback():
+        nonlocal loop_thread_id
+        loop_thread_id = threading.get_ident()
+        return await client._fetch_topic_content_via_browser(123)
+
+    result = asyncio.run(run_fallback())
+
+    assert result is not None
+    assert result.topic_id == 123
+    assert fallback_thread_id is not None
+    assert fallback_thread_id != loop_thread_id
+
+
+def test_source_topics_fall_back_to_browser_session_after_cloudflare(monkeypatch):
+    client = LinuxDoAPIClient()
+    source = MonitorSource(
+        key="category:36",
+        type="category",
+        value="36",
+        interval_minutes=5,
+    )
+    visited_urls = []
+
+    def blocked_request(_method, url, **_kwargs):
+        raise CloudflareChallengeError(
+            f"Cloudflare challenge detected at {url}",
+            status_code=403,
+        )
+
+    class FakePage:
+        def get(self, url, **_kwargs):
+            visited_urls.append(url)
+
+        def has_human_verification(self, **_kwargs):
+            return False
+
+        def run_js(self, _script):
+            return {
+                "ok": True,
+                "data": {
+                    "topic_list": {
+                        "topics": [
+                            {
+                                "id": 2497062,
+                                "title": "免费分享 DeepSeek key，需要的自取",
+                                "slug": "deepseek-key",
+                                "created_at": "2026-06-30T01:30:00.000Z",
+                                "posters": [{"user_id": 123}],
+                            }
+                        ]
+                    }
+                },
+            }
+
+    monkeypatch.setattr(client, "_make_request", blocked_request)
+    monkeypatch.setattr(client, "_get_browser_topic_page", lambda: FakePage())
+
+    topics, method = client.fetch_source_topics(source)
+
+    assert method == "browser"
+    assert topics == [
+        (
+            2497062,
+            "https://linux.do/t/deepseek-key/2497062",
+            "免费分享 DeepSeek key，需要的自取",
+            123,
+            "2026-06-30T01:30:00.000Z",
+            "linux.do",
+        )
+    ]
+    assert visited_urls == ["https://linux.do/c/36"]
+
+
+def test_browser_fallback_page_is_recreated_when_called_from_different_thread(monkeypatch):
+    client = LinuxDoAPIClient()
+    created_threads: list[int] = []
+    quit_threads: list[int] = []
+
+    class FakePage:
+        def quit(self):
+            quit_threads.append(threading.get_ident())
+
+    module = ModuleType("browser_factory")
+
+    def create_browser_page(**_kwargs):
+        created_threads.append(threading.get_ident())
+        return FakePage()
+
+    module.create_browser_page = create_browser_page  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "browser_factory", module)
+    monkeypatch.setattr("ai_comment_core.api_scraper.time.sleep", lambda _seconds: None)
+
+    first = client._get_browser_topic_page()
+
+    result_holder = {}
+
+    def call_from_other_thread():
+        result_holder["page"] = client._get_browser_topic_page()
+
+    thread = threading.Thread(target=call_from_other_thread)
+    thread.start()
+    thread.join(timeout=2)
+
+    assert thread.is_alive() is False
+    assert first is not result_holder["page"]
+    assert len(created_threads) == 2
+    assert created_threads[0] != created_threads[1]
+    assert quit_threads

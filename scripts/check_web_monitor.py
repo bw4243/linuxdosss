@@ -26,6 +26,7 @@ def build_commands(python_executable: str) -> list[CommandSpec]:
             ]
         ),
         CommandSpec([python_executable, "-m", "pytest", "tests/test_watch_monitor_status.py", "-q"]),
+        CommandSpec([python_executable, "-m", "pytest", "tests/test_watchdog_web_admin.py", "-q"]),
         CommandSpec(
             [
                 python_executable,

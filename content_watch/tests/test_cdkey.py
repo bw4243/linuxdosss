@@ -7,6 +7,7 @@ import pytest
 from content_watch.cdkey import (
     CDKeyDetection,
     FoundIn,
+    extract_api_key_tokens,
     extract_cdkey_links,
     is_cdkey_candidate_text,
     normalize_cdkey_receive_url,
@@ -144,3 +145,33 @@ def test_candidate_text_prefilter() -> None:
     assert is_cdkey_candidate_text("这里有兑换码")
     assert is_cdkey_candidate_text("CDKey 活动")
     assert not is_cdkey_candidate_text("普通 Linux.do 讨论帖")
+
+
+def test_extract_api_key_tokens_detects_sk_tokens_without_storing_secret() -> None:
+    token = "sk-43729105ca364b1ba34663c1f4bce2f8"
+
+    detections = extract_api_key_tokens(
+        f"免费分享 DeepSeek key，需要的自取 {token}",
+        found_in="body",
+        topic_url="https://linux.do/t/topic/2497062",
+    )
+
+    assert len(detections) == 1
+    assert detections[0].receive_uuid.startswith("token:")
+    assert detections[0].receive_url == "https://linux.do/t/topic/2497062"
+    assert detections[0].raw_url == "sk-437291...e2f8"
+    assert token not in detections[0].receive_uuid
+    assert token not in detections[0].raw_url
+
+
+def test_extract_api_key_tokens_detects_named_auth_token_assignment() -> None:
+    detections = extract_api_key_tokens(
+        '"ANTHROPIC_AUTH_TOKEN": "WVd0Zk1rVTVOSFZRTVZkSE5XeHdNa05qTlZaU01EWnRPWGRRTlRWSk4zQQ"',
+        found_in="body",
+        topic_url="https://linux.do/t/topic/2498392",
+    )
+
+    assert len(detections) == 1
+    assert detections[0].receive_uuid.startswith("token:")
+    assert detections[0].receive_url == "https://linux.do/t/topic/2498392"
+    assert detections[0].found_in == "body"

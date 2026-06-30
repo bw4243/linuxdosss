@@ -124,6 +124,34 @@ class _BodyOnlyReceiveUrlDispatcher(_FakeDispatcher):
         return [item], "json", "api"
 
 
+class _ApiKeyTokenDispatcher(_FakeDispatcher):
+    def __init__(self) -> None:
+        super().__init__(
+            collector=_FakeCollector(
+                content=TopicContent(
+                    topic_id=2497062,
+                    title="免费分享 DeepSeek key，需要的自取",
+                    content="分享一个 DeepSeek key 3.3$ sk-43729105ca364b1ba34663c1f4bce2f8",
+                    replies=[],
+                    reply_count=0,
+                )
+            )
+        )
+
+    async def fetch_topics(self, source):
+        self.fetch_calls.append(source)
+        item = WatchItem(
+            topic_id=2497062,
+            source_key=source.key,
+            title="免费分享 DeepSeek key，需要的自取",
+            url="https://linux.do/t/topic/2497062",
+            author="alice",
+            created_at=NOW,
+            excerpt="DeepSeek key",
+        )
+        return [item], "json", "api"
+
+
 class _FakeStore:
     def __init__(self) -> None:
         self.settings = {
@@ -394,6 +422,27 @@ async def test_cdkey_scan_can_sample_body_when_title_and_excerpt_are_not_candida
     assert store.runs[0]["candidate_count"] == 1
     assert store.runs[0]["detected_count"] == 1
     assert store.detections[0]["found_in"] == "body"
+
+
+@pytest.mark.asyncio
+async def test_cdkey_scan_detects_raw_api_key_tokens_as_topic_detections():
+    store = _FakeStore()
+    notifier = _FakeNotifier()
+    dispatcher = _ApiKeyTokenDispatcher()
+
+    await run_cdkey_scan_tick(
+        runtime=_runtime(dispatcher=dispatcher, notifier=notifier),
+        store=store,
+        now=NOW,
+    )
+
+    assert store.runs[0]["candidate_count"] == 1
+    assert store.runs[0]["detected_count"] == 1
+    assert store.detections[0]["receive_uuid"].startswith("token:")
+    assert store.detections[0]["receive_url"] == "https://linux.do/t/topic/2497062"
+    assert store.detections[0]["found_in"] == "body"
+    assert store.pushed == [1]
+    assert notifier.payloads[0].url == "https://linux.do/t/topic/2497062"
 
 
 @pytest.mark.asyncio

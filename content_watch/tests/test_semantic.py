@@ -206,7 +206,7 @@ class TestBatchJudge:
             signal_score=3.0,
         )
 
-    def test_batch_rejects_low_signal_account_resource_even_if_llm_approves(self) -> None:
+    def test_batch_allows_temporary_token_posts_but_rejects_account_resources(self) -> None:
         service = _FakeAIService(
             response=[
                 {"topic_id": 1, "is_relevant": True, "confidence": 0.95, "reason": "looks relevant"},
@@ -215,6 +215,7 @@ class TestBatchJudge:
                 {"topic_id": 4, "is_relevant": True, "confidence": 0.95, "reason": "looks relevant"},
                 {"topic_id": 5, "is_relevant": True, "confidence": 0.95, "reason": "looks relevant"},
                 {"topic_id": 6, "is_relevant": True, "confidence": 0.95, "reason": "looks relevant"},
+                {"topic_id": 7, "is_relevant": True, "confidence": 0.95, "reason": "temporary token"},
             ]
         )
         judge = ContentSemanticJudge(service, relevance_threshold=0.7)
@@ -225,6 +226,7 @@ class TestBatchJudge:
             4: "team codex 无限蹬 照顾国内的佬们 日本服务器 3 网优化 直连 狂欢！",
             5: "500个codex team来蹬",
             6: "低价英国手机卡，可过codex",
+            7: "速蹬领取临时 token，限时可用",
         }
         items = [
             (
@@ -246,13 +248,17 @@ class TestBatchJudge:
 
         assert {tid: verdict.approved for tid, verdict in results.items()} == {
             1: False,
-            2: False,
+            2: True,
             3: False,
             4: False,
             5: False,
             6: False,
+            7: True,
         }
-        assert all("low-signal" in verdict.reason for verdict in results.values())
+        for tid in (1, 3, 4, 5, 6):
+            assert "low-signal" in results[tid].reason
+        assert results[2].reason == "looks relevant"
+        assert results[7].reason == "temporary token"
 
     def test_batch_rejects_final_stage_false_approvals_even_if_llm_approves(self) -> None:
         service = _FakeAIService(

@@ -2,6 +2,8 @@
 """Adapter to make Playwright Page compatible with CloudflareDetector."""
 from typing import Any
 
+from ai_comment_core.cloudflare import CloudflareDetector
+
 
 class CloudflareDetectorAdapter:
     """Adapt Playwright Page to Selenium-style interface for CloudflareDetector.
@@ -27,3 +29,6 @@ class CloudflareDetectorAdapter:
 
     def execute_script(self, script: str) -> Any:
         return self._page.evaluate(script)
+
+    def has_challenge(self, strict: bool = False) -> bool:
+        return CloudflareDetector().has_challenge(self, strict=strict)

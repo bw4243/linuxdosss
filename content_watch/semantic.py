@@ -21,7 +21,20 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_SYSTEM_PROMPT = "你是论坛帖子相关性审查器，只返回 JSON 数组。"
 DEFAULT_USER_PROMPT_TEMPLATE = (
-    "请判断以下 {count} 个帖子是否真的围绕命中关键词展开，而不是顺带提到。\n"
+    "请判断以下 {count} 个帖子是否关于**免费赠送AI服务或公益AI站**。\n\n"
+    "**判定为 relevant 的主题：**\n"
+    "- 免费赠送AI模型token、额度、API密钥\n"
+    "- 公益站上线、开放注册、恢复服务\n"
+    "- 签到送额度、抽奖送token、评论送额度\n"
+    "- 分享免费使用AI模型的方法或渠道\n"
+    "- 公益站使用问题讨论（如无法调用工具等）\n\n"
+    "**判定为 NOT relevant 的主题：**\n"
+    "- AI模型性能讨论、评测、比较（非赠送）\n"
+    "- AI工具使用技巧、编程实践（非赠送）\n"
+    "- 额度消耗、封号、退款等使用问题（非赠送）\n"
+    "- 纯粹的中转站付费推广（无免费内容）\n"
+    "- 额度交易（出售而非赠送）\n"
+    "- 与AI无关的帖子\n\n"
     "对每个帖子返回: "
     '{{"topic_id": ..., "is_relevant": true/false, "confidence": 0.0-1.0, "reason": "一句话原因"}}\n\n'
     "{items_text}\n\n"
@@ -74,19 +87,23 @@ _LOW_SIGNAL_TERMS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ),
     (
         "account_resource",
-        ("速蹬", "猛蹬", "无限蹬", "来蹬", "号池", "子号", "手机卡", "签到即送"),
+        ("号池", "子号", "手机卡"),
     ),
 )
 _LOW_SIGNAL_TITLE_TERMS: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("account_resource", ("账号", "公益站")),
+    ("account_resource", ("账号",)),
 )
-_LOW_SIGNAL_ACCOUNT_WEAK_TERMS = ("team", "plus", "sso", "额度")
+_LOW_SIGNAL_ACCOUNT_WEAK_TERMS = ("team", "plus", "sso")
 _LOW_SIGNAL_ACCOUNT_CONTEXT_TERMS = (
     "方法",
     "无限",
     "不限",
     "送",
     "签到",
+    "速蹬",
+    "猛蹬",
+    "无限蹬",
+    "来蹬",
     "号",
     "账号",
     "账号登录",

@@ -7,6 +7,7 @@ dependencies, and no claiming side effects.
 from __future__ import annotations
 
 import html
+import hashlib
 import re
 from dataclasses import dataclass
 from typing import Iterable, Literal
@@ -34,6 +35,16 @@ _CANDIDATE_TERMS = (
     "兑换码",
     "激活码",
     "key",
+)
+_DIRECT_API_KEY_RE = re.compile(
+    r"\b(?:sk|sk-ant|sk-or|sk-proj)-[A-Za-z0-9_-]{16,}\b",
+    re.IGNORECASE,
+)
+_NAMED_TOKEN_RE = re.compile(
+    r"\b(?:api[_-]?key|auth[_-]?token|access[_-]?token|"
+    r"anthropic_auth_token|openai_api_key|google_api_key)\b"
+    r"['\"]?\s*[:=]\s*['\"]([^'\"\s,}]{16,})['\"]?",
+    re.IGNORECASE,
 )
 
 
@@ -108,15 +119,61 @@ def extract_cdkey_links(text: str, *, found_in: FoundIn) -> tuple[CDKeyDetection
     return tuple(detections)
 
 
+def extract_api_key_tokens(
+    text: str,
+    *,
+    found_in: FoundIn,
+    topic_url: str,
+) -> tuple[CDKeyDetection, ...]:
+    """Extract raw API key/token artifacts without storing the secret value.
+
+    Raw temporary keys are useful as watch alerts, but should not be
+    persisted in clear text.  We store a stable token hash for dedupe and
+    point the detection URL back to the source topic.
+    """
+
+    detections: list[CDKeyDetection] = []
+    seen: set[str] = set()
+    for token in _iter_api_key_tokens(text):
+        token = html.unescape(token.strip())
+        if not token or token in seen:
+            continue
+        seen.add(token)
+        token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()[:24]
+        detections.append(
+            CDKeyDetection(
+                receive_uuid=f"token:{token_hash}",
+                receive_url=str(topic_url),
+                found_in=found_in,
+                raw_url=_redact_token(token),
+            )
+        )
+    return tuple(detections)
+
+
 def _iter_raw_urls(text: str) -> Iterable[str]:
     value = html.unescape(str(text or ""))
     yield from (match.group(0) for match in _URL_RE.finditer(value))
     yield from (match.group(1) for match in _HREF_RE.finditer(value))
 
 
+def _iter_api_key_tokens(text: str) -> Iterable[str]:
+    value = html.unescape(str(text or ""))
+    yield from (match.group(0) for match in _DIRECT_API_KEY_RE.finditer(value))
+    yield from (match.group(1) for match in _NAMED_TOKEN_RE.finditer(value))
+
+
+def _redact_token(token: str) -> str:
+    value = str(token or "")
+    if len(value) <= 14:
+        return "***"
+    return f"{value[:9]}...{value[-4:]}"
+
+
 __all__ = [
     "CDKeyDetection",
     "FoundIn",
+    "extract_api_key_tokens",
     "extract_cdkey_links",
     "is_cdkey_candidate_text",
     "normalize_cdkey_receive_url",
