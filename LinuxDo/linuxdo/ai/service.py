@@ -87,10 +87,12 @@ class AIService:
                     raise
                 log.warning(
                     "AI backend call failed, trying fallback model",
-                    backend=self.backend.name,
-                    failed_model=model_name,
-                    fallback_model=model_candidates[index + 1],
-                    error=str(exc),
+                    extra={
+                        "backend": self.backend.name,
+                        "failed_model": model_name,
+                        "fallback_model": model_candidates[index + 1],
+                        "error": str(exc),
+                    },
                 )
 
         if last_error is not None:
