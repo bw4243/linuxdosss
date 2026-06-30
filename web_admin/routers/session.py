@@ -51,6 +51,7 @@ class VerifyResult(BaseModel):
 class RefreshResult(BaseModel):
     success: bool
     message: Optional[str] = None
+    browser_opened: bool = False
 
 
 # ── Helpers ──────────────────────────────────────────────────────
@@ -156,7 +157,7 @@ def session_refresh(user=Depends(_read_dep)) -> RefreshResult:
 
     try:
         result = subprocess.run(
-            ["python3", str(script), "--once"],
+            ["python3", str(script), "--once", "--open-browser-on-failure"],
             capture_output=True,
             text=True,
             timeout=60,
@@ -169,4 +170,11 @@ def session_refresh(user=Depends(_read_dep)) -> RefreshResult:
     if result.returncode == 0:
         return RefreshResult(success=True)
 
-    return RefreshResult(success=False, message=result.stderr or "刷新失败")
+    stdout = result.stdout if isinstance(result.stdout, str) else ""
+    stderr = result.stderr if isinstance(result.stderr, str) else ""
+    message = stdout or stderr or "刷新失败"
+    return RefreshResult(
+        success=False,
+        message=message,
+        browser_opened=result.returncode == 2,
+    )

@@ -198,15 +198,34 @@ def test_verify_malformed_json_response(client, token, tmp_path):
 def test_refresh_success(client, token):
     mock_result = MagicMock()
     mock_result.returncode = 0
+    mock_result.stdout = ""
+    mock_result.stderr = ""
 
     with patch("web_admin.routers.session.subprocess.run", return_value=mock_result) as mock_run:
         resp = client.post("/session/refresh", headers=_auth(token))
     data = resp.json()
     assert data["success"] is True
+    assert data["browser_opened"] is False
     mock_run.assert_called_once()
     cmd = mock_run.call_args[0][0]
     assert cmd[0] == "python3"
-    assert cmd[-1] == "--once"
+    assert "--once" in cmd
+    assert "--open-browser-on-failure" in cmd
+
+
+def test_refresh_opens_browser_when_manual_login_is_needed(client, token):
+    mock_result = MagicMock()
+    mock_result.returncode = 2
+    mock_result.stdout = "浏览器已打开，请完成登录后再次刷新"
+    mock_result.stderr = ""
+
+    with patch("web_admin.routers.session.subprocess.run", return_value=mock_result):
+        resp = client.post("/session/refresh", headers=_auth(token))
+
+    data = resp.json()
+    assert data["success"] is False
+    assert data["browser_opened"] is True
+    assert "浏览器已打开" in data["message"]
 
 
 def test_refresh_failure(client, token):
