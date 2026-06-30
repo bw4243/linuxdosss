@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
@@ -73,6 +74,39 @@ def _has_auth(cookies: Dict[str, Any]) -> bool:
     return bool(cookies.get("_t")) and bool(cookies.get("_forum_session"))
 
 
+def _sync_api_cookies_from_cdp() -> bool:
+    """Import cookies from an already-open Chrome debugging endpoint."""
+    try:
+        import refresh_api_cookies
+    except ImportError:
+        return False
+
+    endpoint = os.environ.get("CDP_ENDPOINT") or refresh_api_cookies.DEFAULT_CDP_ENDPOINT
+    try:
+        cookies = refresh_api_cookies._load_cookies_from_cdp(endpoint)
+    except Exception:
+        return False
+
+    if not _has_auth(cookies):
+        return False
+
+    try:
+        _API_COOKIES.parent.mkdir(parents=True, exist_ok=True)
+        _API_COOKIES.write_text(json.dumps(cookies, ensure_ascii=False, indent=2), encoding="utf-8")
+    except OSError:
+        return False
+    return True
+
+
+def _get_curl_cffi_requests():
+    """Return curl_cffi.requests when available for Cloudflare-compatible probes."""
+    try:
+        from curl_cffi import requests as curl_requests
+    except ImportError:
+        return None
+    return curl_requests
+
+
 # ── Endpoints ────────────────────────────────────────────────────
 
 @router.get("/status", response_model=SessionStatus)
@@ -104,21 +138,45 @@ def session_verify(user=Depends(_read_dep)) -> VerifyResult:
     """
     cookies = _load_cookies(_API_COOKIES)
     if not _has_auth(cookies):
+        if _sync_api_cookies_from_cdp():
+            cookies = _load_cookies(_API_COOKIES)
+    if not _has_auth(cookies):
         return VerifyResult(valid=False, message="无有效 cookie")
 
-    cookie_header = "; ".join(f"{k}={v}" for k, v in cookies.items() if k in _AUTH_COOKIES)
+    request_cookies = {
+        str(k): str(v)
+        for k, v in cookies.items()
+        if v
+    }
+    headers = {
+        "Accept": "application/json, text/plain, */*",
+        "X-Requested-With": "XMLHttpRequest",
+        "Referer": _BASE_URL,
+        "Origin": _BASE_URL,
+        "Sec-Fetch-Dest": "empty",
+        "Sec-Fetch-Mode": "cors",
+        "Sec-Fetch-Site": "same-origin",
+    }
+    session_url = f"{_BASE_URL}/session/current.json"
     try:
-        resp = httpx.get(
-            f"{_BASE_URL}/session/current.json",
-            headers={
-                "Cookie": cookie_header,
-                "Referer": _BASE_URL,
-                "Origin": _BASE_URL,
-            },
-            timeout=10,
-            follow_redirects=True,
-        )
-    except httpx.RequestError as exc:
+        curl_requests = _get_curl_cffi_requests()
+        if curl_requests is not None:
+            resp = curl_requests.get(
+                session_url,
+                headers=headers,
+                cookies=request_cookies,
+                timeout=10,
+                impersonate=os.environ.get("CURL_IMPERSONATE", "chrome120"),
+            )
+        else:
+            resp = httpx.get(
+                session_url,
+                headers=headers,
+                cookies=request_cookies,
+                timeout=10,
+                follow_redirects=True,
+            )
+    except Exception as exc:
         return VerifyResult(valid=False, message=f"验证请求失败: {exc}")
 
     if resp.status_code == 200:
@@ -126,14 +184,27 @@ def session_verify(user=Depends(_read_dep)) -> VerifyResult:
             data = resp.json()
         except json.JSONDecodeError:
             return VerifyResult(valid=False, message="API 返回了非 JSON 响应")
-        user_info = data.get("user") or {}
+        user_info = data.get("current_user") or data.get("user") or {}
+        user_id = data.get("current_user_id") or user_info.get("id")
+        if not (user_info or user_id):
+            return VerifyResult(valid=False, message="API 返回了匿名会话")
         return VerifyResult(
             valid=True,
             username=user_info.get("username"),
-            user_id=data.get("current_user_id") or user_info.get("id"),
+            user_id=user_id,
         )
 
-    # 401 / 403 -> cookies expired
+    try:
+        from ai_comment_core.cloudflare import is_cloudflare_challenge_response
+    except ImportError:
+        is_challenge = False
+    else:
+        is_challenge = is_cloudflare_challenge_response(resp)
+
+    if is_challenge:
+        return VerifyResult(valid=False, message="Cloudflare 验证拦截，请在已打开的浏览器中刷新 Linux.do 后再验证")
+
+    # 401 / 403 -> cookies expired or rejected by the forum
     return VerifyResult(valid=False, message="cookie 已过期，请重新登录")
 
 

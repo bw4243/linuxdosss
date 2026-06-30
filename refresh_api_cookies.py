@@ -175,7 +175,11 @@ def _load_cookies_from_cdp(endpoint: str, domain: str = "linux.do") -> dict[str,
     except ImportError as exc:
         raise RuntimeError("websocket-client is required for CDP cookie sync") from exc
 
-    ws = websocket.create_connection(_browser_websocket_url(endpoint), timeout=5)
+    ws = websocket.create_connection(
+        _browser_websocket_url(endpoint),
+        timeout=5,
+        suppress_origin=True,
+    )
     try:
         ws.send(json.dumps({"id": 1, "method": "Storage.getCookies"}))
         while True:
@@ -238,6 +242,7 @@ def open_login_browser(profile_dir: Path) -> bool:
         f"--user-data-dir={profile_dir}",
         "--profile-directory=Default",
         f"--remote-debugging-port={port}",
+        "--remote-allow-origins=*",
         LOGIN_URL,
     ]
     try:

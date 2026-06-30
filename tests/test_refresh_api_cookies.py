@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -86,3 +87,43 @@ def test_once_flag_opens_login_browser_when_refresh_fails(monkeypatch, tmp_path:
 
     assert exc.value.code == 2
     assert calls == [("open", profile)]
+
+
+def test_load_cookies_from_cdp_suppresses_websocket_origin(monkeypatch) -> None:
+    ws = MagicMock()
+    ws.recv.return_value = (
+        '{"id": 1, "result": {"cookies": ['
+        '{"domain": ".linux.do", "name": "_t", "value": "tok"},'
+        '{"domain": "linux.do", "name": "_forum_session", "value": "sess"},'
+        '{"domain": ".example.com", "name": "_t", "value": "wrong"}'
+        "]}}"
+    )
+    create_connection = MagicMock(return_value=ws)
+
+    monkeypatch.setattr(refresh_api_cookies, "_browser_websocket_url", lambda _endpoint: "ws://debug")
+    monkeypatch.setattr("websocket.create_connection", create_connection)
+
+    cookies = refresh_api_cookies._load_cookies_from_cdp("http://127.0.0.1:9222")
+
+    assert cookies == {"_t": "tok", "_forum_session": "sess"}
+    create_connection.assert_called_once_with("ws://debug", timeout=5, suppress_origin=True)
+    ws.close.assert_called_once()
+
+
+def test_open_login_browser_enables_remote_debugging_origin(monkeypatch, tmp_path: Path) -> None:
+    popen = MagicMock()
+    monkeypatch.setenv("LINUXDO_LOGIN_BROWSER", "/opt/google/chrome/chrome")
+    monkeypatch.setenv("CHROME_REMOTE_DEBUGGING_PORT", "9222")
+    monkeypatch.setattr(refresh_api_cookies.subprocess, "Popen", popen)
+
+    assert refresh_api_cookies.open_login_browser(tmp_path) is True
+
+    command = popen.call_args[0][0]
+    assert command[:4] == [
+        "/opt/google/chrome/chrome",
+        f"--user-data-dir={tmp_path}",
+        "--profile-directory=Default",
+        "--remote-debugging-port=9222",
+    ]
+    assert "--remote-allow-origins=*" in command
+    assert command[-1] == refresh_api_cookies.LOGIN_URL

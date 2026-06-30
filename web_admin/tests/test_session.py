@@ -130,12 +130,44 @@ def test_verify_success(client, token, tmp_path):
     }
 
     with patch("web_admin.routers.session._API_COOKIES", api_file), \
+         patch("web_admin.routers.session._get_curl_cffi_requests", return_value=None), \
          patch("httpx.get", return_value=mock_resp):
         resp = client.get("/session/verify", headers=_auth(token))
     data = resp.json()
     assert data["valid"] is True
     assert data["username"] == "testuser"
     assert data["user_id"] == 42
+
+
+def test_verify_prefers_curl_cffi_impersonation(client, token, tmp_path):
+    """Online verify should use curl_cffi browser impersonation when available."""
+    api_file = tmp_path / "cookies.json"
+    api_file.write_text(json.dumps({
+        "_t": "tok",
+        "_forum_session": "sess",
+        "cf_clearance": "cf",
+        "_rt": "rt",
+    }))
+
+    mock_resp = MagicMock()
+    mock_resp.status_code = 200
+    mock_resp.json.return_value = {
+        "current_user": {"id": 42, "username": "testuser"},
+    }
+    curl_requests = MagicMock()
+    curl_requests.get.return_value = mock_resp
+
+    with patch("web_admin.routers.session._API_COOKIES", api_file), \
+         patch("web_admin.routers.session._get_curl_cffi_requests", return_value=curl_requests), \
+         patch("httpx.get") as httpx_get:
+        resp = client.get("/session/verify", headers=_auth(token))
+
+    data = resp.json()
+    assert data["valid"] is True
+    assert data["username"] == "testuser"
+    assert curl_requests.get.call_args.kwargs["impersonate"] == "chrome120"
+    assert curl_requests.get.call_args.kwargs["cookies"]["_rt"] == "rt"
+    httpx_get.assert_not_called()
 
 
 def test_verify_expired_cookies(client, token, tmp_path):
@@ -147,6 +179,7 @@ def test_verify_expired_cookies(client, token, tmp_path):
     mock_resp.status_code = 401
 
     with patch("web_admin.routers.session._API_COOKIES", api_file), \
+         patch("web_admin.routers.session._get_curl_cffi_requests", return_value=None), \
          patch("httpx.get", return_value=mock_resp):
         resp = client.get("/session/verify", headers=_auth(token))
     data = resp.json()
@@ -156,11 +189,38 @@ def test_verify_expired_cookies(client, token, tmp_path):
 
 def test_verify_no_local_cookies(client, token, tmp_path):
     """No cookie file on disk -> valid False, message about missing cookies."""
-    with patch("web_admin.routers.session._API_COOKIES", tmp_path / "nope.json"):
+    with patch("web_admin.routers.session._API_COOKIES", tmp_path / "nope.json"), \
+         patch("web_admin.routers.session._sync_api_cookies_from_cdp", return_value=False):
         resp = client.get("/session/verify", headers=_auth(token))
     data = resp.json()
     assert data["valid"] is False
     assert "无有效 cookie" in data["message"]
+
+
+def test_verify_syncs_from_open_browser_when_local_cookies_are_missing(client, token, tmp_path):
+    """Missing API cookies should be imported from an open debugging browser before verify."""
+    api_file = tmp_path / "cookies.json"
+
+    def fake_sync() -> bool:
+        api_file.write_text(json.dumps({"_t": "tok", "_forum_session": "sess"}))
+        return True
+
+    mock_resp = MagicMock()
+    mock_resp.status_code = 200
+    mock_resp.json.return_value = {
+        "current_user_id": 42,
+        "user": {"id": 42, "username": "testuser"},
+    }
+
+    with patch("web_admin.routers.session._API_COOKIES", api_file), \
+         patch("web_admin.routers.session._sync_api_cookies_from_cdp", side_effect=fake_sync), \
+         patch("web_admin.routers.session._get_curl_cffi_requests", return_value=None), \
+         patch("httpx.get", return_value=mock_resp):
+        resp = client.get("/session/verify", headers=_auth(token))
+
+    data = resp.json()
+    assert data["valid"] is True
+    assert data["username"] == "testuser"
 
 
 def test_verify_network_error(client, token, tmp_path):
@@ -169,6 +229,7 @@ def test_verify_network_error(client, token, tmp_path):
     api_file.write_text(json.dumps({"_t": "tok", "_forum_session": "sess"}))
 
     with patch("web_admin.routers.session._API_COOKIES", api_file), \
+         patch("web_admin.routers.session._get_curl_cffi_requests", return_value=None), \
          patch("httpx.get", side_effect=httpx.ConnectError("timeout")):
         resp = client.get("/session/verify", headers=_auth(token))
     data = resp.json()
@@ -186,6 +247,7 @@ def test_verify_malformed_json_response(client, token, tmp_path):
     mock_resp.json.side_effect = json.JSONDecodeError("bad json", "", 0)
 
     with patch("web_admin.routers.session._API_COOKIES", api_file), \
+         patch("web_admin.routers.session._get_curl_cffi_requests", return_value=None), \
          patch("httpx.get", return_value=mock_resp):
         resp = client.get("/session/verify", headers=_auth(token))
     data = resp.json()
