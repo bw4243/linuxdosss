@@ -483,16 +483,20 @@ def build_candidate_urls(source: MonitorSource, base_url: str) -> List[EndpointC
         # Category endpoints
         category_id = source.value
         
-        # Primary JSON endpoint: /c/{id}.json
+        # Primary JSON endpoint: /c/{id}.json?order=created
+        # Category monitoring tracks newly created topics; the default
+        # category JSON order is activity/bump based and can surface old
+        # topics above new posts.
         candidates.append(EndpointCandidate(
-            url=f"{base_url}/c/{category_id}.json",
+            url=f"{base_url}/c/{category_id}.json?order=created",
             endpoint_type="json",
             priority=1
         ))
         
-        # Alternative JSON endpoint with /l/latest: /c/{id}/l/latest.json
+        # Alternative JSON endpoint with /l/latest:
+        # /c/{id}/l/latest.json?order=created
         candidates.append(EndpointCandidate(
-            url=f"{base_url}/c/{category_id}/l/latest.json",
+            url=f"{base_url}/c/{category_id}/l/latest.json?order=created",
             endpoint_type="json",
             priority=2
         ))
