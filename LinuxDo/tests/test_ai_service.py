@@ -212,6 +212,20 @@ class TestFactoryDispatch:
             model_name="model-x",
         )
 
+    def test_anthropic_compatible_path_constructs_backend(self):
+        fake_backend = MagicMock(name="AnthropicCompatibleBackend")
+        with _patched_factory_cfg(ai_backend="anthropic_compatible"):
+            with patch(
+                "linuxdo.ai.factory.AnthropicCompatibleBackend", return_value=fake_backend
+            ) as constructor:
+                service = build_ai_service_from_config()
+        assert isinstance(service, AIService)
+        constructor.assert_called_once_with(
+            api_key="test_key",
+            base_url="https://example.test/v1",
+            model_name="model-x",
+        )
+
     def test_gemini_native_path_passes_response_mime(self):
         fake_backend = MagicMock(name="GeminiNativeBackend")
         with _patched_factory_cfg(
