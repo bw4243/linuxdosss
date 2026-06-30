@@ -142,11 +142,15 @@ def refresh_cookies(profile_dir: Path, proxy: str = "") -> bool:
 def main():
     import argparse
     parser = argparse.ArgumentParser(description="刷新 API 客户端 cookie")
+    parser.add_argument("--once", action="store_true", help="刷新一次后退出（默认行为）")
     parser.add_argument("--loop", action="store_true", help="持续运行，每 2 小时刷新一次")
     parser.add_argument("--interval", type=int, default=7200, help="循环间隔秒数（默认 7200 = 2小时）")
     parser.add_argument("--proxy", type=str, default="", help="代理地址（留空则不使用）")
     parser.add_argument("--profile", type=str, default="", help="Chrome profile 目录路径")
     args = parser.parse_args()
+
+    if args.once and args.loop:
+        parser.error("--once 不能和 --loop 同时使用")
 
     profile_dir = Path(args.profile) if args.profile else get_profile_dir()
 
