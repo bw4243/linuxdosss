@@ -128,6 +128,23 @@ class TestLinuxDoAPIClientCloudflare:
         assert first_call.kwargs["impersonate"] == "chrome999"
         assert second_call.kwargs["impersonate"] == "chrome120"
 
+    def test_make_request_fallback_matches_impersonation_errors_case_insensitively(self):
+        self.client.headers["User-Agent"] = (
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+            "(KHTML, like Gecko) Chrome/999.0.0.0 Safari/537.36"
+        )
+        self.client.session = Mock()
+
+        response = MockResponse(200)
+        self.client.session.request.side_effect = [
+            Exception("IMPERSONATION profile not supported"),
+            response,
+        ]
+
+        self.client._make_request("GET", "https://linux.do/t/123.json")
+
+        assert self.client.session.request.call_args_list[1].kwargs["impersonate"] == "chrome120"
+
     def test_derive_impersonate_falls_back_when_ua_lacks_chrome_version(self):
         # non-Chrome UA (Firefox) — must not return "chromeNone" or blow up
         assert self.client._derive_impersonate_from_ua(

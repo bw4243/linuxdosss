@@ -336,7 +336,7 @@ class LinuxDoAPIClient:
         except Exception as e:
             msg = str(e)
             # Fallbacks for curl_cffi option errors (e.g., unsupported impersonate)
-            if HAS_CURL_CFFI and (('CurlOpt.URL' in msg) or ('Failed to set error buffer' in msg) or ('impersonate' in msg)):
+            if HAS_CURL_CFFI and (('CurlOpt.URL' in msg) or ('Failed to set error buffer' in msg) or ('impersonat' in msg.lower())):
                 for fallback in ('chrome120', None):
                     try:
                         alt_kwargs = dict(kwargs)
