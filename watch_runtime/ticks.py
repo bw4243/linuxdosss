@@ -196,6 +196,27 @@ async def run_scan_tick(
             )
 
         try:
+            allowlist_hit_count, allowlist_notify_count, allowlist_topic_ids = (
+                _process_author_allowlist_fast_lane(
+                    store=store,
+                    runtime=runtime,
+                    fetched_items=scan_result.fetched,
+                )
+            )
+            hit_count += allowlist_hit_count
+            notify_count += allowlist_notify_count
+
+            normal_fetched = tuple(
+                item
+                for item in scan_result.fetched
+                if item.topic_id not in allowlist_topic_ids
+            )
+            normal_candidates = tuple(
+                candidate
+                for candidate in scan_result.candidates
+                if candidate.item.topic_id not in allowlist_topic_ids
+            )
+
             collector = runtime["dispatcher"].get_collector(source)
 
             # Separate rules by matching mode
@@ -209,11 +230,11 @@ async def run_scan_tick(
                 store.bulk_record_eval_observations(
                     [
                         *observations_for_fetched_items(
-                            fetched=scan_result.fetched,
-                            candidates=scan_result.candidates,
+                            fetched=normal_fetched,
+                            candidates=normal_candidates,
                             limit=sample_limit,
                         ),
-                        *observations_for_candidates(scan_result.candidates),
+                        *observations_for_candidates(normal_candidates),
                     ]
                 )
             except Exception:  # noqa: BLE001
@@ -237,7 +258,7 @@ async def run_scan_tick(
                             exp_map=_exp_map,
                             seed=_exp_seed,
                             source=source,
-                            fetched_items=scan_result.fetched,
+                            fetched_items=normal_fetched,
                             watch_settings=runtime["watch_settings"],
                             keyword_rules=keyword_rules,
                         )
@@ -252,9 +273,9 @@ async def run_scan_tick(
             # --- End experiment pre-scoring split ---
 
             # Phase A: enrich (pure scoring, no LLM) — effective keyword rules
-            if effective_keyword_rules and scan_result.candidates:
+            if effective_keyword_rules and normal_candidates:
                 pipeline_result = await runtime["pipeline"].enrich(
-                    scan_result.candidates,
+                    normal_candidates,
                     effective_keyword_rules,
                     collector=collector,
                 )
@@ -356,10 +377,10 @@ async def run_scan_tick(
                             )
 
             # Phase C2: llm_first rules — feed candidates directly to LLM
-            if sem_judge is not None and llm_first_rules and scan_result.candidates:
+            if sem_judge is not None and llm_first_rules and normal_candidates:
                 await _process_llm_first_rules(
                     llm_first_rules=llm_first_rules,
-                    candidates=scan_result.candidates,
+                    candidates=normal_candidates,
                     collector=collector,
                     runtime=runtime,
                     sem_judge=sem_judge,
@@ -575,6 +596,93 @@ def _auto_verdict(approved: bool, reason: str) -> SemanticVerdict:
 
 def _semantic_key(topic_id: int, rule_hash: str) -> tuple[int, str]:
     return int(topic_id), str(rule_hash)
+
+
+def _process_author_allowlist_fast_lane(
+    *,
+    store: WatchStore,
+    runtime: Mapping[str, Any],
+    fetched_items: tuple[WatchItem, ...],
+) -> tuple[int, int, set[int]]:
+    """Persist and dispatch author-allowlist hits before normal filtering."""
+    list_entries = getattr(store, "list_author_allowlist_entries", None)
+    if not callable(list_entries) or not fetched_items:
+        return 0, 0, set()
+
+    try:
+        entries = tuple(list_entries(enabled_only=True))
+    except Exception as exc:  # noqa: BLE001 - fail-open to ordinary watch flow
+        logger.warning(
+            "watch scan: failed to load author allowlist; using normal filters (%s)",
+            exc,
+        )
+        return 0, 0, set()
+    if not entries:
+        return 0, 0, set()
+
+    from content_watch.author_allowlist import (
+        build_author_allowlist_matches,
+        system_rule_for_author_entry,
+    )
+    from content_watch.dedup import should_dispatch
+
+    hit_count = 0
+    notify_count = 0
+    matched_topic_ids: set[int] = set()
+
+    for match in build_author_allowlist_matches(fetched_items, entries):
+        matched_topic_ids.add(match.item.topic_id)
+        try:
+            rule = system_rule_for_author_entry(match.entry)
+            score = float(rule.threshold)
+            matched_item = WatchItem(
+                topic_id=match.item.topic_id,
+                source_key=match.item.source_key,
+                title=match.item.title,
+                url=match.item.url,
+                author=match.item.author,
+                created_at=match.item.created_at,
+                excerpt=match.item.excerpt,
+                matched_rules=(rule.name,),
+                score=score,
+            )
+            verdicts = runtime["dedup"].evaluate(matched_item, [rule])
+            if not verdicts:
+                continue
+            dispatchable = [verdict for verdict in verdicts if should_dispatch(verdict)]
+            if not dispatchable:
+                for verdict in verdicts:
+                    runtime["dedup"].register(verdict)
+                continue
+
+            item_id = store.upsert_item(matched_item)
+            reasons = (match.reason,)
+            for verdict in dispatchable:
+                hit_id = store.record_hit(
+                    verdict,
+                    item_id=item_id,
+                    score=score,
+                    reasons=reasons,
+                    status="pending",
+                )
+                hit_count += 1
+                outcome = runtime["push_strategy"].dispatch_one(
+                    hit_id=hit_id,
+                    item=matched_item,
+                    score=score,
+                    reasons=reasons,
+                    notify_channels=verdict.rule.notify_channels,
+                )
+                notify_count += outcome.total_pushed
+                runtime["dedup"].register(verdict)
+        except Exception as exc:  # noqa: BLE001 - isolate one allowlist hit
+            logger.warning(
+                "watch scan: author allowlist fast-lane failed for topic_id=%s (%s)",
+                match.item.topic_id,
+                exc,
+            )
+
+    return hit_count, notify_count, matched_topic_ids
 
 
 def _score_for_rule(score: Any, rule_name: str) -> Any:

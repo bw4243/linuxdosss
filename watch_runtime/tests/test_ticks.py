@@ -108,6 +108,7 @@ class _Store:
         score: float,
         reasons,
         status: str = "pending",
+        notified_at=None,
     ):
         hit_id = self._next_hit_id
         self._next_hit_id += 1
@@ -262,6 +263,52 @@ def test_run_scan_tick_persists_rejected_judge_status():
     assert store.hit_statuses == ["skipped"]
     assert store.judge_statuses == [(1, "rejected", 0.21, "not relevant")]
     assert push_strategy.dispatched == []
+
+
+def test_author_allowlist_hit_bypasses_llm_and_dispatches_immediately():
+    settings = _settings()
+    rule = _rule()
+    item = WatchItem(
+        topic_id=777,
+        source_key="latest",
+        title="ordinary title",
+        url="https://linux.do/t/777",
+        author="42",
+        created_at=datetime.now(tz=timezone.utc),
+        excerpt="",
+    )
+    store = _Store(rule)
+    store.list_author_allowlist_entries = lambda enabled_only=False: [
+        {
+            "id": 1,
+            "username": "Alice",
+            "username_normalized": "alice",
+            "user_id": 42,
+            "enabled": True,
+            "note": "",
+            "created_at": "2026-06-30T00:00:00+00:00",
+            "updated_at": "2026-06-30T00:00:00+00:00",
+            "last_verified_at": "2026-06-30T00:00:00+00:00",
+        }
+    ]
+    push_strategy = _PushStrategy()
+
+    class FailingSemanticJudge:
+        async def batch_judge(self, items):
+            raise AssertionError("allowlist fast lane must not call LLM")
+
+    asyncio.run(
+        run_scan_tick(
+            runtime=_runtime(item, settings, FailingSemanticJudge(), push_strategy),
+            store=store,  # type: ignore[arg-type]
+            service_provider=lambda: None,
+        )
+    )
+
+    assert store.hit_rules[0] == "__author_allowlist__:42"
+    assert store.hit_statuses[0] == "pending"
+    assert push_strategy.dispatched == [1]
+    assert store.runs[-1].hit_count >= 1
 
 
 def test_run_scan_tick_persists_approved_judge_status_and_dispatches():
