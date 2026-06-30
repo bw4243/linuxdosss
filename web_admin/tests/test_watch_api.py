@@ -731,6 +731,31 @@ class TestHitHistory:
         assert data["items"][0]["rule_name"] == "edited-rule"
         assert data["items"][0]["id"] == 8
 
+    def test_list_hits_displays_author_allowlist_rule_name(
+        self, client, viewer_token, mock_assembly
+    ):
+        mock_assembly.store().list_recent_hits_with_details.return_value = [
+            {
+                "id": 9,
+                "rule_name": "__author_allowlist__:42",
+                "topic_id": 44,
+                "source_key": "latest",
+                "title": "Allowlisted Author Topic",
+                "first_seen_at": "2026-01-01T10:00:00+00:00",
+                "last_seen_at": "2026-01-01T11:00:00+00:00",
+                "status": "pending",
+                "score": 1.0,
+                "judge_status": None,
+            }
+        ]
+        mock_assembly.store().count_hits.return_value = 1
+
+        resp = client.get("/watch/hits", headers=_auth(viewer_token))
+
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["items"][0]["rule_name"] == "关注作者"
+
     def test_list_hits_with_offset(self, client, viewer_token, mock_assembly):
         mock_assembly.store().list_recent_hits_with_details.return_value = [
             {

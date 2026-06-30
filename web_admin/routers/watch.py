@@ -9,6 +9,8 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
 
+from content_watch.author_allowlist import display_rule_name
+
 from ..auth.dependencies import get_current_user, require_role
 from ..auth.models import Role, User
 
@@ -1647,6 +1649,12 @@ def _dt_to_iso(value) -> Optional[str]:
     return value.isoformat() if hasattr(value, "isoformat") else None
 
 
+def _hit_response(row: dict) -> HitResponse:
+    payload = dict(row)
+    payload["rule_name"] = display_rule_name(str(payload.get("rule_name") or ""))
+    return HitResponse(**payload)
+
+
 # --- Schedule ---
 
 
@@ -1827,7 +1835,7 @@ def list_hits(
     hits = store.list_recent_hits_with_details(limit=limit, offset=offset)
     total = store.count_hits()
     return PaginatedHitsResponse(
-        items=[HitResponse(**h) for h in hits],
+        items=[_hit_response(h) for h in hits],
         total=total,
         offset=offset,
         limit=limit,
