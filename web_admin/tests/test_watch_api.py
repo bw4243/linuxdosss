@@ -76,6 +76,25 @@ def _make_mock_assembly():
     store.get_rule_by_name.return_value = None
     store.upsert_rule.return_value = 1
     store.delete_rule.return_value = True
+    store.list_author_allowlist_entries.return_value = [
+        {
+            "id": 1,
+            "username": "Alice",
+            "username_normalized": "alice",
+            "user_id": 42,
+            "enabled": True,
+            "note": "trusted",
+            "created_at": "2026-06-30T00:00:00+00:00",
+            "updated_at": "2026-06-30T00:00:00+00:00",
+            "last_verified_at": "2026-06-30T00:00:00+00:00",
+        }
+    ]
+    store.upsert_author_allowlist_entry.return_value = 1
+    store.get_author_allowlist_entry.return_value = (
+        store.list_author_allowlist_entries.return_value[0]
+    )
+    store.update_author_allowlist_entry.return_value = True
+    store.delete_author_allowlist_entry.return_value = True
 
     service.snapshot.return_value = FakeWatchSnapshot()
     service.start.return_value = None
@@ -149,6 +168,88 @@ def viewer_token(client):
 
 def _auth(token):
     return {"Authorization": f"Bearer {token}"}
+
+
+# --- Author allowlist tests ---
+
+
+class TestAuthorAllowlistAPI:
+    def test_list_author_allowlist_as_viewer(self, client, viewer_token):
+        resp = client.get("/watch/author-allowlist", headers=_auth(viewer_token))
+
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data[0]["username"] == "Alice"
+        assert data[0]["username_normalized"] == "alice"
+        assert data[0]["user_id"] == 42
+        assert data[0]["enabled"] is True
+
+    def test_list_author_allowlist_unauthenticated(self, client):
+        resp = client.get("/watch/author-allowlist")
+
+        assert resp.status_code == 401
+
+    def test_resolve_author_allowlist_identity(self, client, operator_token):
+        with patch("web_admin.routers.watch._resolve_author_allowlist_user") as resolver:
+            resolver.return_value = ("Alice", 42, "2026-06-30T00:00:00+00:00")
+            resp = client.post(
+                "/watch/author-allowlist/resolve",
+                json={"username": "alice", "user_id": 42},
+                headers=_auth(operator_token),
+            )
+
+        assert resp.status_code == 200
+        assert resp.json() == {
+            "username": "Alice",
+            "user_id": 42,
+            "verified_at": "2026-06-30T00:00:00+00:00",
+        }
+
+    def test_create_author_allowlist_as_operator(
+        self, client, operator_token, mock_assembly
+    ):
+        with patch("web_admin.routers.watch._resolve_author_allowlist_user") as resolver:
+            resolver.return_value = ("Alice", 42, "2026-06-30T00:00:00+00:00")
+            resp = client.post(
+                "/watch/author-allowlist",
+                json={"username": "alice", "note": "trusted", "enabled": True},
+                headers=_auth(operator_token),
+            )
+
+        assert resp.status_code == 201
+        assert resp.json()["username"] == "Alice"
+        mock_assembly.store().upsert_author_allowlist_entry.assert_called_once()
+
+    def test_create_author_allowlist_as_viewer_forbidden(self, client, viewer_token):
+        resp = client.post(
+            "/watch/author-allowlist",
+            json={"username": "alice"},
+            headers=_auth(viewer_token),
+        )
+
+        assert resp.status_code == 403
+
+    def test_patch_author_allowlist_note_without_resolve(
+        self, client, operator_token, mock_assembly
+    ):
+        with patch("web_admin.routers.watch._resolve_author_allowlist_user") as resolver:
+            resp = client.patch(
+                "/watch/author-allowlist/1",
+                json={"note": "updated", "enabled": False},
+                headers=_auth(operator_token),
+            )
+
+        assert resp.status_code == 200
+        resolver.assert_not_called()
+        mock_assembly.store().update_author_allowlist_entry.assert_called_once()
+
+    def test_delete_author_allowlist_as_operator(
+        self, client, operator_token, mock_assembly
+    ):
+        resp = client.delete("/watch/author-allowlist/1", headers=_auth(operator_token))
+
+        assert resp.status_code == 204
+        mock_assembly.store().delete_author_allowlist_entry.assert_called_once_with(1)
 
 
 # --- Rules CRUD tests ---

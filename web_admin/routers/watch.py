@@ -74,6 +74,41 @@ class RuleResponse(BaseModel):
     llm_must_match_keywords: bool = False
 
 
+class AuthorAllowlistResolveRequest(BaseModel):
+    username: Optional[str] = None
+    user_id: Optional[int] = Field(default=None, ge=1)
+
+
+class AuthorAllowlistCreate(AuthorAllowlistResolveRequest):
+    enabled: bool = True
+    note: str = ""
+
+
+class AuthorAllowlistUpdate(BaseModel):
+    username: Optional[str] = None
+    user_id: Optional[int] = Field(default=None, ge=1)
+    enabled: Optional[bool] = None
+    note: Optional[str] = None
+
+
+class AuthorAllowlistResponse(BaseModel):
+    id: int
+    username: str
+    username_normalized: str
+    user_id: int
+    enabled: bool
+    note: str = ""
+    created_at: str
+    updated_at: str
+    last_verified_at: str
+
+
+class AuthorAllowlistResolveResponse(BaseModel):
+    username: str
+    user_id: int
+    verified_at: str
+
+
 class ScheduleResponse(BaseModel):
     scan_interval_minutes: int
     batch_push_interval_minutes: int
@@ -460,6 +495,35 @@ def _rule_to_response(rule) -> RuleResponse:
     )
 
 
+def _author_allowlist_row_to_response(row: dict) -> AuthorAllowlistResponse:
+    return AuthorAllowlistResponse(**row)
+
+
+def _resolve_author_allowlist_user(
+    request: Request,
+    *,
+    username: Optional[str],
+    user_id: Optional[int],
+) -> tuple[str, int, str]:
+    from datetime import datetime, timezone
+
+    from content_watch.user_resolver import LinuxDoUserResolver, ResolveUserError
+
+    assembly = _get_assembly(request)
+    runtime = assembly.runtime()
+    api_client = runtime.get("api_client")
+    if api_client is None:
+        raise HTTPException(status_code=503, detail="Linux.do API client unavailable")
+    try:
+        resolved = LinuxDoUserResolver(api_client).resolve(
+            username=username,
+            user_id=user_id,
+        )
+    except ResolveUserError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return resolved.username, resolved.user_id, datetime.now(tz=timezone.utc).isoformat()
+
+
 def _validate_rule_data(name: str, data: dict):
     """Construct a WatchRule directly from a dict payload.
 
@@ -780,6 +844,152 @@ async def claim_cdkey_once(
         status="queued",
         detail="manual claim queued" if queued else "manual claim already queued",
     )
+
+
+# --- Author allowlist ---
+
+
+@router.get("/author-allowlist", response_model=list[AuthorAllowlistResponse])
+def list_author_allowlist(request: Request, user: User = Depends(_read_dep)):
+    rows = _get_assembly(request).store().list_author_allowlist_entries()
+    return [_author_allowlist_row_to_response(row) for row in rows]
+
+
+@router.post(
+    "/author-allowlist/resolve",
+    response_model=AuthorAllowlistResolveResponse,
+)
+def resolve_author_allowlist_identity(
+    body: AuthorAllowlistResolveRequest,
+    request: Request,
+    user: User = Depends(_write_dep),
+):
+    username, user_id, verified_at = _resolve_author_allowlist_user(
+        request,
+        username=body.username,
+        user_id=body.user_id,
+    )
+    return AuthorAllowlistResolveResponse(
+        username=username,
+        user_id=user_id,
+        verified_at=verified_at,
+    )
+
+
+@router.post(
+    "/author-allowlist",
+    response_model=AuthorAllowlistResponse,
+    status_code=201,
+)
+def create_author_allowlist_entry(
+    body: AuthorAllowlistCreate,
+    request: Request,
+    user: User = Depends(_write_dep),
+):
+    from datetime import datetime
+
+    username, user_id, verified_at = _resolve_author_allowlist_user(
+        request,
+        username=body.username,
+        user_id=body.user_id,
+    )
+    store = _get_assembly(request).store()
+    try:
+        entry_id = store.upsert_author_allowlist_entry(
+            username=username,
+            user_id=user_id,
+            enabled=body.enabled,
+            note=body.note,
+            verified_at=datetime.fromisoformat(verified_at),
+        )
+    except Exception as exc:  # noqa: BLE001 - surface repository validation to API clients.
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    row = store.get_author_allowlist_entry(entry_id)
+    if row is None:
+        raise HTTPException(
+            status_code=500,
+            detail="author allowlist entry missing after create",
+        )
+    return _author_allowlist_row_to_response(row)
+
+
+@router.patch(
+    "/author-allowlist/{entry_id}",
+    response_model=AuthorAllowlistResponse,
+)
+def update_author_allowlist_entry(
+    entry_id: int,
+    body: AuthorAllowlistUpdate,
+    request: Request,
+    user: User = Depends(_write_dep),
+):
+    from datetime import datetime
+
+    store = _get_assembly(request).store()
+    existing = store.get_author_allowlist_entry(entry_id)
+    if existing is None:
+        raise HTTPException(
+            status_code=404,
+            detail="author allowlist entry not found",
+        )
+
+    identity_changed = body.username is not None or body.user_id is not None
+    username = body.username
+    user_id = body.user_id
+    verified_at = None
+    if identity_changed:
+        username, user_id, verified_raw = _resolve_author_allowlist_user(
+            request,
+            username=(
+                body.username
+                if body.username is not None
+                else existing["username"]
+            ),
+            user_id=(
+                body.user_id
+                if body.user_id is not None
+                else existing["user_id"]
+            ),
+        )
+        verified_at = datetime.fromisoformat(verified_raw)
+
+    try:
+        updated = store.update_author_allowlist_entry(
+            entry_id,
+            username=username,
+            user_id=user_id,
+            enabled=body.enabled,
+            note=body.note,
+            verified_at=verified_at,
+        )
+    except Exception as exc:  # noqa: BLE001
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if not updated:
+        raise HTTPException(
+            status_code=404,
+            detail="author allowlist entry not found",
+        )
+    row = store.get_author_allowlist_entry(entry_id)
+    if row is None:
+        raise HTTPException(
+            status_code=500,
+            detail="author allowlist entry missing after update",
+        )
+    return _author_allowlist_row_to_response(row)
+
+
+@router.delete("/author-allowlist/{entry_id}", status_code=204)
+def delete_author_allowlist_entry(
+    entry_id: int,
+    request: Request,
+    user: User = Depends(_write_dep),
+):
+    deleted = _get_assembly(request).store().delete_author_allowlist_entry(entry_id)
+    if not deleted:
+        raise HTTPException(
+            status_code=404,
+            detail="author allowlist entry not found",
+        )
 
 
 # --- Rules CRUD ---
