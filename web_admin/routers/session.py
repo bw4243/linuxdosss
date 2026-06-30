@@ -3,15 +3,15 @@
 from __future__ import annotations
 
 import json
-import os
 import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Optional
 
-import httpx
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel
+
+from ai_comment_core.anti_cf_session import AntiCFSession
 
 from ..auth.dependencies import require_role
 from ..auth.models import Role
@@ -76,35 +76,7 @@ def _has_auth(cookies: Dict[str, Any]) -> bool:
 
 def _sync_api_cookies_from_cdp() -> bool:
     """Import cookies from an already-open Chrome debugging endpoint."""
-    try:
-        import refresh_api_cookies
-    except ImportError:
-        return False
-
-    endpoint = os.environ.get("CDP_ENDPOINT") or refresh_api_cookies.DEFAULT_CDP_ENDPOINT
-    try:
-        cookies = refresh_api_cookies._load_cookies_from_cdp(endpoint)
-    except Exception:
-        return False
-
-    if not _has_auth(cookies):
-        return False
-
-    try:
-        _API_COOKIES.parent.mkdir(parents=True, exist_ok=True)
-        _API_COOKIES.write_text(json.dumps(cookies, ensure_ascii=False, indent=2), encoding="utf-8")
-    except OSError:
-        return False
-    return True
-
-
-def _get_curl_cffi_requests():
-    """Return curl_cffi.requests when available for Cloudflare-compatible probes."""
-    try:
-        from curl_cffi import requests as curl_requests
-    except ImportError:
-        return None
-    return curl_requests
+    return AntiCFSession(_API_COOKIES, base_url=_BASE_URL).sync_cookies_from_cdp()
 
 
 # ── Endpoints ────────────────────────────────────────────────────
@@ -136,46 +108,17 @@ def session_verify(user=Depends(_read_dep)) -> VerifyResult:
     Unlike /status (local-only), this makes an HTTP request to
     /session/current.json to confirm the session is still valid.
     """
-    cookies = _load_cookies(_API_COOKIES)
+    anti_cf = AntiCFSession(_API_COOKIES, base_url=_BASE_URL)
+    cookies = anti_cf.load_cookies()
     if not _has_auth(cookies):
-        if _sync_api_cookies_from_cdp():
-            cookies = _load_cookies(_API_COOKIES)
+        if anti_cf.sync_cookies_from_cdp():
+            cookies = anti_cf.load_cookies()
     if not _has_auth(cookies):
         return VerifyResult(valid=False, message="无有效 cookie")
 
-    request_cookies = {
-        str(k): str(v)
-        for k, v in cookies.items()
-        if v
-    }
-    headers = {
-        "Accept": "application/json, text/plain, */*",
-        "X-Requested-With": "XMLHttpRequest",
-        "Referer": _BASE_URL,
-        "Origin": _BASE_URL,
-        "Sec-Fetch-Dest": "empty",
-        "Sec-Fetch-Mode": "cors",
-        "Sec-Fetch-Site": "same-origin",
-    }
     session_url = f"{_BASE_URL}/session/current.json"
     try:
-        curl_requests = _get_curl_cffi_requests()
-        if curl_requests is not None:
-            resp = curl_requests.get(
-                session_url,
-                headers=headers,
-                cookies=request_cookies,
-                timeout=10,
-                impersonate=os.environ.get("CURL_IMPERSONATE", "chrome120"),
-            )
-        else:
-            resp = httpx.get(
-                session_url,
-                headers=headers,
-                cookies=request_cookies,
-                timeout=10,
-                follow_redirects=True,
-            )
+        resp = anti_cf.get(session_url, timeout=10)
     except Exception as exc:
         return VerifyResult(valid=False, message=f"验证请求失败: {exc}")
 

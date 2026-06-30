@@ -28,6 +28,7 @@ from .cookie_manager import CookieManager
 from .monitor_source_parser import MonitorSource, EndpointCandidate, build_candidate_urls
 from .ai_reply_errors import CloudflareChallengeError
 from .cloudflare import is_cloudflare_challenge_response
+from .anti_cf_session import choose_impersonate
 from .fetch_failures import (
     FetchFailure,
     classify_exception,
@@ -356,12 +357,7 @@ class LinuxDoAPIClient:
         blank string). Unsupported versions are handled downstream by the
         existing exception-handler fallback loop.
         """
-        if not user_agent:
-            return 'chrome120'
-        match = re.search(r'Chrome/(\d+)', user_agent)
-        if match:
-            return f"chrome{match.group(1)}"
-        return 'chrome120'
+        return choose_impersonate(user_agent)
     
     def _make_request(self, method: str, url: str, **kwargs) -> requests.Response:
         """Make HTTP request with curl_cffi and proper error handling."""

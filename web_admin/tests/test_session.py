@@ -119,136 +119,127 @@ def test_status_requires_auth(client):
 
 def test_verify_success(client, token, tmp_path):
     """Valid cookies + successful API call -> valid True with user info."""
-    api_file = tmp_path / "cookies.json"
-    api_file.write_text(json.dumps({"_t": "tok", "_forum_session": "sess"}))
-
     mock_resp = MagicMock()
     mock_resp.status_code = 200
     mock_resp.json.return_value = {
         "current_user_id": 42,
         "user": {"id": 42, "username": "testuser"},
     }
+    anti_cf = MagicMock()
+    anti_cf.load_cookies.return_value = {"_t": "tok", "_forum_session": "sess"}
+    anti_cf.get.return_value = mock_resp
 
-    with patch("web_admin.routers.session._API_COOKIES", api_file), \
-         patch("web_admin.routers.session._get_curl_cffi_requests", return_value=None), \
-         patch("httpx.get", return_value=mock_resp):
+    with patch("web_admin.routers.session.AntiCFSession", return_value=anti_cf):
         resp = client.get("/session/verify", headers=_auth(token))
     data = resp.json()
     assert data["valid"] is True
     assert data["username"] == "testuser"
     assert data["user_id"] == 42
+    anti_cf.get.assert_called_once_with("https://linux.do/session/current.json", timeout=10)
 
 
-def test_verify_prefers_curl_cffi_impersonation(client, token, tmp_path):
-    """Online verify should use curl_cffi browser impersonation when available."""
-    api_file = tmp_path / "cookies.json"
-    api_file.write_text(json.dumps({
-        "_t": "tok",
-        "_forum_session": "sess",
-        "cf_clearance": "cf",
-        "_rt": "rt",
-    }))
-
+def test_verify_uses_shared_anti_cf_session(client, token):
+    """Online verify should delegate CF-compatible requests to AntiCFSession."""
     mock_resp = MagicMock()
     mock_resp.status_code = 200
     mock_resp.json.return_value = {
         "current_user": {"id": 42, "username": "testuser"},
     }
-    curl_requests = MagicMock()
-    curl_requests.get.return_value = mock_resp
+    anti_cf = MagicMock()
+    anti_cf.load_cookies.return_value = {
+        "_t": "tok",
+        "_forum_session": "sess",
+        "cf_clearance": "cf",
+        "_rt": "rt",
+    }
+    anti_cf.get.return_value = mock_resp
 
-    with patch("web_admin.routers.session._API_COOKIES", api_file), \
-         patch("web_admin.routers.session._get_curl_cffi_requests", return_value=curl_requests), \
-         patch("httpx.get") as httpx_get:
+    with patch("web_admin.routers.session.AntiCFSession", return_value=anti_cf) as session_cls:
         resp = client.get("/session/verify", headers=_auth(token))
 
     data = resp.json()
     assert data["valid"] is True
     assert data["username"] == "testuser"
-    assert curl_requests.get.call_args.kwargs["impersonate"] == "chrome120"
-    assert curl_requests.get.call_args.kwargs["cookies"]["_rt"] == "rt"
-    httpx_get.assert_not_called()
+    session_cls.assert_called_once()
+    anti_cf.get.assert_called_once_with("https://linux.do/session/current.json", timeout=10)
 
 
-def test_verify_expired_cookies(client, token, tmp_path):
+def test_verify_expired_cookies(client, token):
     """API returns 401 -> valid False, message mentions expiry."""
-    api_file = tmp_path / "cookies.json"
-    api_file.write_text(json.dumps({"_t": "tok", "_forum_session": "sess"}))
-
     mock_resp = MagicMock()
     mock_resp.status_code = 401
+    anti_cf = MagicMock()
+    anti_cf.load_cookies.return_value = {"_t": "tok", "_forum_session": "sess"}
+    anti_cf.get.return_value = mock_resp
 
-    with patch("web_admin.routers.session._API_COOKIES", api_file), \
-         patch("web_admin.routers.session._get_curl_cffi_requests", return_value=None), \
-         patch("httpx.get", return_value=mock_resp):
+    with patch("web_admin.routers.session.AntiCFSession", return_value=anti_cf):
         resp = client.get("/session/verify", headers=_auth(token))
     data = resp.json()
     assert data["valid"] is False
     assert "过期" in data["message"]
 
 
-def test_verify_no_local_cookies(client, token, tmp_path):
+def test_verify_no_local_cookies(client, token):
     """No cookie file on disk -> valid False, message about missing cookies."""
-    with patch("web_admin.routers.session._API_COOKIES", tmp_path / "nope.json"), \
-         patch("web_admin.routers.session._sync_api_cookies_from_cdp", return_value=False):
+    anti_cf = MagicMock()
+    anti_cf.load_cookies.return_value = {}
+    anti_cf.sync_cookies_from_cdp.return_value = False
+
+    with patch("web_admin.routers.session.AntiCFSession", return_value=anti_cf):
         resp = client.get("/session/verify", headers=_auth(token))
     data = resp.json()
     assert data["valid"] is False
     assert "无有效 cookie" in data["message"]
 
 
-def test_verify_syncs_from_open_browser_when_local_cookies_are_missing(client, token, tmp_path):
+def test_verify_syncs_from_open_browser_when_local_cookies_are_missing(client, token):
     """Missing API cookies should be imported from an open debugging browser before verify."""
-    api_file = tmp_path / "cookies.json"
-
-    def fake_sync() -> bool:
-        api_file.write_text(json.dumps({"_t": "tok", "_forum_session": "sess"}))
-        return True
-
     mock_resp = MagicMock()
     mock_resp.status_code = 200
     mock_resp.json.return_value = {
         "current_user_id": 42,
         "user": {"id": 42, "username": "testuser"},
     }
+    anti_cf = MagicMock()
+    anti_cf.load_cookies.side_effect = [
+        {},
+        {"_t": "tok", "_forum_session": "sess"},
+    ]
+    anti_cf.sync_cookies_from_cdp.return_value = True
+    anti_cf.get.return_value = mock_resp
 
-    with patch("web_admin.routers.session._API_COOKIES", api_file), \
-         patch("web_admin.routers.session._sync_api_cookies_from_cdp", side_effect=fake_sync), \
-         patch("web_admin.routers.session._get_curl_cffi_requests", return_value=None), \
-         patch("httpx.get", return_value=mock_resp):
+    with patch("web_admin.routers.session.AntiCFSession", return_value=anti_cf):
         resp = client.get("/session/verify", headers=_auth(token))
 
     data = resp.json()
     assert data["valid"] is True
     assert data["username"] == "testuser"
+    anti_cf.sync_cookies_from_cdp.assert_called_once()
 
 
-def test_verify_network_error(client, token, tmp_path):
+def test_verify_network_error(client, token):
     """httpx.RequestError during verification -> valid False with error detail."""
-    api_file = tmp_path / "cookies.json"
-    api_file.write_text(json.dumps({"_t": "tok", "_forum_session": "sess"}))
+    anti_cf = MagicMock()
+    anti_cf.load_cookies.return_value = {"_t": "tok", "_forum_session": "sess"}
+    anti_cf.get.side_effect = httpx.ConnectError("timeout")
 
-    with patch("web_admin.routers.session._API_COOKIES", api_file), \
-         patch("web_admin.routers.session._get_curl_cffi_requests", return_value=None), \
-         patch("httpx.get", side_effect=httpx.ConnectError("timeout")):
+    with patch("web_admin.routers.session.AntiCFSession", return_value=anti_cf):
         resp = client.get("/session/verify", headers=_auth(token))
     data = resp.json()
     assert data["valid"] is False
     assert "timeout" in data["message"]
 
 
-def test_verify_malformed_json_response(client, token, tmp_path):
+def test_verify_malformed_json_response(client, token):
     """API returns HTTP 200 with non-JSON body -> valid False, no crash."""
-    api_file = tmp_path / "cookies.json"
-    api_file.write_text(json.dumps({"_t": "tok", "_forum_session": "sess"}))
-
     mock_resp = MagicMock()
     mock_resp.status_code = 200
     mock_resp.json.side_effect = json.JSONDecodeError("bad json", "", 0)
+    anti_cf = MagicMock()
+    anti_cf.load_cookies.return_value = {"_t": "tok", "_forum_session": "sess"}
+    anti_cf.get.return_value = mock_resp
 
-    with patch("web_admin.routers.session._API_COOKIES", api_file), \
-         patch("web_admin.routers.session._get_curl_cffi_requests", return_value=None), \
-         patch("httpx.get", return_value=mock_resp):
+    with patch("web_admin.routers.session.AntiCFSession", return_value=anti_cf):
         resp = client.get("/session/verify", headers=_auth(token))
     data = resp.json()
     assert data["valid"] is False

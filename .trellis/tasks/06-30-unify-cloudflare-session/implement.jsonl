@@ -1,0 +1,3 @@
+{"file": ".trellis/spec/backend/index.md", "reason": "Backend development entry point for this Python/FastAPI change."}
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "Testing and runtime quality expectations for backend changes."}
+{"file": ".trellis/tasks/06-30-unify-cloudflare-session/prd.md", "reason": "Task requirements and success criteria."}

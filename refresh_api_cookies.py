@@ -20,8 +20,13 @@ import sys
 import time
 import logging
 from pathlib import Path
-from urllib.error import URLError
-from urllib.request import urlopen
+
+from ai_comment_core.anti_cf_session import (
+    DEFAULT_CDP_ENDPOINT,
+    browser_websocket_url,
+    load_cookies_from_cdp,
+    normalise_cdp_endpoint,
+)
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
 log = logging.getLogger(__name__)
@@ -36,7 +41,6 @@ API_COOKIE_PATH = Path(
 
 # GUI 使用的 Chrome profile 目录
 DEFAULT_PROFILE_DIR = ROOT / "browser_data" / "uc_profile"
-DEFAULT_CDP_ENDPOINT = "http://127.0.0.1:9222"
 LOGIN_URL = "https://linux.do"
 
 
@@ -146,63 +150,16 @@ def refresh_cookies(profile_dir: Path, proxy: str = "") -> bool:
 
 
 def _normalise_cdp_endpoint(endpoint: str) -> str:
-    endpoint = endpoint.strip().rstrip("/")
-    if not endpoint:
-        return DEFAULT_CDP_ENDPOINT
-    if endpoint.startswith("ws://") or endpoint.startswith("wss://"):
-        return endpoint
-    if not endpoint.startswith("http://") and not endpoint.startswith("https://"):
-        return f"http://{endpoint}"
-    return endpoint
+    return normalise_cdp_endpoint(endpoint)
 
 
 def _browser_websocket_url(endpoint: str) -> str:
-    endpoint = _normalise_cdp_endpoint(endpoint)
-    if endpoint.startswith("ws://") or endpoint.startswith("wss://"):
-        return endpoint
-    with urlopen(f"{endpoint}/json/version", timeout=2) as response:
-        payload = json.loads(response.read().decode("utf-8"))
-    websocket_url = payload.get("webSocketDebuggerUrl")
-    if not websocket_url:
-        raise RuntimeError("CDP endpoint did not expose webSocketDebuggerUrl")
-    return str(websocket_url)
+    return browser_websocket_url(endpoint)
 
 
 def _load_cookies_from_cdp(endpoint: str, domain: str = "linux.do") -> dict[str, str]:
     """Read Linux.do cookies from a running Chrome DevTools endpoint."""
-    try:
-        import websocket
-    except ImportError as exc:
-        raise RuntimeError("websocket-client is required for CDP cookie sync") from exc
-
-    ws = websocket.create_connection(
-        _browser_websocket_url(endpoint),
-        timeout=5,
-        suppress_origin=True,
-    )
-    try:
-        ws.send(json.dumps({"id": 1, "method": "Storage.getCookies"}))
-        while True:
-            message = json.loads(ws.recv())
-            if message.get("id") != 1:
-                continue
-            if "error" in message:
-                raise RuntimeError(f"CDP Storage.getCookies failed: {message['error']}")
-            rows = message.get("result", {}).get("cookies", [])
-            cookies: dict[str, str] = {}
-            for row in rows:
-                if not isinstance(row, dict):
-                    continue
-                host = str(row.get("domain") or "")
-                name = str(row.get("name") or "")
-                value = row.get("value")
-                if not name or value is None:
-                    continue
-                if host == domain or host.endswith(f".{domain}"):
-                    cookies[name] = str(value)
-            return cookies
-    finally:
-        ws.close()
+    return load_cookies_from_cdp(endpoint, domain=domain)
 
 
 def sync_cookies_from_cdp() -> bool:

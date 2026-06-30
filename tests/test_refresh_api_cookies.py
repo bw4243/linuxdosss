@@ -6,6 +6,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from ai_comment_core import anti_cf_session
 import refresh_api_cookies
 
 
@@ -100,7 +101,7 @@ def test_load_cookies_from_cdp_suppresses_websocket_origin(monkeypatch) -> None:
     )
     create_connection = MagicMock(return_value=ws)
 
-    monkeypatch.setattr(refresh_api_cookies, "_browser_websocket_url", lambda _endpoint: "ws://debug")
+    monkeypatch.setattr(anti_cf_session, "browser_websocket_url", lambda _endpoint: "ws://debug")
     monkeypatch.setattr("websocket.create_connection", create_connection)
 
     cookies = refresh_api_cookies._load_cookies_from_cdp("http://127.0.0.1:9222")
