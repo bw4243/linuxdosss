@@ -52,6 +52,14 @@ export const navItems: NavItem[] = [
     readOnlyForViewer: true,
   },
   {
+    key: 'author-allowlist',
+    label: '关注作者',
+    path: '/author-allowlist',
+    icon: '👤',
+    minRole: 'viewer',
+    readOnlyForViewer: true,
+  },
+  {
     key: 'hits',
     label: 'Hits',
     path: '/hits',

@@ -13,4 +13,16 @@ describe('navigation', () => {
       }),
     ]));
   });
+
+  it('exposes author allowlist to viewers as read-only', () => {
+    expect(navItems).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        key: 'author-allowlist',
+        label: '关注作者',
+        path: '/author-allowlist',
+        minRole: 'viewer',
+        readOnlyForViewer: true,
+      }),
+    ]));
+  });
 });

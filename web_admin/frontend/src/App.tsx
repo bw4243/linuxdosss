@@ -7,6 +7,7 @@ import { DashboardPage } from './pages/DashboardPage';
 import { WatchStatusPage } from './pages/WatchStatusPage';
 import { RulesPage } from './pages/RulesPage';
 import { RuleEditorPage } from './pages/RuleEditorPage';
+import { AuthorAllowlistPage } from './pages/AuthorAllowlistPage';
 import { HitsPage } from './pages/HitsPage';
 import { HitDetailPage } from './pages/HitDetailPage';
 import { SourcesPage } from './pages/SourcesPage';
@@ -52,6 +53,7 @@ export function App() {
                   <Route path="/dashboard" element={<DashboardPage />} />
                   <Route path="/watch" element={<WatchStatusPage />} />
                   <Route path="/rules" element={<RulesPage />} />
+                  <Route path="/author-allowlist" element={<AuthorAllowlistPage />} />
                   <Route path="/rules/new" element={
                     <PermissionGuard minRole="operator">
                       <RuleEditorPage />
