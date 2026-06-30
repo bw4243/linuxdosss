@@ -123,6 +123,10 @@ def _from_json_list(value: str) -> Tuple[str, ...]:
     return tuple(str(item) for item in loaded)
 
 
+def _normalize_username(username: str) -> str:
+    return str(username or "").strip().casefold()
+
+
 def _rule_snapshot_payload(rule: WatchRule) -> dict:
     return {
         "name": rule.name,
@@ -360,6 +364,23 @@ class WatchStore:
             );
             CREATE INDEX IF NOT EXISTS idx_watch_rule_versions_rule_name_created
               ON watch_rule_versions(rule_name, created_at DESC, id DESC);
+
+            CREATE TABLE IF NOT EXISTS watch_author_allowlist (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              username TEXT NOT NULL,
+              username_normalized TEXT NOT NULL,
+              user_id INTEGER NOT NULL,
+              enabled INTEGER NOT NULL DEFAULT 1,
+              note TEXT NOT NULL DEFAULT '',
+              created_at TEXT NOT NULL,
+              updated_at TEXT NOT NULL,
+              last_verified_at TEXT NOT NULL,
+              UNIQUE (user_id),
+              UNIQUE (username_normalized)
+            );
+            CREATE INDEX IF NOT EXISTS idx_watch_author_allowlist_enabled
+              ON watch_author_allowlist(enabled, user_id)
+              WHERE enabled = 1;
 
             CREATE TABLE IF NOT EXISTS watch_eval_observations (
               id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -616,6 +637,166 @@ class WatchStore:
                 "DELETE FROM watch_rules WHERE name = ?", (name,)
             )
         return cursor.rowcount > 0
+
+    # ----- author allowlist -------------------------------------------
+
+    def upsert_author_allowlist_entry(
+        self,
+        *,
+        username: str,
+        user_id: int,
+        enabled: bool = True,
+        note: str = "",
+        verified_at: Optional[datetime] = None,
+    ) -> int:
+        """Insert or update one verified author allowlist identity."""
+        clean_username = str(username or "").strip()
+        normalized = _normalize_username(clean_username)
+        if not clean_username:
+            raise WatchStoreError("username is required")
+        try:
+            clean_user_id = int(user_id)
+        except (TypeError, ValueError) as exc:
+            raise WatchStoreError("user_id must be positive") from exc
+        if clean_user_id <= 0:
+            raise WatchStoreError("user_id must be positive")
+
+        now = datetime.now(tz=timezone.utc)
+        verified = verified_at or now
+        with self._txn() as conn:
+            conn.execute(
+                """
+                INSERT INTO watch_author_allowlist
+                  (username, username_normalized, user_id, enabled, note,
+                   created_at, updated_at, last_verified_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(user_id) DO UPDATE SET
+                    username = excluded.username,
+                    username_normalized = excluded.username_normalized,
+                    enabled = excluded.enabled,
+                    note = excluded.note,
+                    updated_at = excluded.updated_at,
+                    last_verified_at = excluded.last_verified_at
+                """,
+                (
+                    clean_username,
+                    normalized,
+                    clean_user_id,
+                    1 if enabled else 0,
+                    str(note or ""),
+                    _iso(now),
+                    _iso(now),
+                    _iso(verified),
+                ),
+            )
+            row = conn.execute(
+                "SELECT id FROM watch_author_allowlist WHERE user_id = ?",
+                (clean_user_id,),
+            ).fetchone()
+            if row is None:
+                raise WatchStoreError("author allowlist upsert did not return a row")
+            return int(row["id"])
+
+    def update_author_allowlist_entry(
+        self,
+        entry_id: int,
+        *,
+        username: Optional[str] = None,
+        user_id: Optional[int] = None,
+        enabled: Optional[bool] = None,
+        note: Optional[str] = None,
+        verified_at: Optional[datetime] = None,
+    ) -> bool:
+        """Update one author allowlist entry by local id."""
+        existing = self.get_author_allowlist_entry(entry_id)
+        if existing is None:
+            return False
+
+        next_username = str(
+            existing["username"] if username is None else username
+        ).strip()
+        if not next_username:
+            raise WatchStoreError("username is required")
+        try:
+            next_user_id = int(existing["user_id"] if user_id is None else user_id)
+        except (TypeError, ValueError) as exc:
+            raise WatchStoreError("user_id must be positive") from exc
+        if next_user_id <= 0:
+            raise WatchStoreError("user_id must be positive")
+
+        next_enabled = bool(existing["enabled"] if enabled is None else enabled)
+        next_note = str(existing["note"] if note is None else note)
+        next_verified = verified_at or _parse_iso_required(existing["last_verified_at"])
+
+        with self._txn() as conn:
+            cursor = conn.execute(
+                """
+                UPDATE watch_author_allowlist
+                   SET username = ?,
+                       username_normalized = ?,
+                       user_id = ?,
+                       enabled = ?,
+                       note = ?,
+                       updated_at = ?,
+                       last_verified_at = ?
+                 WHERE id = ?
+                """,
+                (
+                    next_username,
+                    _normalize_username(next_username),
+                    next_user_id,
+                    1 if next_enabled else 0,
+                    next_note,
+                    _iso(datetime.now(tz=timezone.utc)),
+                    _iso(next_verified),
+                    int(entry_id),
+                ),
+            )
+        return cursor.rowcount > 0
+
+    def list_author_allowlist_entries(
+        self,
+        *,
+        enabled_only: bool = False,
+    ) -> List[dict]:
+        sql = "SELECT * FROM watch_author_allowlist"
+        params: Tuple = ()
+        if enabled_only:
+            sql += " WHERE enabled = 1"
+        sql += " ORDER BY enabled DESC, username_normalized ASC"
+        with self._lock:
+            rows = self._conn.execute(sql, params).fetchall()
+        return [self._row_to_author_allowlist_entry(row) for row in rows]
+
+    def get_author_allowlist_entry(self, entry_id: int) -> Optional[dict]:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM watch_author_allowlist WHERE id = ?",
+                (int(entry_id),),
+            ).fetchone()
+        return self._row_to_author_allowlist_entry(row) if row else None
+
+    def delete_author_allowlist_entry(self, entry_id: int) -> bool:
+        with self._txn() as conn:
+            cursor = conn.execute(
+                "DELETE FROM watch_author_allowlist WHERE id = ?",
+                (int(entry_id),),
+            )
+        return cursor.rowcount > 0
+
+    @staticmethod
+    def _row_to_author_allowlist_entry(row: sqlite3.Row) -> dict:
+        return {
+            "id": int(row["id"]),
+            "username": row["username"],
+            "username_normalized": row["username_normalized"],
+            "user_id": int(row["user_id"]),
+            "enabled": bool(row["enabled"]),
+            "note": row["note"] or "",
+            "created_at": row["created_at"],
+            "updated_at": row["updated_at"],
+            "last_verified_at": row["last_verified_at"],
+        }
 
     def list_rule_versions(
         self,

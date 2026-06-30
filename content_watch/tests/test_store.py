@@ -231,6 +231,91 @@ class TestStoreRules(_StoreCase):
         self.assertEqual(versions[1].notified_count, 1)
 
 
+class TestStoreAuthorAllowlist(_StoreCase):
+    def test_author_allowlist_crud_round_trip(self) -> None:
+        verified_at = _utc(2026, 6, 30, 10, 0)
+
+        entry_id = self.store.upsert_author_allowlist_entry(
+            username="Alice",
+            user_id=42,
+            enabled=True,
+            note="core maintainer",
+            verified_at=verified_at,
+        )
+
+        rows = self.store.list_author_allowlist_entries()
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["id"], entry_id)
+        self.assertEqual(rows[0]["username"], "Alice")
+        self.assertEqual(rows[0]["username_normalized"], "alice")
+        self.assertEqual(rows[0]["user_id"], 42)
+        self.assertTrue(rows[0]["enabled"])
+        self.assertEqual(rows[0]["note"], "core maintainer")
+        self.assertEqual(rows[0]["last_verified_at"], verified_at.isoformat())
+
+        self.assertTrue(
+            self.store.update_author_allowlist_entry(
+                entry_id,
+                username="AliceNew",
+                user_id=42,
+                enabled=False,
+                note="renamed",
+                verified_at=verified_at,
+            )
+        )
+
+        updated = self.store.get_author_allowlist_entry(entry_id)
+        assert updated is not None
+        self.assertEqual(updated["username"], "AliceNew")
+        self.assertEqual(updated["username_normalized"], "alicenew")
+        self.assertFalse(updated["enabled"])
+        self.assertEqual(updated["note"], "renamed")
+
+        self.assertTrue(self.store.delete_author_allowlist_entry(entry_id))
+        self.assertIsNone(self.store.get_author_allowlist_entry(entry_id))
+        self.assertFalse(self.store.delete_author_allowlist_entry(entry_id))
+
+    def test_author_allowlist_enabled_only(self) -> None:
+        verified_at = _utc(2026, 6, 30, 10, 0)
+        self.store.upsert_author_allowlist_entry(
+            username="Alice",
+            user_id=42,
+            enabled=True,
+            note="",
+            verified_at=verified_at,
+        )
+        self.store.upsert_author_allowlist_entry(
+            username="Bob",
+            user_id=43,
+            enabled=False,
+            note="",
+            verified_at=verified_at,
+        )
+
+        rows = self.store.list_author_allowlist_entries(enabled_only=True)
+
+        self.assertEqual([row["username"] for row in rows], ["Alice"])
+
+    def test_author_allowlist_rejects_invalid_identity(self) -> None:
+        with self.assertRaises(WatchStoreError):
+            self.store.upsert_author_allowlist_entry(
+                username="",
+                user_id=42,
+                enabled=True,
+                note="",
+                verified_at=_utc(2026, 6, 30, 10, 0),
+            )
+
+        with self.assertRaises(WatchStoreError):
+            self.store.upsert_author_allowlist_entry(
+                username="Alice",
+                user_id=0,
+                enabled=True,
+                note="",
+                verified_at=_utc(2026, 6, 30, 10, 0),
+            )
+
+
 class TestStoreRuleSummaries(_StoreCase):
     def test_list_rule_summaries_orders_and_counts(self) -> None:
         hot = _make_rule("hot", include_keywords=("foo",))

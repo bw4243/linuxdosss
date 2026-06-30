@@ -17,6 +17,7 @@ import sys
 import tempfile
 import types
 import unittest
+from datetime import datetime, timezone
 
 # -- path setup so "import ai_comment_core" resolves to the repo package -------
 _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -37,7 +38,7 @@ _MIGRATIONS_DIR = os.path.join(
 WATCH_MIGRATION = "006_add_watch_tables.sql"
 WATCH_RULE_VERSION_MIGRATION = "007_add_watch_rule_versions.sql"
 WATCH_CORE_TABLES = {"watch_rules", "watch_runs", "watch_items", "watch_hits"}
-WATCH_TABLES = WATCH_CORE_TABLES | {"watch_rule_versions"}
+WATCH_TABLES = WATCH_CORE_TABLES | {"watch_rule_versions", "watch_author_allowlist"}
 
 
 def _table_columns(conn: sqlite3.Connection, table: str) -> set[str]:
@@ -237,6 +238,69 @@ class TestWatchMigrationApplies(_BaseMigratorCase):
                 f"watch_rule_versions missing column {required!r}",
             )
         self.assertIn("idx_watch_rule_versions_rule_name_created", indexes)
+
+    def test_watch_author_allowlist_columns(self) -> None:
+        self.migrator.migrate()
+        conn = sqlite3.connect(self.db_path)
+        try:
+            cols = _table_columns(conn, "watch_author_allowlist")
+            indexes = _index_names(conn, "watch_author_allowlist")
+        finally:
+            conn.close()
+        for required in (
+            "id",
+            "username",
+            "username_normalized",
+            "user_id",
+            "enabled",
+            "note",
+            "created_at",
+            "updated_at",
+            "last_verified_at",
+        ):
+            self.assertIn(
+                required,
+                cols,
+                f"watch_author_allowlist missing column {required!r}",
+            )
+        self.assertIn("idx_watch_author_allowlist_enabled", indexes)
+
+    def test_watch_author_allowlist_unique_identity(self) -> None:
+        self.migrator.migrate()
+        now = datetime.now(timezone.utc).isoformat()
+        conn = sqlite3.connect(self.db_path)
+        try:
+            conn.execute(
+                """
+                INSERT INTO watch_author_allowlist
+                  (username, username_normalized, user_id, enabled, note,
+                   created_at, updated_at, last_verified_at)
+                VALUES (?, ?, ?, 1, '', ?, ?, ?)
+                """,
+                ("Alice", "alice", 42, now, now, now),
+            )
+            with self.assertRaises(sqlite3.IntegrityError):
+                conn.execute(
+                    """
+                    INSERT INTO watch_author_allowlist
+                      (username, username_normalized, user_id, enabled, note,
+                       created_at, updated_at, last_verified_at)
+                    VALUES (?, ?, ?, 1, '', ?, ?, ?)
+                    """,
+                    ("alice2", "alice2", 42, now, now, now),
+                )
+            with self.assertRaises(sqlite3.IntegrityError):
+                conn.execute(
+                    """
+                    INSERT INTO watch_author_allowlist
+                      (username, username_normalized, user_id, enabled, note,
+                       created_at, updated_at, last_verified_at)
+                    VALUES (?, ?, ?, 1, '', ?, ?, ?)
+                    """,
+                    ("ALICE", "alice", 43, now, now, now),
+                )
+        finally:
+            conn.close()
 
 
 class TestWatchMigrationIdempotent(_BaseMigratorCase):
