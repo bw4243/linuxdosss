@@ -63,6 +63,7 @@ nul
 browser_data/
 dev_data/
 user_data/
+run/
 
 # Other scripts (keep only main files)
 linux_do_analyzer*.py
