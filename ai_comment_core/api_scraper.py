@@ -1080,6 +1080,91 @@ class LinuxDoAPIClient:
             log.debug(f"Cloudflare diagnostic screenshot failed: {exc}")
         return None
 
+    @staticmethod
+    def _run_browser_source_json_xhrs(page: Any, json_paths: List[str]) -> Any:
+        return page.run_js(
+            f"""
+            return (function() {{
+                const paths = {json.dumps(json_paths)};
+                const attempts = [];
+                for (const path of paths) {{
+                    try {{
+                        const xhr = new XMLHttpRequest();
+                        xhr.open("GET", path, false);
+                        xhr.setRequestHeader("Accept", "application/json");
+                        xhr.send(null);
+                        if (xhr.status >= 200 && xhr.status < 300) {{
+                            return {{
+                                ok: true,
+                                path: path,
+                                data: JSON.parse(xhr.responseText || "{{}}"),
+                                attempts: attempts
+                            }};
+                        }}
+                        attempts.push({{
+                            path: path,
+                            status: xhr.status,
+                            statusText: xhr.statusText || "",
+                            snippet: (xhr.responseText || "").slice(0, 300)
+                        }});
+                    }} catch (e) {{
+                        attempts.push({{
+                            path: path,
+                            status: 0,
+                            statusText: "exception",
+                            snippet: String(e && e.message ? e.message : e).slice(0, 300)
+                        }});
+                    }}
+                }}
+                return {{
+                    ok: false,
+                    error: "all browser JSON candidates failed",
+                    attempts: attempts
+                }};
+            }})();
+            """
+        )
+
+    def _retry_browser_source_after_block(
+        self,
+        page: Any,
+        *,
+        payload: Any,
+        json_paths: List[str],
+        challenge_detected: bool,
+    ) -> Tuple[Any, bool]:
+        if not self._browser_source_failure_is_blocking(
+            payload=payload,
+            challenge_detected=challenge_detected,
+        ):
+            return payload, challenge_detected
+
+        try:
+            if hasattr(page, "try_handle_bot_challenge"):
+                page.try_handle_bot_challenge(wait_time=4.0, strict=True)
+        except Exception as exc:  # noqa: BLE001 - fallback diagnostics handle final state
+            log.debug(f"Browser source fallback challenge retry handler failed: {exc}")
+
+        try:
+            if bool(page.has_human_verification(strict=True)):
+                return payload, True
+        except Exception:
+            pass
+
+        try:
+            retry_payload = self._run_browser_source_json_xhrs(page, json_paths)
+        except Exception as exc:  # noqa: BLE001 - preserve original diagnostic payload
+            log.debug(f"Browser source fallback challenge retry XHR failed: {exc}")
+            return payload, challenge_detected
+        if isinstance(retry_payload, dict) and retry_payload.get("ok"):
+            return retry_payload, False
+
+        try:
+            challenge_detected = bool(page.has_human_verification(strict=True))
+        except Exception:
+            challenge_detected = False
+        return retry_payload, challenge_detected
+
     def _fetch_source_topics_via_browser_session(
         self,
         source: MonitorSource,
@@ -1130,48 +1215,7 @@ class LinuxDoAPIClient:
                 )
                 return []
 
-            payload = page.run_js(
-                f"""
-                return (function() {{
-                    const paths = {json.dumps(json_paths)};
-                    const attempts = [];
-                    for (const path of paths) {{
-                        try {{
-                            const xhr = new XMLHttpRequest();
-                            xhr.open("GET", path, false);
-                            xhr.setRequestHeader("Accept", "application/json");
-                            xhr.send(null);
-                            if (xhr.status >= 200 && xhr.status < 300) {{
-                                return {{
-                                    ok: true,
-                                    path: path,
-                                    data: JSON.parse(xhr.responseText || "{{}}"),
-                                    attempts: attempts
-                                }};
-                            }}
-                            attempts.push({{
-                                path: path,
-                                status: xhr.status,
-                                statusText: xhr.statusText || "",
-                                snippet: (xhr.responseText || "").slice(0, 300)
-                            }});
-                        }} catch (e) {{
-                            attempts.push({{
-                                path: path,
-                                status: 0,
-                                statusText: "exception",
-                                snippet: String(e && e.message ? e.message : e).slice(0, 300)
-                            }});
-                        }}
-                    }}
-                    return {{
-                        ok: false,
-                        error: "all browser JSON candidates failed",
-                        attempts: attempts
-                    }};
-                }})();
-                """
-            )
+            payload = self._run_browser_source_json_xhrs(page, json_paths)
         except Exception as exc:
             self._record_fetch_failure(classify_exception(exc, url=landing_url))
             log.warning(f"Browser source fallback failed for {source.key}: {exc}")
@@ -1183,6 +1227,14 @@ class LinuxDoAPIClient:
                 challenge_detected = bool(page.has_human_verification(strict=True))
             except Exception:
                 challenge_detected = False
+            payload, challenge_detected = self._retry_browser_source_after_block(
+                page,
+                payload=payload,
+                json_paths=json_paths,
+                challenge_detected=challenge_detected,
+            )
+
+        if not isinstance(payload, dict) or not payload.get("ok"):
             detail = self._format_browser_source_failure_detail(
                 payload=payload,
                 page=page,

@@ -271,3 +271,134 @@ def test_source_browser_fallback_attempts_screenshot_for_xhr_403(monkeypatch, tm
     assert len(screenshots) == 1
     assert screenshots[0].startswith(str(tmp_path))
     assert screenshots[0].endswith(".png")
+
+
+def test_source_browser_fallback_retries_xhr_after_challenge_clears(monkeypatch):
+    client = LinuxDoAPIClient()
+    source = MonitorSource(
+        key="latest",
+        type="latest",
+        value=None,
+        interval_minutes=5,
+    )
+
+    class FakePage:
+        current_url = "https://linux.do/latest"
+        title = "Latest topics"
+
+        def __init__(self):
+            self.challenge_checks = 0
+            self.handle_calls = 0
+            self.run_js_calls = 0
+
+        def get(self, _url, **_kwargs):
+            pass
+
+        def has_human_verification(self, **_kwargs):
+            self.challenge_checks += 1
+            return self.challenge_checks == 3
+
+        def try_handle_bot_challenge(self, **_kwargs):
+            self.handle_calls += 1
+            return True
+
+        def run_js(self, _script):
+            self.run_js_calls += 1
+            if self.run_js_calls == 1:
+                return {
+                    "ok": False,
+                    "error": "all browser JSON candidates failed",
+                    "attempts": [{"path": "/latest.json", "status": 403}],
+                }
+            return {
+                "ok": True,
+                "data": {
+                    "topic_list": {
+                        "topics": [
+                            {
+                                "id": 2497062,
+                                "title": "免费分享 DeepSeek key，需要的自取",
+                                "slug": "deepseek-key",
+                                "created_at": "2026-06-30T01:30:00.000Z",
+                                "posters": [{"user_id": 123}],
+                            }
+                        ]
+                    }
+                },
+                "attempts": [{"path": "/latest.json", "status": 403}],
+            }
+
+    page = FakePage()
+    monkeypatch.setattr(client, "_get_browser_topic_page", lambda: page)
+
+    topics = client._fetch_source_topics_via_browser_session(
+        source,
+        build_candidate_urls(source, client.base_url),
+        "linux.do",
+    )
+
+    assert topics == [
+        (
+            2497062,
+            "https://linux.do/t/deepseek-key/2497062",
+            "免费分享 DeepSeek key，需要的自取",
+            123,
+            "2026-06-30T01:30:00.000Z",
+            "linux.do",
+        )
+    ]
+    assert page.handle_calls == 1
+    assert page.run_js_calls == 2
+    assert client.last_fetch_failure() is None
+
+
+def test_source_browser_fallback_records_failure_when_retry_xhr_raises(monkeypatch):
+    client = LinuxDoAPIClient()
+    source = MonitorSource(
+        key="latest",
+        type="latest",
+        value=None,
+        interval_minutes=5,
+    )
+
+    class FakePage:
+        current_url = "https://linux.do/latest"
+        title = "Latest topics"
+
+        def __init__(self):
+            self.run_js_calls = 0
+
+        def get(self, _url, **_kwargs):
+            pass
+
+        def has_human_verification(self, **_kwargs):
+            return False
+
+        def try_handle_bot_challenge(self, **_kwargs):
+            return False
+
+        def run_js(self, _script):
+            self.run_js_calls += 1
+            if self.run_js_calls == 1:
+                return {
+                    "ok": False,
+                    "error": "all browser JSON candidates failed",
+                    "attempts": [{"path": "/latest.json", "status": 403}],
+                }
+            raise RuntimeError("renderer disconnected")
+
+    page = FakePage()
+    monkeypatch.setattr(client, "_get_browser_topic_page", lambda: page)
+
+    topics = client._fetch_source_topics_via_browser_session(
+        source,
+        build_candidate_urls(source, client.base_url),
+        "linux.do",
+    )
+
+    failure = client.last_fetch_failure()
+    assert topics == []
+    assert failure is not None
+    assert failure.category == "cloudflare_challenge"
+    assert "xhr_attempts=/latest.json status=403" in failure.detail
+    assert page.run_js_calls == 2
