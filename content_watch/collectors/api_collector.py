@@ -24,7 +24,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
+from functools import partial
 from typing import List, Optional, Tuple
 
 from ai_comment_core.api_scraper import LinuxDoAPIClient, Reply, TopicContent
@@ -35,6 +37,11 @@ from content_watch.collectors import CollectorFetchError
 from content_watch.models import WatchItem
 
 logger = logging.getLogger(__name__)
+
+_API_CLIENT_EXECUTOR = ThreadPoolExecutor(
+    max_workers=1,
+    thread_name_prefix="watch-api-client",
+)
 
 # 6-tuple shape returned by LinuxDoAPIClient.fetch_source_topics:
 # (topic_id, url, title, author_user_id, created_at, site)
@@ -89,9 +96,9 @@ class ApiCollector:
         whether to record a successful run or surface a downgrade
         signal.
         """
-        loop = asyncio.get_running_loop()
-        topics_6tuple, fetch_method = await loop.run_in_executor(
-            None, self._client.fetch_source_topics, source
+        topics_6tuple, fetch_method = await self._run_blocking_client_call(
+            self._client.fetch_source_topics,
+            source,
         )
         if fetch_method == "failed" and not topics_6tuple:
             failure = getattr(self._client, "last_fetch_failure", lambda: None)()
@@ -134,13 +141,34 @@ class ApiCollector:
         survives the cheap title/author filter and we need full body
         + replies for rule scoring.
         """
-        return await self._client.fetch_topic_content(topic_id, max_replies=max_replies)
+        return await self._run_async_client_call(
+            self._client.fetch_topic_content,
+            topic_id,
+            max_replies=max_replies,
+        )
 
     async def fetch_topic_replies(self, topic_id: int) -> List[Reply]:
         """Pass-through to ``LinuxDoAPIClient.fetch_topic_replies``."""
-        return await self._client.fetch_topic_replies(topic_id)
+        return await self._run_async_client_call(
+            self._client.fetch_topic_replies,
+            topic_id,
+        )
 
     # ----- internals ----------------------------------------------------
+
+    async def _run_blocking_client_call(self, func, *args, **kwargs):
+        loop = asyncio.get_running_loop()
+        return await loop.run_in_executor(
+            _API_CLIENT_EXECUTOR,
+            partial(func, *args, **kwargs),
+        )
+
+    async def _run_async_client_call(self, func, *args, **kwargs):
+        def _runner():
+            return asyncio.run(func(*args, **kwargs))
+
+        loop = asyncio.get_running_loop()
+        return await loop.run_in_executor(_API_CLIENT_EXECUTOR, _runner)
 
     @staticmethod
     def _row_to_item(row: _SourceTopicTuple, source_key: str) -> WatchItem:

@@ -28,7 +28,7 @@ class CloudflareDetectorAdapter:
         return self._page.content()
 
     def execute_script(self, script: str) -> Any:
-        return self._page.evaluate(script)
+        return self._page.evaluate("(source) => (new Function(source))()", script)
 
     def has_challenge(self, strict: bool = False) -> bool:
         return CloudflareDetector().has_challenge(self, strict=strict)

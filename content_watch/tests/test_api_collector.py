@@ -62,8 +62,10 @@ class _FakeClient:
         self.calls_to_fetch_source_topics: List[MonitorSource] = []
         self.thread_ids_for_sync_calls: List[int] = []
         self.calls_to_fetch_topic_content: List[int] = []
+        self.thread_ids_for_content_calls: List[int] = []
         self.fetch_topic_content_caps: List[int | None] = []
         self.calls_to_fetch_topic_replies: List[int] = []
+        self.thread_ids_for_reply_calls: List[int] = []
 
     # sync — must be dispatched via run_in_executor
     def fetch_source_topics(
@@ -78,11 +80,13 @@ class _FakeClient:
         self, topic_id: int, *, max_replies: int | None = None
     ) -> Optional[TopicContent]:
         self.calls_to_fetch_topic_content.append(topic_id)
+        self.thread_ids_for_content_calls.append(threading.get_ident())
         self.fetch_topic_content_caps.append(max_replies)
         return self.content_response
 
     async def fetch_topic_replies(self, topic_id: int) -> List[Reply]:
         self.calls_to_fetch_topic_replies.append(topic_id)
+        self.thread_ids_for_reply_calls.append(threading.get_ident())
         return list(self.replies_response)
 
 
@@ -237,6 +241,22 @@ class TestPassThroughs:
         client = _FakeClient(content=None)
         collector = ApiCollector(client)
         assert _run(runner, collector.fetch_topic_content(99)) is None
+
+    def test_fetch_topic_content_runs_off_loop_thread(self, runner) -> None:
+        expected = TopicContent(
+            topic_id=12345, title="t", content="c", replies=[], reply_count=0
+        )
+        client = _FakeClient(content=expected)
+        collector = ApiCollector(client)
+
+        result = _run(runner, collector.fetch_topic_content(12345))
+
+        loop_thread_id = runner._thread.ident  # type: ignore[union-attr]
+        assert result is expected
+        assert client.thread_ids_for_content_calls, "content fetch did not happen"
+        assert all(
+            tid != loop_thread_id for tid in client.thread_ids_for_content_calls
+        ), "fetch_topic_content ran on the watch loop thread"
 
     def test_fetch_topic_replies_forwards_to_client(self, runner) -> None:
         expected = [
