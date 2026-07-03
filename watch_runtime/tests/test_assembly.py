@@ -309,6 +309,37 @@ class _Notifier:
         self.channels = list(channels)
 
 
+class TestRuntimeSystemAlertConfig(unittest.TestCase):
+    def test_runtime_uses_configured_system_alert_threshold_and_cooldown(self) -> None:
+        assembly = WatchRuntimeAssembly(
+            WatchRuntimeConfig(
+                db_path="/tmp/test.db",
+                watch_profile_path=Path("/tmp/profile.json"),
+                settings_loader=lambda: SimpleNamespace(
+                    watch=_watch_settings(),
+                    monitoring=SimpleNamespace(monitor_sources_raw="latest"),
+                    ai_reply=SimpleNamespace(relevance_threshold=0.0),
+                    publisher=_publisher(),
+                ),
+                system_alert_hook=lambda event: None,
+            )
+        )
+        assembly._store = MagicMock()
+
+        cfg = SimpleNamespace(
+            site_health_alert_threshold=7,
+            site_health_alert_cooldown_seconds=7200,
+        )
+        with patch("watch_runtime.builder.build_watch_runtime", return_value={}), patch(
+            "watch_runtime.assembly.cfg", cfg
+        ):
+            runtime = assembly.runtime()
+
+        dispatcher = runtime["system_alert_dispatcher"]
+        self.assertEqual(dispatcher._threshold, 7)
+        self.assertEqual(dispatcher._cooldown_seconds, 7200)
+
+
 class TestRuntimeSettingsHotUpdate(unittest.TestCase):
     def test_update_runtime_settings_mutates_cached_components_without_restart(self):
         assembly = WatchRuntimeAssembly(

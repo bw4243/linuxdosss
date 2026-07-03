@@ -65,6 +65,8 @@ class SystemAlertDispatcher:
             return True
         if event.consecutive_failures < self._threshold:
             return False
+        if open_key in self._open_degraded_keys:
+            return False
         now = self._clock()
         last = self._last_alert_at.get(event.dedup_key)
         if last is not None and (now - last).total_seconds() < self._cooldown_seconds:

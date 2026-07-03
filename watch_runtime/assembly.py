@@ -27,6 +27,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Optional
 
+from ai_comment_core.config import cfg
+
 logger = logging.getLogger(__name__)
 
 
@@ -219,8 +221,8 @@ class WatchRuntimeAssembly:
             from .system_alerts import SystemAlertDispatcher
 
             runtime["system_alert_dispatcher"] = SystemAlertDispatcher(
-                threshold=3,
-                cooldown_seconds=3600,
+                threshold=cfg.site_health_alert_threshold,
+                cooldown_seconds=cfg.site_health_alert_cooldown_seconds,
                 deliver=self._config.system_alert_hook,
             )
         with self._lock:

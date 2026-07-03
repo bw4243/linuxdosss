@@ -387,6 +387,7 @@ class Config:
     auto_read_hours: int
     site_health_check_interval_minutes: int
     site_health_alert_threshold: int
+    site_health_alert_cooldown_seconds: int
     statistics_cache_update_interval_minutes: int
     
     # Cache Configuration
@@ -942,6 +943,12 @@ class Config:
                 _env("SITE_HEALTH_ALERT_THRESHOLD", "3"), "SITE_HEALTH_ALERT_THRESHOLD", min_val=1
             )
 
+            site_health_alert_cooldown_seconds = _validate_positive_int(
+                _env("SITE_HEALTH_ALERT_COOLDOWN_SECONDS", "3600"),
+                "SITE_HEALTH_ALERT_COOLDOWN_SECONDS",
+                min_val=60,
+            )
+
             statistics_cache_update_interval_minutes = _validate_positive_int(
                 _env("STATISTICS_CACHE_UPDATE_INTERVAL_MINUTES", "10"), "STATISTICS_CACHE_UPDATE_INTERVAL_MINUTES", min_val=1
             )
@@ -1132,6 +1139,7 @@ class Config:
                 auto_read_hours=auto_read_hours,
                 site_health_check_interval_minutes=site_health_check_interval_minutes,
                 site_health_alert_threshold=site_health_alert_threshold,
+                site_health_alert_cooldown_seconds=site_health_alert_cooldown_seconds,
                 statistics_cache_update_interval_minutes=statistics_cache_update_interval_minutes,
                 statistics_cache_expiry_minutes=statistics_cache_expiry_minutes,
                 site_config_cache_expiry_minutes=site_config_cache_expiry_minutes,
