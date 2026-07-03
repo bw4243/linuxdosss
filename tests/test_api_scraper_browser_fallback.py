@@ -8,7 +8,7 @@ from types import ModuleType
 
 from ai_comment_core.ai_reply_errors import CloudflareChallengeError
 from ai_comment_core.api_scraper import LinuxDoAPIClient
-from ai_comment_core.monitor_source_parser import MonitorSource
+from ai_comment_core.monitor_source_parser import MonitorSource, build_candidate_urls
 
 
 def test_browser_fallback_records_missing_dependency(monkeypatch):
@@ -176,3 +176,98 @@ def test_browser_fallback_page_is_recreated_when_called_from_different_thread(mo
     assert len(created_threads) == 2
     assert created_threads[0] != created_threads[1]
     assert quit_threads
+
+
+def test_source_browser_fallback_records_xhr_403_diagnostics(monkeypatch):
+    client = LinuxDoAPIClient()
+    source = MonitorSource(
+        key="latest",
+        type="latest",
+        value=None,
+        interval_minutes=5,
+    )
+
+    class FakePage:
+        current_url = "https://linux.do/latest"
+        title = "Latest topics"
+
+        def get(self, _url, **_kwargs):
+            pass
+
+        def has_human_verification(self, **_kwargs):
+            return False
+
+        def run_js(self, _script):
+            return {
+                "ok": False,
+                "error": "all browser JSON candidates failed",
+                "attempts": [
+                    {
+                        "path": "/latest.json",
+                        "status": 403,
+                        "statusText": "Forbidden",
+                        "snippet": "Cloudflare challenge response",
+                    }
+                ],
+            }
+
+    monkeypatch.setattr(client, "_get_browser_topic_page", lambda: FakePage())
+
+    topics = client._fetch_source_topics_via_browser_session(
+        source,
+        build_candidate_urls(source, client.base_url),
+        "linux.do",
+    )
+
+    failure = client.last_fetch_failure()
+    assert topics == []
+    assert failure is not None
+    assert failure.category == "cloudflare_challenge"
+    assert "xhr_attempts=/latest.json status=403 Forbidden" in failure.detail
+    assert "page_url=https://linux.do/latest" in failure.detail
+    assert "page_title=Latest topics" in failure.detail
+    assert "challenge_detected=False" in failure.detail
+
+
+def test_source_browser_fallback_attempts_screenshot_for_xhr_403(monkeypatch, tmp_path):
+    client = LinuxDoAPIClient()
+    source = MonitorSource(
+        key="latest",
+        type="latest",
+        value=None,
+        interval_minutes=5,
+    )
+    screenshots: list[str] = []
+
+    class FakePage:
+        current_url = "https://linux.do/latest"
+        title = "Latest topics"
+
+        def get(self, _url, **_kwargs):
+            pass
+
+        def has_human_verification(self, **_kwargs):
+            return False
+
+        def run_js(self, _script):
+            return {
+                "ok": False,
+                "error": "all browser JSON candidates failed",
+                "attempts": [{"path": "/latest.json", "status": 403}],
+            }
+
+        def save_screenshot(self, path):
+            screenshots.append(path)
+            return True
+
+    monkeypatch.setattr(client, "_get_browser_topic_page", lambda: FakePage())
+    monkeypatch.setattr("ai_comment_core.api_scraper.CF_DIAGNOSTIC_DIR", tmp_path)
+    client._fetch_source_topics_via_browser_session(
+        source,
+        build_candidate_urls(source, client.base_url),
+        "linux.do",
+    )
+
+    assert len(screenshots) == 1
+    assert screenshots[0].startswith(str(tmp_path))
+    assert screenshots[0].endswith(".png")

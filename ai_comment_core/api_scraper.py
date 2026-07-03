@@ -43,6 +43,9 @@ except ImportError:
     log_scraping_result = None
 
 
+CF_DIAGNOSTIC_DIR = Path("reports/cloudflare")
+
+
 @dataclass
 class Reply:
     """Represents a reply/post in a topic."""
@@ -971,6 +974,112 @@ class LinuxDoAPIClient:
             return url[:-5] if url.endswith(".json") else url
         return self.base_url
 
+    @staticmethod
+    def _compact_diagnostic_text(value: Any, *, limit: int = 160) -> str:
+        text = re.sub(r"\s+", " ", str(value or "")).strip()
+        if len(text) > limit:
+            return text[: limit - 1] + "…"
+        return text
+
+    def _browser_page_diagnostic_state(self, page: Any, *, challenge_detected: bool) -> Dict[str, Any]:
+        return {
+            "page_url": self._compact_diagnostic_text(getattr(page, "current_url", ""), limit=240),
+            "page_title": self._compact_diagnostic_text(getattr(page, "title", ""), limit=120),
+            "challenge_detected": bool(challenge_detected),
+        }
+
+    def _format_browser_xhr_attempts(self, attempts: Any) -> str:
+        if not isinstance(attempts, list) or not attempts:
+            return "none"
+        parts: list[str] = []
+        for attempt in attempts[:5]:
+            if not isinstance(attempt, dict):
+                continue
+            path = self._compact_diagnostic_text(attempt.get("path") or "<unknown>", limit=160)
+            status = attempt.get("status")
+            status_text = self._compact_diagnostic_text(attempt.get("statusText"), limit=80)
+            snippet = self._compact_diagnostic_text(attempt.get("snippet"), limit=120)
+            item = f"{path} status={status}"
+            if status_text:
+                item = f"{item} {status_text}"
+            if snippet:
+                item = f"{item} snippet={snippet}"
+            parts.append(item)
+        return " | ".join(parts) if parts else "none"
+
+    def _format_browser_source_failure_detail(
+        self,
+        *,
+        payload: Any,
+        page: Any,
+        challenge_detected: bool,
+    ) -> str:
+        error = "browser source fallback returned no JSON topics"
+        attempts = None
+        if isinstance(payload, dict):
+            if payload.get("error"):
+                error = str(payload.get("error"))
+            attempts = payload.get("attempts")
+        state = self._browser_page_diagnostic_state(
+            page,
+            challenge_detected=challenge_detected,
+        )
+        return (
+            f"{error}; "
+            f"page_url={state['page_url'] or '<unknown>'}; "
+            f"page_title={state['page_title'] or '<unknown>'}; "
+            f"challenge_detected={state['challenge_detected']}; "
+            f"xhr_attempts={self._format_browser_xhr_attempts(attempts)}"
+        )
+
+    def _browser_source_failure_is_blocking(self, *, payload: Any, challenge_detected: bool) -> bool:
+        if challenge_detected:
+            return True
+        if not isinstance(payload, dict):
+            return False
+        attempts = payload.get("attempts")
+        if not isinstance(attempts, list):
+            return False
+        for attempt in attempts:
+            if not isinstance(attempt, dict):
+                continue
+            try:
+                status = int(attempt.get("status") or 0)
+            except (TypeError, ValueError):
+                status = 0
+            if status in (401, 403):
+                return True
+            snippet = str(attempt.get("snippet") or "").lower()
+            if any(token in snippet for token in ("cloudflare", "challenge", "forbidden", "人机验证")):
+                return True
+        return False
+
+    def _save_browser_cf_diagnostic_screenshot(
+        self,
+        page: Any,
+        *,
+        source_key: str,
+        reason: str,
+    ) -> Optional[str]:
+        try:
+            CF_DIAGNOSTIC_DIR.mkdir(parents=True, exist_ok=True)
+            safe_source = re.sub(r"[^A-Za-z0-9_.-]+", "_", source_key or "source")[:80]
+            safe_reason = re.sub(r"[^A-Za-z0-9_.-]+", "_", reason or "blocked")[:80]
+            path = CF_DIAGNOSTIC_DIR / f"{int(time.time())}-{safe_source}-{safe_reason}.png"
+            path_str = str(path)
+            if hasattr(page, "save_screenshot"):
+                page.save_screenshot(path_str)
+                return path_str
+            if hasattr(page, "get_screenshot_as_file"):
+                page.get_screenshot_as_file(path_str)
+                return path_str
+            if hasattr(page, "screenshot"):
+                page.screenshot(path=path_str)
+                return path_str
+        except Exception as exc:  # noqa: BLE001 - diagnostics must not break monitoring
+            log.debug(f"Cloudflare diagnostic screenshot failed: {exc}")
+        return None
+
     def _fetch_source_topics_via_browser_session(
         self,
         source: MonitorSource,
@@ -997,11 +1106,24 @@ class LinuxDoAPIClient:
             page.get(landing_url, auto_handle_challenge=True, wait_time=4.0)
             if page.has_human_verification(strict=True):
                 page.try_handle_bot_challenge(wait_time=4.0, strict=True)
-            if page.has_human_verification(strict=True):
+            challenge_detected = page.has_human_verification(strict=True)
+            if challenge_detected:
+                screenshot_path = self._save_browser_cf_diagnostic_screenshot(
+                    page,
+                    source_key=source.key,
+                    reason="challenge_active",
+                )
+                detail = self._format_browser_source_failure_detail(
+                    payload={"error": "challenge still active after browser source fallback"},
+                    page=page,
+                    challenge_detected=True,
+                )
+                if screenshot_path:
+                    detail = f"{detail}; screenshot={screenshot_path}"
                 self._record_fetch_failure(
                     FetchFailure(
                         category="cloudflare_challenge",
-                        detail="challenge still active after browser source fallback",
+                        detail=detail,
                         url=landing_url,
                         status_code=403,
                     )
@@ -1012,6 +1134,7 @@ class LinuxDoAPIClient:
                 f"""
                 return (function() {{
                     const paths = {json.dumps(json_paths)};
+                    const attempts = [];
                     for (const path of paths) {{
                         try {{
                             const xhr = new XMLHttpRequest();
@@ -1022,14 +1145,30 @@ class LinuxDoAPIClient:
                                 return {{
                                     ok: true,
                                     path: path,
-                                    data: JSON.parse(xhr.responseText || "{{}}")
+                                    data: JSON.parse(xhr.responseText || "{{}}"),
+                                    attempts: attempts
                                 }};
                             }}
+                            attempts.push({{
+                                path: path,
+                                status: xhr.status,
+                                statusText: xhr.statusText || "",
+                                snippet: (xhr.responseText || "").slice(0, 300)
+                            }});
                         }} catch (e) {{
-                            // Try the next candidate path.
+                            attempts.push({{
+                                path: path,
+                                status: 0,
+                                statusText: "exception",
+                                snippet: String(e && e.message ? e.message : e).slice(0, 300)
+                            }});
                         }}
                     }}
-                    return {{ ok: false, error: "all browser JSON candidates failed" }};
+                    return {{
+                        ok: false,
+                        error: "all browser JSON candidates failed",
+                        attempts: attempts
+                    }};
                 }})();
                 """
             )
@@ -1039,9 +1178,27 @@ class LinuxDoAPIClient:
             return []
 
         if not isinstance(payload, dict) or not payload.get("ok"):
-            detail = "browser source fallback returned no JSON topics"
-            if isinstance(payload, dict) and payload.get("error"):
-                detail = str(payload.get("error"))
+            challenge_detected = False
+            try:
+                challenge_detected = bool(page.has_human_verification(strict=True))
+            except Exception:
+                challenge_detected = False
+            detail = self._format_browser_source_failure_detail(
+                payload=payload,
+                page=page,
+                challenge_detected=challenge_detected,
+            )
+            if self._browser_source_failure_is_blocking(
+                payload=payload,
+                challenge_detected=challenge_detected,
+            ):
+                screenshot_path = self._save_browser_cf_diagnostic_screenshot(
+                    page,
+                    source_key=source.key,
+                    reason="xhr_blocked",
+                )
+                if screenshot_path:
+                    detail = f"{detail}; screenshot={screenshot_path}"
             self._record_fetch_failure(
                 FetchFailure(
                     category="cloudflare_challenge",
