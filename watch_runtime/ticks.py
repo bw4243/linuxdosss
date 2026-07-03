@@ -585,6 +585,13 @@ async def run_scan_tick(
                         threshold,
                     )
 
+    service = service_provider()
+    if service is not None:
+        try:
+            service.update_telemetry(current_source=None)
+        except Exception:
+            logger.exception("watch scan: failed to clear current source telemetry")
+
     if errors:
         raise RuntimeError("; ".join(errors))
 

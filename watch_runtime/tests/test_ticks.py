@@ -217,6 +217,14 @@ class _SemanticJudge:
         return {items[0][0].topic_id: self.verdict}
 
 
+class _TelemetryService:
+    def __init__(self) -> None:
+        self.updates: list[dict] = []
+
+    def update_telemetry(self, **kwargs):
+        self.updates.append(kwargs)
+
+
 def _runtime(item: WatchItem, settings: WatchSettings, semantic_judge, push_strategy):
     scanner = _Scanner(item)
     return {
@@ -263,6 +271,31 @@ def test_run_scan_tick_persists_rejected_judge_status():
     assert store.hit_statuses == ["skipped"]
     assert store.judge_statuses == [(1, "rejected", 0.21, "not relevant")]
     assert push_strategy.dispatched == []
+
+
+def test_run_scan_tick_clears_current_source_after_tick_completes():
+    settings = _settings()
+    rule = _rule()
+    item = _item()
+    store = _Store(rule)
+    push_strategy = _PushStrategy()
+    service = _TelemetryService()
+
+    asyncio.run(
+        run_scan_tick(
+            runtime=_runtime(item, settings, None, push_strategy),
+            store=store,  # type: ignore[arg-type]
+            service_provider=lambda: service,
+        )
+    )
+
+    current_source_updates = [
+        update["current_source"]
+        for update in service.updates
+        if "current_source" in update
+    ]
+    assert "latest" in current_source_updates
+    assert current_source_updates[-1] is None
 
 
 def test_author_allowlist_hit_bypasses_llm_and_dispatches_immediately():
