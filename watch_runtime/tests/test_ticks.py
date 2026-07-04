@@ -13,7 +13,7 @@ from content_watch.models import WatchItem, WatchRule, WatchRun
 from content_watch.rules import ItemScore, Reason
 from content_watch.semantic import SemanticVerdict
 from ai_comment_core.settings import WatchSettings
-from watch_runtime.ticks import run_scan_tick
+from watch_runtime.ticks import run_scan_dry_run_tick, run_scan_tick
 
 
 def _settings() -> WatchSettings:
@@ -365,6 +365,82 @@ def test_run_scan_tick_persists_approved_judge_status_and_dispatches():
     assert store.hit_statuses == ["pending"]
     assert store.judge_statuses == [(1, "approved", 0.92, "relevant")]
     assert push_strategy.dispatched == [1]
+
+
+def test_dry_run_scan_uses_real_matching_without_persisting_hits_or_dispatching():
+    settings = _settings()
+    rule = _rule()
+    item = _item()
+    store = _Store(rule)
+    push_strategy = _PushStrategy()
+    runtime = _runtime(item, settings, None, push_strategy)
+
+    summary = asyncio.run(
+        run_scan_dry_run_tick(
+            runtime=runtime,
+            store=store,  # type: ignore[arg-type]
+            service_provider=lambda: None,
+        )
+    )
+
+    assert summary["runs"] == [
+        {
+            "source_key": "latest",
+            "collector": "api",
+            "fetched_count": 1,
+            "hit_count": 1,
+            "notify_count": 0,
+            "error": None,
+        }
+    ]
+    assert summary["hit_count"] == 1
+    assert summary["notify_count"] == 0
+    assert store.hit_statuses == []
+    assert store.runs == []
+    assert push_strategy.dispatched == []
+    assert len(runtime["dedup"]) == 0
+
+
+def test_dry_run_scan_returns_source_errors_as_summary():
+    settings = _settings()
+    rule = _rule()
+    item = _item()
+    store = _Store(rule)
+    runtime = _runtime(item, settings, None, _PushStrategy())
+
+    class _FailingScanner:
+        async def scan(self, source, rules):  # noqa: ARG002
+            return SimpleNamespace(
+                error="Cloudflare challenge response",
+                error_category="cloudflare_challenge",
+                fetched=(),
+                candidates=(),
+                collector_kind="api",
+            )
+
+    runtime["scanner"] = _FailingScanner()
+
+    summary = asyncio.run(
+        run_scan_dry_run_tick(
+            runtime=runtime,
+            store=store,  # type: ignore[arg-type]
+            service_provider=lambda: None,
+        )
+    )
+
+    assert summary["runs"] == [
+        {
+            "source_key": "latest",
+            "collector": "api",
+            "fetched_count": 0,
+            "hit_count": 0,
+            "notify_count": 0,
+            "error": "Cloudflare challenge response",
+        }
+    ]
+    assert summary["hit_count"] == 0
+    assert summary["notify_count"] == 0
+    assert store.runs == []
 
 
 def test_run_scan_tick_skips_no_content_semantic_verdict_without_dispatching():

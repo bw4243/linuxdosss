@@ -8,8 +8,10 @@ store (rules/items/hits/runs) and update the caller-supplied
 
 from __future__ import annotations
 
+import copy
 import logging
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 from typing import Any, Callable, Mapping, Optional
 
 from content_watch.semantic import SemanticVerdict
@@ -38,6 +40,138 @@ ServiceProvider = Callable[[], Optional[Any]]
 # debug button. Pure read — returning ``True`` will cause the scan to
 # emit an extra log line per source.
 DebugTitlesProvider = Callable[[], bool]
+
+
+class _DryRunStoreProxy:
+    """In-memory write sink for a scan tick.
+
+    Dry-run scans should exercise the real collector/rule/pipeline/LLM
+    path, but must not create pending hits or mutate persistent dedup
+    history. Read methods delegate to the real store; write methods
+    only update the returned summary.
+    """
+
+    def __init__(self, real_store: WatchStore) -> None:
+        self._real_store = real_store
+        self._next_item_id = 1
+        self._next_hit_id = 1
+        self.runs: list[dict[str, Any]] = []
+        self.hit_count = 0
+        self.notify_count = 0
+        self.eval_observation_count = 0
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._real_store, name)
+
+    def upsert_item(self, item: WatchItem) -> int:  # noqa: ARG002
+        item_id = self._next_item_id
+        self._next_item_id += 1
+        return item_id
+
+    def record_hit(
+        self,
+        verdict: Any,  # noqa: ARG002
+        *,
+        item_id: int,  # noqa: ARG002
+        score: float = 0.0,  # noqa: ARG002
+        reasons: Any = (),  # noqa: ARG002
+        status: str = "pending",  # noqa: ARG002
+        notified_at: Any = None,  # noqa: ARG002
+    ) -> int:
+        hit_id = self._next_hit_id
+        self._next_hit_id += 1
+        self.hit_count += 1
+        return hit_id
+
+    def record_run(self, run: Any) -> None:
+        self.runs.append(
+            {
+                "source_key": str(getattr(run, "source_key", "")),
+                "collector": str(getattr(run, "collector", "")),
+                "fetched_count": int(getattr(run, "fetched_count", 0) or 0),
+                "hit_count": int(getattr(run, "hit_count", 0) or 0),
+                "notify_count": 0,
+                "error": getattr(run, "error", None),
+            }
+        )
+
+    def record_eval_observation(self, observation: Any) -> int:  # noqa: ARG002
+        self.eval_observation_count += 1
+        return self.eval_observation_count
+
+    def bulk_record_eval_observations(self, observations: Any) -> list[int]:
+        batch = tuple(observations)
+        start = self.eval_observation_count + 1
+        self.eval_observation_count += len(batch)
+        return list(range(start, self.eval_observation_count + 1))
+
+    def set_hit_judge_status(self, *args: Any, **kwargs: Any) -> None:  # noqa: ARG002
+        return None
+
+    def summarize_status(self) -> Any:
+        return SimpleNamespace(hits_total=self.hit_count, pending_count=0)
+
+
+class _DryRunPushStrategy:
+    """PushStrategy stand-in that records intent but never notifies."""
+
+    def __init__(self, summary_store: _DryRunStoreProxy) -> None:
+        self._summary_store = summary_store
+
+    def dispatch_one(
+        self,
+        *,
+        hit_id: int,  # noqa: ARG002
+        item: WatchItem,  # noqa: ARG002
+        score: float,  # noqa: ARG002
+        reasons: Any,  # noqa: ARG002
+        notify_channels: Any = (),  # noqa: ARG002
+    ) -> Any:
+        return SimpleNamespace(total_pushed=0, instant_pushed=0, batch_pushed=0)
+
+    def dispatch_pending(self, *, max_hits: int = 200) -> Any:  # noqa: ARG002
+        return SimpleNamespace(total_pushed=0, instant_pushed=0, batch_pushed=0)
+
+
+async def run_scan_dry_run_tick(
+    *,
+    runtime: Mapping[str, Any],
+    store: WatchStore,
+    service_provider: ServiceProvider,
+    debug_titles: DebugTitlesProvider = lambda: False,
+    force: bool = True,
+) -> dict[str, Any]:
+    """Run one isolated keyword scan tick without persistent writes or pushes."""
+    dry_store = _DryRunStoreProxy(store)
+    dry_runtime = dict(runtime)
+    if "dedup" in dry_runtime:
+        try:
+            dry_runtime["dedup"] = copy.deepcopy(dry_runtime["dedup"])
+        except Exception as exc:  # noqa: BLE001
+            raise RuntimeError(f"dry-run dedup isolation failed: {exc}") from exc
+    dry_runtime["push_strategy"] = _DryRunPushStrategy(dry_store)
+    dry_runtime.pop("system_alert_dispatcher", None)
+    if force:
+        dry_runtime["source_intervals"] = {}
+
+    try:
+        await run_scan_tick(
+            runtime=dry_runtime,
+            store=dry_store,  # type: ignore[arg-type]
+            service_provider=service_provider,
+            debug_titles=debug_titles,
+        )
+    except RuntimeError:
+        if not dry_store.runs:
+            raise
+
+    return {
+        "dry_run": True,
+        "runs": list(dry_store.runs),
+        "hit_count": sum(int(run.get("hit_count") or 0) for run in dry_store.runs),
+        "notify_count": 0,
+        "eval_observation_count": dry_store.eval_observation_count,
+    }
 
 
 async def run_scan_tick(

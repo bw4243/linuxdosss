@@ -254,6 +254,23 @@ class RunResponse(BaseModel):
     error: Optional[str] = None
 
 
+class DryRunRunResponse(BaseModel):
+    source_key: str
+    collector: str
+    fetched_count: int
+    hit_count: int
+    notify_count: int = 0
+    error: Optional[str] = None
+
+
+class DryRunScanResponse(BaseModel):
+    dry_run: bool = True
+    runs: list[DryRunRunResponse] = Field(default_factory=list)
+    hit_count: int = 0
+    notify_count: int = 0
+    eval_observation_count: int = 0
+
+
 class RuleSummaryResponse(BaseModel):
     name: str
     enabled: bool
@@ -1781,6 +1798,21 @@ def restart_watch(request: Request, user: User = Depends(_write_dep)):
     assembly = _get_assembly(request)
     assembly.service().restart()
     return {"detail": "Watch restarted"}
+
+
+@router.post("/scan/dry-run", response_model=DryRunScanResponse, status_code=200)
+async def dry_run_scan(request: Request, user: User = Depends(_write_dep)):
+    """Run one safe keyword scan without scheduler start or notifications."""
+    assembly = _get_assembly(request)
+    runner = getattr(assembly, "run_dry_run_scan", None)
+    if not callable(runner):
+        raise HTTPException(status_code=503, detail="Watch dry-run is unavailable")
+    try:
+        result = await runner()
+    except Exception as exc:  # noqa: BLE001 - surface diagnostic to operator
+        logger.exception("watch dry-run scan failed")
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+    return result
 
 
 @router.post("/reload", response_model=ReloadResponse)

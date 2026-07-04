@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { WatchStatusPage } from '../WatchStatusPage';
 import { api } from '../../api/client';
 
@@ -81,5 +81,31 @@ describe('WatchStatusPage health summary', () => {
     expect(screen.getAllByText('degraded').length).toBeGreaterThan(0);
     expect(screen.getAllByText('cloudflare_challenge').length).toBeGreaterThan(0);
     expect(screen.getByText('连续失败 3 次')).toBeInTheDocument();
+  });
+
+  it('runs a safe dry-run scan from lifecycle controls', async () => {
+    vi.mocked(api.post).mockResolvedValueOnce({
+      dry_run: true,
+      runs: [{
+        source_key: 'latest',
+        collector: 'api',
+        fetched_count: 30,
+        hit_count: 2,
+        notify_count: 0,
+        error: null,
+      }],
+      hit_count: 2,
+      notify_count: 0,
+      eval_observation_count: 3,
+    });
+
+    render(<WatchStatusPage />);
+
+    fireEvent.click(await screen.findByRole('button', { name: '安全试扫' }));
+
+    await waitFor(() => expect(api.post).toHaveBeenCalledWith('/watch/scan/dry-run'));
+    expect(await screen.findByText('试扫结果')).toBeInTheDocument();
+    expect(screen.getByText('命中 2，通知 0')).toBeInTheDocument();
+    expect(screen.getByText('latest：抓取 30，命中 2')).toBeInTheDocument();
   });
 });

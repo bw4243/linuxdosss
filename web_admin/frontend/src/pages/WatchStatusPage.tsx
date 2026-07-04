@@ -54,6 +54,23 @@ function HealthBadge({ status }: { status: string | undefined }) {
   return <span className={`status-badge ${className}`}>{value}</span>;
 }
 
+interface DryRunRun {
+  source_key: string;
+  collector: string;
+  fetched_count: number;
+  hit_count: number;
+  notify_count: number;
+  error: string | null;
+}
+
+interface DryRunScanResult {
+  dry_run: boolean;
+  runs: DryRunRun[];
+  hit_count: number;
+  notify_count: number;
+  eval_observation_count: number;
+}
+
 export function WatchStatusPage() {
   const { user } = useAuth();
   const { showToast } = useToast();
@@ -61,6 +78,8 @@ export function WatchStatusPage() {
 
   const [confirmAction, setConfirmAction] = useState<'stop' | 'restart' | null>(null);
   const [actionLoading, setActionLoading] = useState(false);
+  const [dryRunLoading, setDryRunLoading] = useState(false);
+  const [dryRunResult, setDryRunResult] = useState<DryRunScanResult | null>(null);
 
   const statusResult = usePolling<WatchStatus>(
     () => api.get<WatchStatus>('/watch/status'),
@@ -94,6 +113,23 @@ export function WatchStatusPage() {
     if (confirmAction) handleLifecycleAction(confirmAction);
   };
 
+  const handleDryRun = async () => {
+    setDryRunLoading(true);
+    try {
+      const result = await api.post<DryRunScanResult>('/watch/scan/dry-run');
+      setDryRunResult(result);
+      showToast('success', '安全试扫完成');
+    } catch (err) {
+      if (err instanceof ApiRequestError) {
+        showToast('error', err.message, { detail: err.detail, requestId: err.requestId });
+      } else {
+        showToast('error', '安全试扫失败');
+      }
+    } finally {
+      setDryRunLoading(false);
+    }
+  };
+
   return (
     <div className="page">
       <h1>监控状态</h1>
@@ -124,7 +160,31 @@ export function WatchStatusPage() {
             >
               重启
             </button>
+            <button
+              className="btn btn--secondary"
+              onClick={handleDryRun}
+              disabled={actionLoading || dryRunLoading}
+            >
+              {dryRunLoading ? '试扫中…' : '安全试扫'}
+            </button>
           </div>
+          {dryRunResult ? (
+            <div className="status-detail" style={{ marginTop: '1rem' }}>
+              <div className="status-detail__row">
+                <span className="status-detail__label">试扫结果</span>
+                <span>命中 {dryRunResult.hit_count}，通知 {dryRunResult.notify_count}</span>
+              </div>
+              {dryRunResult.runs.map((run) => (
+                <div className="status-detail__row" key={run.source_key}>
+                  <span className="status-detail__label">{run.source_key}</span>
+                  <span>
+                    {run.source_key}：抓取 {run.fetched_count}，命中 {run.hit_count}
+                    {run.error ? `，错误 ${run.error}` : ''}
+                  </span>
+                </div>
+              ))}
+            </div>
+          ) : null}
         </div>
       )}
 

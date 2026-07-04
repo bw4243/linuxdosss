@@ -332,6 +332,25 @@ class WatchRuntimeAssembly:
         except Exception:  # noqa: BLE001
             return 0
 
+    async def run_dry_run_scan(self) -> dict:
+        """Run one isolated keyword scan without starting the scheduler.
+
+        The dry-run path exercises the same collector/rule/pipeline/LLM
+        components as a normal keyword scan, but routes persistence and
+        push dispatch through in-memory no-op adapters so it cannot
+        create pending hits or send notifications.
+        """
+        runtime = self.runtime()
+        store = self.store()
+        from .ticks import run_scan_dry_run_tick
+
+        return await run_scan_dry_run_tick(
+            runtime=runtime,
+            store=store,
+            service_provider=lambda: None,
+            debug_titles=self._config.debug_titles_provider,
+        )
+
     # ------------------------------------------------------------------
     # Profile / schedule helpers (replace the GUI schedule accessors)
     # ------------------------------------------------------------------
