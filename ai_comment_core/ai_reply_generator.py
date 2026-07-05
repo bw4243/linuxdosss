@@ -444,8 +444,12 @@ class AIReplyGenerator:
                 key_points=[]
             )
 
-    async def generate_reply(self, topic_content: TopicContent,
-                           requirements: Optional[ReplyRequirements] = None) -> Optional[str]:
+    async def generate_reply(
+        self,
+        topic_content: TopicContent,
+        requirements: Optional[ReplyRequirements] = None,
+        reply_policy: str = "lottery",
+    ) -> Optional[str]:
         """
         Generate an AI reply for a lottery post with deep style imitation.
 
@@ -459,6 +463,8 @@ class AIReplyGenerator:
         Args:
             topic_content: The complete topic content including replies
             requirements: Optional reply requirements extracted from post
+            reply_policy: ``lottery`` keeps legacy welfare relevance guards;
+                ``general`` skips those output relevance guards.
 
         Returns:
             Generated reply text or None if generation failed
@@ -523,7 +529,12 @@ class AIReplyGenerator:
             context_topic = self.context_selector.select(topic_content)
 
             # Build the enhanced prompt with deep imitation instructions
-            prompt = self._build_reply_prompt(context_topic, style_analysis, requirements)
+            prompt = self._build_reply_prompt(
+                context_topic,
+                style_analysis,
+                requirements,
+                reply_policy=reply_policy,
+            )
 
             # Generate reply using AI
             reply_content = await self._generate_with_ai(prompt, topic_content.topic_id)
@@ -548,7 +559,11 @@ class AIReplyGenerator:
             raw_reply_content = reply_content
 
             # Validate and filter the generated content
-            validated_reply = self._validate_and_filter_reply(reply_content, topic_content.topic_id)
+            validated_reply = self._validate_and_filter_reply(
+                reply_content,
+                topic_content.topic_id,
+                reply_policy=reply_policy,
+            )
             cleaned_reply_content = reply_content.strip()
 
             if validated_reply:
@@ -731,8 +746,13 @@ class AIReplyGenerator:
             language_style=language_style
         )
 
-    def _build_reply_prompt(self, topic_content: TopicContent, style_analysis: ReplyStyleAnalysis,
-                          requirements: Optional[ReplyRequirements] = None) -> str:
+    def _build_reply_prompt(
+        self,
+        topic_content: TopicContent,
+        style_analysis: ReplyStyleAnalysis,
+        requirements: Optional[ReplyRequirements] = None,
+        reply_policy: str = "lottery",
+    ) -> str:
         """
         Build an enhanced AI prompt for deep style imitation.
 
@@ -1060,7 +1080,12 @@ class AIReplyGenerator:
                 original_error=e
             ) from e
 
-    def _validate_and_filter_reply(self, reply_content: str, topic_id: Optional[int] = None) -> Optional[str]:
+    def _validate_and_filter_reply(
+        self,
+        reply_content: str,
+        topic_id: Optional[int] = None,
+        reply_policy: str = "lottery",
+    ) -> Optional[str]:
         """
         Validate and filter the generated reply content.
 
@@ -1129,7 +1154,7 @@ class AIReplyGenerator:
             return None
 
         # Ensure content is relevant to lottery/giveaway context
-        if not self._is_lottery_relevant(reply_content):
+        if reply_policy == "lottery" and not self._is_lottery_relevant(reply_content):
             self._remember_failure("reply_not_lottery_relevant", "生成内容未命中抽奖/福利语义")
             log_skip_reason(
                 "Reply not relevant to lottery context",

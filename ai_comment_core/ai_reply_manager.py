@@ -9,7 +9,7 @@ import asyncio
 import logging
 import time
 from datetime import datetime, timedelta
-from typing import List, Tuple, Optional, Dict, Any, Iterable
+from typing import List, Tuple, Optional, Dict, Any, Iterable, Literal
 
 from .config import cfg
 from .lottery_detector import LotteryPostDetector
@@ -55,6 +55,9 @@ except ImportError:
 
         def __exit__(self, exc_type, exc_val, exc_tb):
             pass
+
+
+ReplyPolicy = Literal["lottery", "general"]
 
 
 class AIReplyManagerError(Exception):
@@ -627,7 +630,12 @@ class AIReplyManager:
                      component="ai_reply_manager")
             return None
 
-    def _should_reply_to_post(self, topic_content: TopicContent) -> bool:
+    def _should_reply_to_post(
+        self,
+        topic_content: TopicContent,
+        *,
+        reply_policy: ReplyPolicy = "lottery",
+    ) -> bool:
         """
         Check if we should reply to this post based on various conditions.
 
@@ -674,7 +682,7 @@ class AIReplyManager:
 
         # Additional validation: ensure the topic content is actually lottery-related
         # This is a double-check since we already filtered by title
-        if not self._is_content_lottery_related(topic_content):
+        if reply_policy == "lottery" and not self._is_content_lottery_related(topic_content):
             self._remember_review("content_not_lottery_related", "内容未命中抽奖相关语义")
             log_skip_reason(
                 "content_not_lottery_related",
@@ -763,6 +771,7 @@ class AIReplyManager:
         *,
         post_id: Optional[int] = None,
         main_author_id: Optional[int] = None,
+        reply_policy: ReplyPolicy = "lottery",
     ) -> Optional[str]:
         """Shared content validation helper enforced before draft/publish.
 
@@ -826,7 +835,7 @@ class AIReplyManager:
             )
             return _skip("validation_phishing", detail)
 
-        if not result.is_lottery_related:
+        if reply_policy == "lottery" and not result.is_lottery_related:
             detail = result.reason or "Content validation: not lottery related"
             log.info(
                 f"Content validation: not lottery related (topic_id={topic_content.topic_id}): "
@@ -836,7 +845,12 @@ class AIReplyManager:
 
         return None
 
-    async def _generate_reply(self, topic_content: TopicContent) -> Optional[str]:
+    async def _generate_reply(
+        self,
+        topic_content: TopicContent,
+        *,
+        reply_policy: ReplyPolicy = "lottery",
+    ) -> Optional[str]:
         """
         Generate AI reply with error handling.
 
@@ -854,7 +868,10 @@ class AIReplyManager:
                      component="ai_reply_manager")
 
             gen_start = time.time()
-            reply_content = await self.ai_reply_generator.generate_reply(topic_content)
+            reply_content = await self.ai_reply_generator.generate_reply(
+                topic_content,
+                reply_policy=reply_policy,
+            )
             gen_duration_ms = int((time.time() - gen_start) * 1000)
 
             if reply_content:
@@ -997,6 +1014,7 @@ class AIReplyManager:
         main_author_id: Optional[int] = None,
         *,
         count_on_draft: bool = True,
+        reply_policy: ReplyPolicy = "lottery",
     ) -> Tuple[bool, str, Optional[str]]:
         """Public facade for callers that already have a TopicContent (e.g. GUI).
 
@@ -1018,7 +1036,11 @@ class AIReplyManager:
         # Run cheap/local gates first.  This prevents unnecessary provider
         # calls (and content egress) when title/quota/rate/author/basic-content
         # checks already block the reply.
-        gate_result = self._evaluate_reply_gate(topic_content, main_author_id)
+        gate_result = self._evaluate_reply_gate(
+            topic_content,
+            main_author_id,
+            reply_policy=reply_policy,
+        )
         if gate_result is not None:
             return True, gate_result.reason, None
 
@@ -1027,11 +1049,12 @@ class AIReplyManager:
         validation_gate = await self._validate_content_safety(
             topic_content,
             main_author_id=main_author_id,
+            reply_policy=reply_policy,
         )
         if validation_gate is not None:
             return True, validation_gate, None
 
-        draft = await self._generate_reply(topic_content)
+        draft = await self._generate_reply(topic_content, reply_policy=reply_policy)
         if draft:
             if count_on_draft:
                 self.reply_count_this_run += 1
@@ -1101,6 +1124,8 @@ class AIReplyManager:
         self,
         topic_content: TopicContent,
         main_author_id: Optional[int] = None,
+        *,
+        reply_policy: ReplyPolicy = "lottery",
     ) -> Optional[UseCaseResult]:
         """Evaluate the five pre-generation gates.
 
@@ -1112,9 +1137,21 @@ class AIReplyManager:
         content gate last because it may inspect full topic replies.
         """
         title = (topic_content.title or "").strip()
-        if not self.lottery_detector.is_lottery_post(title):
+        is_lottery = self.lottery_detector.is_lottery_post(title)
+        if reply_policy == "lottery" and not is_lottery:
             self._remember_review("not_lottery", "标题未命中抽奖关键词")
             result = UseCaseResult(outcome="skipped", reason="not_lottery")
+            self._write_review_trace(
+                topic_content=topic_content,
+                outcome=result.outcome,
+                gate_reason=result.reason,
+                detail=getattr(self, "last_review_detail", ""),
+                main_author_id=main_author_id,
+            )
+            return result
+        if reply_policy == "general" and is_lottery:
+            self._remember_review("excluded_lottery_topic", "通用回复已屏蔽抽奖/福利类帖子")
+            result = UseCaseResult(outcome="skipped", reason="excluded_lottery_topic")
             self._write_review_trace(
                 topic_content=topic_content,
                 outcome=result.outcome,
@@ -1159,7 +1196,7 @@ class AIReplyManager:
                 main_author_id=main_author_id,
             )
             return result
-        if not self._should_reply_to_post(topic_content):
+        if not self._should_reply_to_post(topic_content, reply_policy=reply_policy):
             result = UseCaseResult(outcome="skipped", reason="content_filtered")
             self._write_review_trace(
                 topic_content=topic_content,
