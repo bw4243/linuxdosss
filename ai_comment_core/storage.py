@@ -1,5 +1,6 @@
 import logging
 import os
+import re
 import sqlite3
 import threading
 from contextlib import contextmanager
@@ -491,6 +492,143 @@ def fetch_drafted_posts(limit: int = 50) -> List[Tuple[int, Optional[int], str, 
             return []
 
 
+def _canonical_linuxdo_url(url: str) -> str:
+    return validate_url(url, allowed_domains=["linux.do"])
+
+
+def has_pending_review_draft(
+    *,
+    topic_id: Optional[int],
+    url: str,
+) -> bool:
+    normalized_url = ""
+    try:
+        normalized_url = _canonical_linuxdo_url(url) if url else ""
+    except ValidationError:
+        normalized_url = str(url or "").strip()
+
+    clauses = ["ai_reply_decision='drafted'", "ai_reply_draft IS NOT NULL"]
+    params: list[Any] = []
+    identity_clauses = []
+    if isinstance(topic_id, int) and topic_id > 0:
+        identity_clauses.append("topic_id=?")
+        params.append(topic_id)
+    if normalized_url:
+        identity_clauses.append("url=?")
+        params.append(normalized_url)
+    if not identity_clauses:
+        return False
+    sql = (
+        "SELECT 1 FROM posts WHERE "
+        + " AND ".join(clauses)
+        + " AND ("
+        + " OR ".join(identity_clauses)
+        + ") LIMIT 1"
+    )
+    with _get_connection() as conn:
+        try:
+            return conn.execute(sql, params).fetchone() is not None
+        except sqlite3.DatabaseError as e:
+            log.exception(f"Failed to check pending review draft: {e}")
+            return False
+
+
+def save_gui_review_draft(
+    *,
+    topic_id: Optional[int],
+    url: str,
+    title: str,
+    source_category: str,
+    draft: str,
+) -> Optional[int]:
+    try:
+        normalized_url = _canonical_linuxdo_url(url)
+        clean_title = sanitize_title(title)
+    except ValidationError as e:
+        log.error(f"Invalid GUI review draft topic metadata: {e}")
+        return None
+    clean_category = re.sub(r"[\x00-\x1f\x7f-\x9f]", "", str(source_category or ""))
+    clean_category = re.sub(r"\s+", " ", clean_category).strip()[:200]
+    clean_draft = str(draft or "").strip()
+    if not clean_draft:
+        log.error("Cannot save empty GUI review draft")
+        return None
+    clean_topic_id = int(topic_id) if isinstance(topic_id, int) and topic_id > 0 else None
+
+    with _get_connection() as conn:
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute(
+                """
+                INSERT INTO posts(
+                  topic_id, url, title, status, site, ai_reply_decision,
+                  ai_reply_decided_at, ai_reply_draft, ai_reply_source_category
+                )
+                VALUES (?, ?, ?, 'notified', 'linuxdo', 'drafted',
+                        CAST(strftime('%s','now') AS INTEGER), ?, ?)
+                ON CONFLICT(site, url) DO UPDATE SET
+                  topic_id=COALESCE(excluded.topic_id, posts.topic_id),
+                  title=excluded.title,
+                  status='notified',
+                  ai_reply_decision='drafted',
+                  ai_reply_decided_at=CAST(strftime('%s','now') AS INTEGER),
+                  ai_reply_draft=excluded.ai_reply_draft,
+                  ai_reply_source_category=excluded.ai_reply_source_category
+                """,
+                (clean_topic_id, normalized_url, clean_title, clean_draft, clean_category),
+            )
+            row = conn.execute(
+                "SELECT id FROM posts WHERE site='linuxdo' AND url=?",
+                (normalized_url,),
+            ).fetchone()
+            conn.commit()
+            return int(row["id"]) if row is not None else None
+        except sqlite3.DatabaseError as e:
+            conn.rollback()
+            log.exception(f"Failed to save GUI review draft: {e}")
+            return None
+
+
+def fetch_review_drafts(limit: int = 50) -> List[Tuple[int, Optional[int], str, str, str, str, Optional[int]]]:
+    if not isinstance(limit, int) or limit <= 0:
+        limit = 50
+    with _get_connection() as conn:
+        try:
+            rows = conn.execute(
+                """
+                SELECT id, topic_id, url, COALESCE(ai_reply_source_category, '') AS source_category,
+                       title, ai_reply_draft, ai_reply_decided_at
+                FROM posts
+                WHERE ai_reply_decision='drafted' AND ai_reply_draft IS NOT NULL
+                ORDER BY ai_reply_decided_at DESC LIMIT ?
+                """,
+                (int(limit),),
+            ).fetchall()
+            return [
+                (
+                    int(r["id"]),
+                    int(r["topic_id"]) if r["topic_id"] is not None else None,
+                    str(r["url"]),
+                    str(r["source_category"] or ""),
+                    str(r["title"]),
+                    str(r["ai_reply_draft"]),
+                    int(r["ai_reply_decided_at"]) if r["ai_reply_decided_at"] is not None else None,
+                )
+                for r in rows
+            ]
+        except sqlite3.DatabaseError as e:
+            msg = str(e).lower()
+            if "no such table" in msg or "no such column" in msg:
+                log.warning(
+                    "Review draft storage schema not ready",
+                    db_path=cfg.db_path,
+                    error=str(e),
+                )
+                return []
+            log.exception(f"Failed to fetch review drafts: {e}")
+            return []
+
+
 def get_ai_reply_metrics_since(since_epoch: int) -> Dict[str, Dict[str, int]]:
     """Aggregate AI reply activity counts since ``since_epoch``.
 
@@ -548,7 +686,10 @@ def fetch_posts_for_ai_reply(limit: Optional[int] = None) -> List[Tuple[int, str
     sql = """
     SELECT id, url, title, topic_id, author_user_id 
     FROM posts 
-    WHERE status='notified' AND ai_reply_status IS NULL AND topic_id IS NOT NULL
+    WHERE status='notified'
+      AND ai_reply_status IS NULL
+      AND ai_reply_decision IS NULL
+      AND topic_id IS NOT NULL
     ORDER BY id DESC
     """
     params = []

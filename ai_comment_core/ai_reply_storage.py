@@ -20,7 +20,10 @@ from typing import List, NamedTuple, Optional, Sequence, Tuple
 from .config import cfg
 from .storage import (
     fetch_drafted_posts as _fetch_drafted_posts,
+    fetch_review_drafts as _fetch_review_drafts,
     get_ai_reply_metrics_since as _get_ai_reply_metrics_since,
+    has_pending_review_draft as _has_pending_review_draft,
+    save_gui_review_draft as _save_gui_review_draft,
     update_ai_reply_decision as _update_ai_reply_decision,
     update_ai_reply_status as _update_ai_reply_status,
 )
@@ -30,9 +33,59 @@ from .storage import (
 DraftRow = Tuple[int, Optional[int], str, str, Optional[int]]
 
 
+class ReviewDraftRow(NamedTuple):
+    post_id: int
+    topic_id: Optional[int]
+    url: str
+    source_category: str
+    title: str
+    draft: str
+    decided_at: Optional[int]
+
+
 def list_drafts(limit: int = 50) -> List[DraftRow]:
     """Return drafts pending human review, newest first."""
     return _fetch_drafted_posts(limit=limit)
+
+
+def list_review_drafts(limit: int = 50) -> List[ReviewDraftRow]:
+    """Return pending GUI review drafts with topic URL and source category."""
+    return [
+        ReviewDraftRow(
+            post_id=post_id,
+            topic_id=topic_id,
+            url=url,
+            source_category=source_category,
+            title=title,
+            draft=draft,
+            decided_at=decided_at,
+        )
+        for post_id, topic_id, url, source_category, title, draft, decided_at
+        in _fetch_review_drafts(limit=limit)
+    ]
+
+
+def has_pending_review_draft(*, topic_id: Optional[int], url: str) -> bool:
+    """Return True when a topic already has an unpublished review draft."""
+    return _has_pending_review_draft(topic_id=topic_id, url=url)
+
+
+def save_gui_review_draft(
+    *,
+    topic_id: Optional[int],
+    url: str,
+    title: str,
+    source_category: str,
+    draft: str,
+) -> Optional[int]:
+    """Persist a GUI-generated reply as a pending human-review draft."""
+    return _save_gui_review_draft(
+        topic_id=topic_id,
+        url=url,
+        title=title,
+        source_category=source_category,
+        draft=draft,
+    )
 
 
 def set_drafted(post_id: int, draft: str) -> bool:
