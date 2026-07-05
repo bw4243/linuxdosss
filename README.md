@@ -4,6 +4,7 @@
   <img src="https://img.shields.io/badge/Python-3.8+-blue.svg" alt="Python">
   <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey.svg" alt="Platform">
   <img src="https://img.shields.io/badge/License-MIT-green.svg" alt="License">
+  <img src="https://img.shields.io/badge/Version-8.5-orange.svg" alt="Version">
 </p>
 
 <p align="center">
@@ -12,6 +13,25 @@
 </p>
 
 ---
+
+## ⚠️ 重要提醒：关于自动回复
+
+> **据社区反馈，L站可能存在检测自动回复的机制，曾有用户因自动回复被举报。**
+> 
+> 从 v8.4 开始，**自动点赞和自动回复默认关闭**。启用自动回复时会弹出风险提醒。
+> 
+> **建议**：仅使用自动浏览和点赞功能，谨慎开启自动回复。
+
+---
+
+## 🎉 v8.5 新功能
+
+- 🎯 **智能话题识别**：自动识别未读话题（小蓝点），优先浏览新内容
+- ✅ **避免重复浏览**：只浏览带小蓝点的未读话题，提高浏览效率
+- 🔄 **正确浏览方式**：点击链接而非直接访问 URL，确保话题计数准确
+- 📊 **适配新版页面**：支持 connect.linux.do 新版 HTML 结构
+- 🔍 **小蓝点验证**：返回板块后验证小蓝点消失，确认话题已读
+- 📝 **详细日志反馈**：显示未读/已读话题数量，浏览状态清晰可见
 
 ## 功能特性
 
@@ -196,6 +216,13 @@ python3 scripts/check_web_monitor.py
 ```
 
 ## 更新日志
+
+### v8.5.0
+- 智能话题识别：自动识别未读话题（小蓝点标记），优先浏览新内容
+- 避免重复浏览：优先浏览带 `badge-notification new-topic` 标记的未读话题
+- 修复浏览计数：优先点击话题链接进入详情页，点击失败时回退直接打开 URL
+- 适配新版页面：支持 connect.linux.do 新版 HTML 结构
+- 小蓝点验证：返回板块列表后验证小蓝点消失，确认话题已被标记为已读
 
 See [CHANGELOG.md](CHANGELOG.md) for detailed history.
 

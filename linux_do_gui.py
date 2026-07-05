@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-Linux.do 论坛刷帖助手 v8.4
+Linux.do 论坛刷帖助手 v8.5
 功能：
 1. 自动获取用户等级和升级进度
 2. 多板块浏览
@@ -45,6 +45,14 @@ WATCH_PROFILE_PATH = ROOT_DIR / "user_data" / "watch_profile.json"
 LOTTERY_PROFILE_PATH = ROOT_DIR / "user_data" / "lottery_profile.json"
 GUI_SETTINGS_VERSION = 1
 GUI_SETTINGS_AUTOSAVE_DELAY_MS = 800
+
+
+def _normalize_watch_sources_raw(raw_sources):
+    from watch_runtime import normalize_watch_sources_raw
+
+    return normalize_watch_sources_raw(raw_sources)
+
+
 if ROOT_ENV_PATH.exists():
     load_dotenv(ROOT_ENV_PATH, override=False)
 if LINUXDO_ENV_PATH.exists():
@@ -230,7 +238,7 @@ import tkinter as tk
 from tkinter import ttk, scrolledtext, messagebox
 
 # 版本信息
-VERSION = "8.4.1"
+VERSION = "8.5.0"
 
 # 跨平台字体配置
 import platform
@@ -1338,51 +1346,109 @@ class Bot:
                     nextLevel: '',
                     requirements: []
                 };
-                
-                // 获取用户名和等级
-                const h1 = document.querySelector('h1');
-                if (h1) {
-                    const text = h1.textContent;
-                    const match = text.match(/\\((.+?)\\)\\s*(\\d+)级用户/);
+
+                // 获取用户名（从 card-subtitle 中提取）
+                const subtitle = document.querySelector('.card-subtitle');
+                if (subtitle) {
+                    const text = subtitle.textContent;
+                    const match = text.match(/@([^\\s·]+)/);
                     if (match) {
                         result.username = match[1];
-                        result.level = match[2];
                     }
                 }
-                
-                // 获取下一级要求
-                const h2s = document.querySelectorAll('h2');
-                h2s.forEach(h2 => {
-                    const text = h2.textContent;
-                    if (text.includes('信任级别')) {
-                        const match = text.match(/信任级别\\s*(\\d+)/);
+
+                // 获取下一级要求（从 card-title 中提取）
+                const cardTitle = document.querySelector('.card-title');
+                if (cardTitle) {
+                    const text = cardTitle.textContent;
+                    const match = text.match(/信任级别\\s*(\\d+)/);
+                    if (match) {
+                        result.nextLevel = match[1];
+                        // 当前等级 = 目标等级 - 1
+                        result.level = String(parseInt(match[1]) - 1);
+                    }
+                }
+
+                // 获取活跃程度数据（tl3-ring 结构）
+                const rings = document.querySelectorAll('.tl3-ring');
+                rings.forEach(ring => {
+                    const label = ring.querySelector('.tl3-ring-label');
+                    const current = ring.querySelector('.tl3-ring-current');
+                    const target = ring.querySelector('.tl3-ring-target');
+
+                    if (label && current && target) {
+                        const name = label.textContent.trim();
+                        const currentVal = current.textContent.trim();
+                        const targetVal = target.textContent.replace('/', '').trim();
+
+                        result.requirements.push({
+                            name: name,
+                            current: currentVal,
+                            required: targetVal
+                        });
+                    }
+                });
+
+                // 获取互动参与数据（tl3-bar 结构）
+                const bars = document.querySelectorAll('.tl3-bar-item');
+                bars.forEach(bar => {
+                    const label = bar.querySelector('.tl3-bar-label');
+                    const nums = bar.querySelector('.tl3-bar-nums');
+
+                    if (label && nums) {
+                        const name = label.textContent.trim();
+                        const numsText = nums.textContent.trim();
+                        const match = numsText.match(/(\\d+)\\/(\\d+)/);
+
                         if (match) {
-                            result.nextLevel = match[1];
+                            result.requirements.push({
+                                name: name,
+                                current: match[1],
+                                required: match[2]
+                            });
                         }
                     }
                 });
-                
-                // 获取升级要求表格
-                const tables = document.querySelectorAll('table');
-                tables.forEach(table => {
-                    const rows = table.querySelectorAll('tr');
-                    rows.forEach(row => {
-                        const cells = row.querySelectorAll('td');
-                        if (cells.length >= 3) {
-                            const name = cells[0].textContent.trim();
-                            const current = cells[1].textContent.trim();
-                            const required = cells[2].textContent.trim();
-                            if (name && current && required && name !== '要求') {
-                                result.requirements.push({
-                                    name: name,
-                                    current: current,
-                                    required: required
-                                });
-                            }
+
+                // 获取合规记录数据（tl3-quota 结构）
+                const quotas = document.querySelectorAll('.tl3-quota-card');
+                quotas.forEach(quota => {
+                    const label = quota.querySelector('.tl3-quota-label');
+                    const nums = quota.querySelector('.tl3-quota-nums');
+
+                    if (label && nums) {
+                        const name = label.textContent.trim();
+                        const numsText = nums.textContent.trim();
+                        const match = numsText.match(/(\\d+)\\s*\\/\\s*(\\d+)/);
+
+                        if (match) {
+                            result.requirements.push({
+                                name: name,
+                                current: match[1],
+                                required: match[2]
+                            });
                         }
-                    });
+                    }
                 });
-                
+
+                // 获取禁言/封禁数据（tl3-veto 结构）
+                const vetos = document.querySelectorAll('.tl3-veto-item');
+                vetos.forEach(veto => {
+                    const label = veto.querySelector('.tl3-veto-label');
+                    const value = veto.querySelector('.tl3-veto-value');
+
+                    if (label && value) {
+                        const name = label.textContent.trim();
+                        const currentVal = value.textContent.trim();
+
+                        result.requirements.push({
+                            name: name,
+                            current: currentVal,
+                            required: '0'
+                        });
+                    }
+                });
+
                 return result;
             }
             return getLevelInfo();
@@ -1463,13 +1529,15 @@ class Bot:
         else:
             s.lg("未找到回复排序按钮，使用默认排序")
 
-        # 使用JS获取帖子 - 基于实际HTML结构
+        # 使用JS获取帖子 - 优先获取未读话题（带小蓝点）
         topics = s.pg.run_js("""
         function getTopics(maxRecentDays) {
             const now = Date.now();
             const maxAgeMs = maxRecentDays > 0 ? maxRecentDays * 24 * 60 * 60 * 1000 : 0;
             const rows = document.querySelectorAll('tr.topic-list-item');
-            const topics = [];
+            const unreadTopics = [];  // 未读话题（带小蓝点）
+            const readTopics = [];    // 已读话题（无小蓝点）
+
             rows.forEach(row => {
                 const link = row.querySelector('a.title.raw-link.raw-topic-link, a.title');
                 if (link) {
@@ -1487,26 +1555,61 @@ class Bot:
                             }
                         }
                     }
+                    const newTopicBadge = row.querySelector('.badge.badge-notification.new-topic');
+
                     // 跳过置顶帖
                     if (href && title && !row.classList.contains('pinned')) {
                         if (maxAgeMs && ts && (now - ts > maxAgeMs)) {
                             return;
                         }
-                        topics.push({
+                        const topicData = {
                             url: href,
                             title: title,
                             id: topicId,
-                            last_activity_ts: ts
-                        });
+                            last_activity_ts: ts,
+                            isUnread: !!newTopicBadge
+                        };
+
+                        if (newTopicBadge) {
+                            unreadTopics.push(topicData);
+                        } else {
+                            readTopics.push(topicData);
+                        }
                     }
                 }
             });
-            return topics;
+
+            // 优先返回未读话题，如果没有未读的再返回已读的
+            return {
+                unread: unreadTopics,
+                read: readTopics,
+                all: [...unreadTopics, ...readTopics]
+            };
         }
         return getTopics(__RECENT_DAYS__);
         """.replace("__RECENT_DAYS__", str(recent_days)))
 
-        return topics or []
+        if topics:
+            unread_count = len(topics.get("unread", []))
+            read_count = len(topics.get("read", []))
+            s.lg(f"找到 {unread_count} 个未读话题，{read_count} 个已读话题")
+
+            # 优先返回未读话题，如果未读话题少于3个，补充一些已读话题
+            unread = topics.get("unread", [])
+            read = topics.get("read", [])
+
+            if unread:
+                s.lg(f"优先浏览 {len(unread)} 个未读话题")
+                # 如果未读话题较少，可以补充一些已读话题
+                if len(unread) < 3 and read:
+                    s.lg(f"未读话题较少，补充 {min(3, len(read))} 个已读话题")
+                    return unread + read[:3]
+                return unread
+            else:
+                s.lg("没有未读话题，浏览已读话题")
+                return read
+
+        return []
 
     def _fetch_category_topics_by_created_at(s, cat, recent_days):
         """抽奖 AI 模式：通过当前浏览器会话抓取板块 JSON，并按创建时间过滤。"""
@@ -3012,13 +3115,17 @@ class Bot:
         return reply_text
 
     def browse_topic(s, topic):
-        """浏览帖子"""
-        url = (
-            s.cfg["base"] + topic["url"]
-            if topic["url"].startswith("/")
-            else topic["url"]
-        )
+        """浏览帖子 - 优先点击列表链接，失败时回退到直接打开 URL。"""
         title = topic["title"]
+        topic_id = topic.get("id", "")
+        topic_id_js = json.dumps(str(topic_id), ensure_ascii=False)
+        is_unread = topic.get("isUnread", False)
+        url = s._normalize_topic_url(topic.get("url", ""))
+
+        if is_unread:
+            s.lg("浏览未读话题: " + title)
+        else:
+            s.lg("浏览已读话题: " + title)
 
         if s._stop_for_ai_reply_limit():
             return False
@@ -3026,9 +3133,42 @@ class Bot:
         s._last_browse_should_retry = True
         s.lg("浏览: " + title)
         try:
-            if not s._safe_get(url, reason="帖子加载", retries=2, strict_challenge_check=True):
-                s.lg("帖子加载失败或被验证页阻断")
-                return False
+            clicked = False
+            if topic_id:
+                clicked = bool(s.pg.run_js(f"""
+                return (function() {{
+                    const topicId = {topic_id_js};
+                    const topicRow = Array.from(document.querySelectorAll('tr.topic-list-item'))
+                        .find(row => row.getAttribute('data-topic-id') === topicId);
+                    if (!topicRow) {{
+                        return false;
+                    }}
+
+                    const link = topicRow.querySelector('a.title.raw-link.raw-topic-link, a.title');
+                    if (!link) {{
+                        return false;
+                    }}
+
+                    link.click();
+                    return true;
+                }})();
+                """))
+
+            if clicked:
+                s._random_delay(3, 5, "话题页面加载")
+                if s._page_has_human_verification(strict=True):
+                    s.lg("话题点击后仍处于验证页，跳过")
+                    return False
+                s.lg("话题页面已加载")
+            else:
+                if not url:
+                    s.lg("话题 URL 为空，跳过")
+                    return False
+                s.lg("点击话题失败，回退为直接打开 URL")
+                if not s._safe_get(url, reason="帖子加载", retries=2, strict_challenge_check=True):
+                    s.lg("帖子加载失败或被验证页阻断")
+                    return False
+
             s.stats["topic"] += 1
             ai_mode = _effective_ai_reply_mode(s.enable_reply, s.ai_mode_override)
             ai_context_target = s._get_ai_context_reply_target()
@@ -3102,9 +3242,9 @@ class Bot:
                     )
                     if reply_content:
                         # GUI live mode: count_on_draft=False above means
-                        # reply_count_this_run is NOT incremented on draft
-                        # generation. We call record_reply_success() only
-                        # after browser publish succeeds (R4).
+                        # the per-run quota counter is NOT incremented on
+                        # draft generation. We call record_reply_success()
+                        # only after browser publish succeeds (R4).
                         #
                         # dry_run mode: count_on_draft=True (default) so
                         # drafts still count toward per-run quota (R4.5).
@@ -3131,9 +3271,41 @@ class Bot:
             else:
                 s._last_browse_should_retry = False
 
+            # 关键修改：返回板块列表
+            s.lg("返回板块列表...")
+            s.pg.back()
+            s._random_delay(2, 3, "返回后等待")
+
+            # 如果是未读话题，检查小蓝点是否消失（确认已被标记为已读）
+            if is_unread:
+                badge_gone = s.pg.run_js(f"""
+                return (function() {{
+                    const topicId = {topic_id_js};
+                    const topicRow = Array.from(document.querySelectorAll('tr.topic-list-item'))
+                        .find(row => row.getAttribute('data-topic-id') === topicId);
+                    if (!topicRow) {{
+                        return true;  // 找不到行，可能已刷新
+                    }}
+                    // 检查小蓝点是否还存在
+                    const badge = topicRow.querySelector('.badge.badge-notification.new-topic');
+                    return !badge;  // 返回 true 表示小蓝点已消失
+                }})();
+                """)
+
+                if badge_gone:
+                    s.lg("✓ 小蓝点已消失，话题已标记为已读")
+                else:
+                    s.lg("⚠ 小蓝点仍存在，可能需要更长浏览时间")
+
             return True
         except Exception as e:
             s.lg("浏览失败: " + str(e))
+            # 失败时也尝试返回
+            try:
+                s.pg.back()
+                time.sleep(1)
+            except:
+                pass
             return False
 
     def _update_countdown_display(s):
