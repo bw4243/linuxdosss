@@ -2,7 +2,7 @@
 
 ## Goal
 
-Add an approval mode for GUI AI replies so generated reply content is saved for later review and is never published automatically before explicit user approval.
+Convert the current GUI welfare/lottery reply flow into a general AI reply flow with an approval mode. Generated reply content can be saved for later review and is never published automatically before explicit user approval.
 
 ## Confirmed Requirements
 
@@ -14,6 +14,10 @@ Add an approval mode for GUI AI replies so generated reply content is saved for 
 - The automation run must continue after saving a draft; it must not block on a modal confirmation dialog.
 - Existing dry-run behavior should remain available for preview-only runs.
 - Existing live behavior should remain available only when the operator intentionally selects direct publishing.
+- The current welfare/lottery-focused GUI reply surface must become a general AI reply surface.
+- General AI reply mode must skip lottery, giveaway, freebie, welfare, and activity posts instead of targeting them.
+- The default AI reply prompt must change from lottery/welfare participation wording to a general forum-reply prompt.
+- Existing custom `AI_REPLY_PROMPT_TEMPLATE` values remain supported and take precedence over the default prompt.
 
 ## Approved Design Decisions
 
@@ -23,3 +27,5 @@ Add an approval mode for GUI AI replies so generated reply content is saved for 
 - A topic with an existing `ai_reply_decision='drafted'` row must not be generated again until the draft is published or discarded.
 - Saving a review draft counts toward the per-run AI reply limit because it consumes AI generation budget.
 - If review-draft persistence fails, the GUI must log the failure and skip publishing; it must never fall back to live publish.
+- GUI general reply must use a separate reply policy from the legacy lottery batch path so existing CLI lottery processing is not accidentally broken.
+- The lottery detector is reused as an exclusion detector in GUI general reply mode.
