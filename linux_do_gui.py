@@ -91,7 +91,7 @@ def _effective_ai_reply_mode(gui_enable_reply=False, runtime_override=None):
     For the legacy GUI checkbox, treat ``off`` + checked as a GUI-local
     ``live`` override so the existing "AI自动回复" control still works.
     """
-    if runtime_override in {"off", "dry_run", "live"}:
+    if runtime_override in {"off", "dry_run", "review", "live"}:
         return runtime_override
     mode = _current_ai_reply_mode()
     if mode == "off" and gui_enable_reply:
@@ -169,6 +169,9 @@ LotteryPostDetector = None
 _get_linuxdo_settings = None
 _AI_PROMPT_PLACEHOLDERS = ("title", "content", "style_analysis", "max_length")
 _list_drafts = None
+_list_review_drafts = None
+_has_pending_review_draft = None
+_save_gui_review_draft = None
 _verify_ai_reply_schema = None
 _init_storage_db = None
 _DatabaseMigrator = None
@@ -194,7 +197,10 @@ try:
     )
     from ai_comment_core.lottery_detector import LotteryPostDetector
     from ai_comment_core.ai_reply_storage import (
+        has_pending_review_draft as _has_pending_review_draft,
         list_drafts as _list_drafts,
+        list_review_drafts as _list_review_drafts,
+        save_gui_review_draft as _save_gui_review_draft,
         verify_schema as _verify_ai_reply_schema,
     )
     from ai_comment_core.storage import init_db as _init_storage_db
@@ -444,6 +450,14 @@ class Bot:
         if url.startswith("http://") or url.startswith("https://"):
             return url
         return s.cfg["base"].rstrip("/") + "/" + url.lstrip("/")
+
+    def _topic_with_source_category(s, topic, cat):
+        topic_copy = dict(topic or {})
+        category_name = str((cat or {}).get("n") or "").strip()
+        category_path = str((cat or {}).get("u") or "").strip()
+        topic_copy["_source_category"] = category_name or category_path
+        topic_copy["_source_category_path"] = category_path
+        return topic_copy
 
     def _ai_history_enabled(s):
         return s.enable_reply and _effective_ai_reply_mode(s.enable_reply, s.ai_mode_override) != "off"
@@ -915,7 +929,7 @@ class Bot:
         if s.enable_reply and _effective_ai_reply_mode(s.enable_reply, s.ai_mode_override) != "off":
             if not filtered_topics:
                 s._save_lottery_monitor_state()
-                s.lg("该板块暂无命中抽奖关键词的待处理帖子")
+                s.lg("该板块暂无可用于通用 AI 回复的新帖子（抽奖/福利类已屏蔽）")
                 return 0
             candidate_topics = filtered_topics
 
@@ -1943,7 +1957,7 @@ class Bot:
         return s._lottery_detector
 
     def _filter_topics_for_ai_reply(s, topics):
-        """AI 自动回复开启时，仅保留命中抽奖关键词的帖子。"""
+        """通用 AI 回复开启时，排除抽奖/赠送/福利活动类帖子。"""
         ai_mode = _effective_ai_reply_mode(s.enable_reply, s.ai_mode_override)
         if not s.enable_reply or ai_mode == "off":
             return list(topics or [])
@@ -1952,25 +1966,29 @@ class Bot:
         if detector is None:
             return list(topics or [])
 
-        filtered = []
+        kept = []
+        excluded = 0
         for topic in topics or []:
             title = (topic.get("title") or "").strip()
             if not title:
                 continue
             if detector.is_lottery_post(title):
-                topic_copy = dict(topic)
-                topic_copy["_lottery_keywords"] = detector.get_matched_keywords(title)
-                filtered.append(topic_copy)
+                excluded += 1
+                topic["_excluded_lottery_keywords"] = detector.get_matched_keywords(title)
+                continue
+            kept.append(dict(topic))
 
         s.lg(
-            f"[抽奖模式] 标题筛选：候选 {len(topics or [])} 个，命中关键词 {len(filtered)} 个"
+            f"[通用AI] 标题筛选：候选 {len(topics or [])} 个，"
+            f"已屏蔽命中抽奖/福利关键词 {excluded} 个，保留 {len(kept)} 个"
         )
-        return filtered
+        return kept
 
     def _describe_ai_skip_reason(s, reason):
         """把内部 skip reason 映射成更易读的 GUI 日志。"""
         reason_map = {
             "not_lottery": "标题未命中抽奖关键词",
+            "excluded_lottery_topic": "命中抽奖/福利关键词，通用回复已屏蔽",
             "content_filtered": "内容未通过抽奖/回复条件校验",
             "rate_limited": "触发回复间隔限制",
             "max_replies_reached": "已达到本轮最大回复数",
@@ -3093,6 +3111,7 @@ class Bot:
                     topic_content,
                     main_author_id=main_author_id,
                     count_on_draft=count_on_draft,
+                    reply_policy="general",
                 ),
                 timeout=30,
             )
@@ -3113,6 +3132,32 @@ class Bot:
         s._last_browse_should_retry = False
         s.lg(f"AI 生成评论: {reply_text[:80]}")
         return reply_text
+
+    def _save_ai_review_draft(s, topic, reply_content):
+        if _save_gui_review_draft is None:
+            s.lg("AI 草稿存储不可用，已跳过保存；不会自动发布")
+            return False
+        topic_id = s._extract_topic_id(topic)
+        normalized_url = s._normalize_topic_url(topic.get("url", ""))
+        if _has_pending_review_draft is not None and _has_pending_review_draft(
+            topic_id=topic_id if topic_id > 0 else None,
+            url=normalized_url,
+        ):
+            s.lg(f"[review] 已存在待审草稿，跳过重复保存: {topic.get('title', '')}")
+            return True
+        post_id = _save_gui_review_draft(
+            topic_id=topic_id if topic_id > 0 else None,
+            url=normalized_url,
+            title=str(topic.get("title") or ""),
+            source_category=str(topic.get("_source_category") or ""),
+            draft=reply_content,
+        )
+        if post_id is None:
+            s.lg("[review] 保存待审草稿失败，已跳过发布")
+            return False
+        s.lg(f"[review] 已保存待审草稿 post_id={post_id}: {topic.get('title', '')}")
+        s._remember_ai_topic(topic, reply_status="review_drafted")
+        return True
 
     def browse_topic(s, topic):
         """浏览帖子 - 优先点击列表链接，失败时回退到直接打开 URL。"""
@@ -3254,7 +3299,12 @@ class Bot:
                         # 流水线），因此无法写 ai_reply_decision='drafted'。
                         # 「AI 草稿」tab 的数据由 CLI pipeline 的
                         # _process_single_post 填入；GUI 预览是一次性日志。
-                        if ai_mode == "live":
+                        if ai_mode == "review":
+                            if s._save_ai_review_draft(topic, reply_content):
+                                s._last_browse_should_retry = False
+                            else:
+                                s._last_browse_should_retry = True
+                        elif ai_mode == "live":
                             s.ai_reply_manager.record_reply_attempt()
                             if s.do_reply(reply_content):
                                 s.ai_reply_manager.record_reply_success()
@@ -3371,6 +3421,7 @@ class Bot:
             return 0
 
         topics = s.get_topics(cat)
+        topics = [s._topic_with_source_category(topic, cat) for topic in topics]
         s.lg(f"找到 {len(topics)} 个帖子")
 
         if not topics:
@@ -3401,7 +3452,7 @@ class Bot:
         filtered_topics = s._filter_topics_for_ai_reply(fresh_topics)
         if s.enable_reply and _effective_ai_reply_mode(s.enable_reply, s.ai_mode_override) != "off":
             if not filtered_topics:
-                s.lg("该板块暂无命中抽奖关键词的新帖子")
+                s.lg("该板块暂无可用于通用 AI 回复的新帖子（抽奖/福利类已屏蔽）")
                 return 0
             fresh_topics = filtered_topics
 
@@ -4750,7 +4801,7 @@ class GUI:
 
         tk.Label(
             param_row1,
-            text="抽奖 AI 回复已拆分到“抽奖AI”标签页",
+            text="通用 AI 回复已拆分到“通用AI回复”标签页",
             bg="#1a1a2e",
             fg="#ffaa00",
             font=(FONT_FAMILY, 9, "bold"),
@@ -4788,7 +4839,7 @@ class GUI:
         )
         tk.Label(
             param_row2,
-            text="抽奖 AI 的上下文/间隔/关键词等配置，请到“抽奖AI”标签页调整",
+            text="通用 AI 的上下文/间隔/屏蔽关键词等配置，请到“通用AI回复”标签页调整",
             bg="#1a1a2e",
             fg="#888888",
             font=(FONT_FAMILY, 8),
@@ -4859,7 +4910,7 @@ class GUI:
             stats_reply=s.browse_stats_reply,
         )
 
-        # 抽奖 AI tab
+        # 通用 AI 回复 tab
         s._init_lottery_ai_tab()
 
         # C2: AI 草稿预览 tab
@@ -4890,7 +4941,7 @@ class GUI:
         s.stats_reply = stats_reply
 
     def _set_run_buttons(s, running):
-        """统一维护普通浏览 / 抽奖AI 两组启动按钮状态。"""
+        """统一维护普通浏览 / 通用AI回复两组启动按钮状态。"""
         start_state = tk.DISABLED if running else tk.NORMAL
         stop_state = tk.NORMAL if running else tk.DISABLED
         for attr in ("browse_start_btn", "ai_start_btn"):
@@ -5889,11 +5940,11 @@ class GUI:
 
     def _start(s):
         tab_label = s._current_notebook_tab_label()
-        if tab_label == "抽奖AI":
+        if tab_label == "通用AI回复":
             s._start_lottery()
             return
         if tab_label == "AI 草稿":
-            messagebox.showinfo("提示", "请切换到“普通浏览”或“抽奖AI”标签页后再启动。")
+            messagebox.showinfo("提示", "请切换到“普通浏览”或“通用AI回复”标签页后再启动。")
             return
         s._start_browse()
 
@@ -6011,7 +6062,7 @@ class GUI:
             return
         s._flush_gui_settings()
         if not s.enable_reply_var.get():
-            messagebox.showinfo("提示", "请先在“抽奖AI”标签页勾选“启用抽奖AI回复”。")
+            messagebox.showinfo("提示", "请先在“通用AI回复”标签页勾选“启用通用AI回复”。")
             return
 
         for cat in s.ai_cats:
@@ -6044,7 +6095,7 @@ class GUI:
             mode, s.ai_topics_var.get(), s.ai_time_var.get(), default_topics=20, default_time=30
         )
         if not any(c.get("e", True) for c in s.ai_cats):
-            messagebox.showwarning("提示", "抽奖AI 至少需要勾选一个监控板块。")
+            messagebox.showwarning("提示", "通用AI 至少需要勾选一个监控板块。")
             s._set_run_buttons(False)
             s.status.set("就绪")
             s._update_tray_status("就绪")

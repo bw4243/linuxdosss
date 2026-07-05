@@ -1,6 +1,6 @@
-"""Lottery AI tab builder, extracted from ``linux_do_gui.py``.
+"""General AI reply tab builder, extracted from ``linux_do_gui.py``.
 
-This module owns the 460-line Tk widget tree for the "抽奖 AI" tab.
+This module owns the Tk widget tree for the "通用AI回复" tab.
 ``init_lottery_ai_tab`` is a plain function that takes the GUI instance
 plus the small set of module constants the body reads — explicit
 dependencies, no module globals, no circular import.
@@ -24,7 +24,7 @@ def init_lottery_ai_tab(
     font_mono: str,
     current_ai_reply_mode: Callable[[], str],
 ) -> None:
-    """Build the lottery AI monitoring tab onto ``s.notebook``.
+    """Build the general AI reply monitoring tab onto ``s.notebook``.
 
     Args:
         s: the GUI instance — needs ``notebook``, ``ai_cats``, ``cfg``,
@@ -32,15 +32,15 @@ def init_lottery_ai_tab(
             / ``_resolve_ai_*`` helpers used below.
         font_family: ``FONT_FAMILY`` from the GUI module.
         font_mono: ``FONT_MONO`` from the GUI module.
-        current_ai_reply_mode: callable returning ``"off"|"dry_run"|"live"``.
+        current_ai_reply_mode: callable returning ``"off"|"dry_run"|"review"|"live"``.
     """
     ai_tab = tk.Frame(s.notebook, bg="#1a1a2e")
-    s.notebook.add(ai_tab, text="抽奖AI")
+    s.notebook.add(ai_tab, text="通用AI回复")
     s._lottery_tab = ai_tab
 
     intro = tk.LabelFrame(
         ai_tab,
-        text=" 抽奖 AI 运行说明 ",
+        text=" 通用 AI 回复说明 ",
         bg="#1a1a2e",
         fg="#00d9ff",
         font=(font_family, 10, "bold"),
@@ -48,8 +48,8 @@ def init_lottery_ai_tab(
     intro.pack(fill=tk.X, padx=15, pady=5)
 
     intro_text = (
-        "专用于抽奖/赠送/活动帖的 AI 监控与回复。\n"
-        "只筛选命中关键词的帖子；逐帖尝试，不再使用浏览页的随机回帖触发率。"
+        "用于普通帖子的一般性 AI 回复。\n"
+        "会自动屏蔽抽奖/赠送/福利/活动类帖子；可选择预览、待审或直接发布。"
     )
     tk.Label(
         intro,
@@ -159,7 +159,7 @@ def init_lottery_ai_tab(
 
     s.ai_start_btn = tk.Button(
         ctrl,
-        text="开始抽奖AI",
+        text="开始通用AI",
         command=s._start_lottery,
         width=12,
         bg="#0f3460",
@@ -192,7 +192,7 @@ def init_lottery_ai_tab(
 
     left = tk.LabelFrame(
         main,
-        text=" 抽奖监控板块 ",
+        text=" 通用回复板块 ",
         bg="#1a1a2e",
         fg="#00d9ff",
         font=(font_family, 10, "bold"),
@@ -219,7 +219,7 @@ def init_lottery_ai_tab(
 
     tk.Label(
         right,
-        text="抽奖 AI 日志",
+        text="通用 AI 日志",
         bg="#1a1a2e",
         fg="#00d9ff",
         font=(font_family, 10, "bold"),
@@ -243,7 +243,7 @@ def init_lottery_ai_tab(
     s.enable_reply_var = tk.BooleanVar(value=False)
     s.reply_checkbox = tk.Checkbutton(
         row1,
-        text="启用抽奖AI回复",
+        text="启用通用AI回复",
         variable=s.enable_reply_var,
         bg="#1a1a2e",
         fg="#eaeaea",
@@ -255,14 +255,14 @@ def init_lottery_ai_tab(
 
     tk.Label(row1, text="模式:", bg="#1a1a2e", fg="#eaeaea").pack(side=tk.LEFT)
     env_mode = current_ai_reply_mode()
-    if env_mode not in {"dry_run", "live"}:
+    if env_mode not in {"dry_run", "review", "live"}:
         env_mode = "dry_run"
     s.ai_reply_mode_var = tk.StringVar(
         value=s._choice_setting(
             "lottery_ai",
             "reply_mode",
             env_mode,
-            {"dry_run", "live"},
+            {"dry_run", "review", "live"},
         )
     )
     tk.Radiobutton(
@@ -275,6 +275,16 @@ def init_lottery_ai_tab(
         selectcolor="#16213e",
         activebackground="#1a1a2e",
     ).pack(side=tk.LEFT, padx=(5, 5))
+    tk.Radiobutton(
+        row1,
+        text="待审(review)",
+        variable=s.ai_reply_mode_var,
+        value="review",
+        bg="#1a1a2e",
+        fg="#eaeaea",
+        selectcolor="#16213e",
+        activebackground="#1a1a2e",
+    ).pack(side=tk.LEFT, padx=(0, 5))
     tk.Radiobutton(
         row1,
         text="发布(live)",
