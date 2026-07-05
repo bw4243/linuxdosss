@@ -44,6 +44,84 @@ DEFAULT_PROFILE_DIR = ROOT / "browser_data" / "uc_profile"
 LOGIN_URL = "https://linux.do"
 
 
+def _page_has_challenge(page) -> bool:
+    """Return challenge status through the shared browser protocol when possible."""
+    if hasattr(page, "has_human_verification"):
+        try:
+            return bool(page.has_human_verification(strict=True))
+        except TypeError:
+            return bool(page.has_human_verification())
+
+    try:
+        from ai_comment_core.cloudflare import CloudflareDetector
+        return CloudflareDetector().has_challenge(page, strict=True)
+    except Exception:
+        return False
+
+
+def _handle_page_challenge(page) -> bool:
+    """Try to clear an active challenge using the current browser backend."""
+    if hasattr(page, "try_handle_bot_challenge"):
+        try:
+            page.try_handle_bot_challenge(wait_time=4.0, strict=True)
+        except TypeError:
+            try:
+                page.try_handle_bot_challenge(wait_time=4.0)
+            except TypeError:
+                page.try_handle_bot_challenge()
+        except Exception:
+            return False
+        return not _page_has_challenge(page)
+
+    try:
+        from seleniumbase_uc import ChallengeHandler
+        return bool(ChallengeHandler().handle(page, wait_time=4.0, strict=True))
+    except Exception:
+        return False
+
+
+def _page_cookies(page) -> list[dict]:
+    """Read cookies from either the browser protocol or a raw Selenium driver."""
+    if hasattr(page, "cookies"):
+        raw_cookies = page.cookies()
+    elif hasattr(page, "get_cookies"):
+        raw_cookies = page.get_cookies()
+    elif hasattr(page, "driver") and hasattr(page.driver, "get_cookies"):
+        raw_cookies = page.driver.get_cookies()
+    else:
+        raise AttributeError("browser page does not expose cookies() or get_cookies()")
+
+    if isinstance(raw_cookies, dict):
+        return [
+            {"name": str(name), "value": str(value)}
+            for name, value in raw_cookies.items()
+            if value is not None and value != ""
+        ]
+    if isinstance(raw_cookies, list):
+        return raw_cookies
+    return []
+
+
+def _flat_cookie_dict(browser_cookies: list[dict]) -> dict[str, str]:
+    cookie_dict: dict[str, str] = {}
+    for cookie in browser_cookies:
+        if not isinstance(cookie, dict):
+            continue
+        name = cookie.get("name")
+        value = cookie.get("value")
+        if name and value:
+            cookie_dict[str(name)] = str(value)
+    return cookie_dict
+
+
+def _has_complete_api_cookie_set(cookies: dict[str, str]) -> bool:
+    return bool(
+        cookies.get("_t")
+        and cookies.get("_forum_session")
+        and cookies.get("cf_clearance")
+    )
+
+
 def get_profile_dir() -> Path:
     """获取 Chrome profile 目录，优先读环境变量。"""
     env_dir = os.environ.get("LINUXDO_USER_DATA_DIR")
@@ -94,13 +172,9 @@ def refresh_cookies(profile_dir: Path, proxy: str = "") -> bool:
         time.sleep(5)
 
         # 检查是否需要处理 CF challenge
-        from ai_comment_core.cloudflare import CloudflareDetector
-        detector = CloudflareDetector()
-        if detector.has_challenge(driver):
+        if _page_has_challenge(driver):
             log.warning("检测到 Cloudflare 挑战，尝试处理...")
-            from seleniumbase_uc import ChallengeHandler
-            handler = ChallengeHandler()
-            if handler.handle(driver):
+            if _handle_page_challenge(driver):
                 log.info("挑战处理成功")
                 time.sleep(3)
             else:
@@ -108,23 +182,21 @@ def refresh_cookies(profile_dir: Path, proxy: str = "") -> bool:
                 return False
 
         # 提取 cookie
-        browser_cookies = driver.get_cookies()
+        browser_cookies = _page_cookies(driver)
         if not browser_cookies:
             log.error("未获取到任何 cookie")
             return False
 
-        cookie_dict = {}
-        for c in browser_cookies:
-            name = c.get("name")
-            value = c.get("value")
-            if name and value:
-                cookie_dict[name] = value
+        cookie_dict = _flat_cookie_dict(browser_cookies)
 
-        if not cookie_dict.get("cf_clearance"):
-            log.warning("未获取到 cf_clearance cookie — Cloudflare 可能仍在拦截")
-
-        if not cookie_dict.get("_t"):
-            log.warning("未获取到 _t cookie — 论坛登录态可能已失效")
+        if not _has_complete_api_cookie_set(cookie_dict):
+            log.error(
+                "未获取到完整 cookie 集合 "
+                f"(cf_clearance={'YES' if cookie_dict.get('cf_clearance') else 'NO'},"
+                f" _t={'YES' if cookie_dict.get('_t') else 'NO'},"
+                f" _forum_session={'YES' if cookie_dict.get('_forum_session') else 'NO'})"
+            )
+            return False
 
         # 写入 API 客户端路径
         API_COOKIE_PATH.parent.mkdir(parents=True, exist_ok=True)
@@ -212,6 +284,16 @@ def open_login_browser(profile_dir: Path) -> bool:
     return True
 
 
+def wait_for_manual_cookie_sync(timeout: int, interval: int = 2) -> bool:
+    """Wait for the opened login browser to expose complete cookies over CDP."""
+    deadline = time.time() + max(0, timeout)
+    while time.time() <= deadline:
+        if sync_cookies_from_cdp():
+            return True
+        time.sleep(interval)
+    return False
+
+
 def main():
     import argparse
     parser = argparse.ArgumentParser(description="刷新 API 客户端 cookie")
@@ -219,6 +301,8 @@ def main():
     parser.add_argument("--loop", action="store_true", help="持续运行，每 2 小时刷新一次")
     parser.add_argument("--open-browser-on-failure", action="store_true",
                         help="刷新失败时自动打开项目 Chrome profile 供手动登录")
+    parser.add_argument("--manual-timeout", type=int, default=0,
+                        help="打开登录浏览器后等待人工完成登录/Cloudflare 并自动同步的秒数，0 表示不等待")
     parser.add_argument("--interval", type=int, default=7200, help="循环间隔秒数（默认 7200 = 2小时）")
     parser.add_argument("--proxy", type=str, default="", help="代理地址（留空则不使用）")
     parser.add_argument("--profile", type=str, default="", help="Chrome profile 目录路径")
@@ -241,6 +325,11 @@ def main():
         if success:
             sys.exit(0)
         if args.open_browser_on_failure and open_login_browser(profile_dir):
+            if args.manual_timeout > 0:
+                log.info(f"等待人工完成登录/Cloudflare，最长 {args.manual_timeout} 秒...")
+                if wait_for_manual_cookie_sync(args.manual_timeout):
+                    log.info("已检测到完整 cookie，刷新完成")
+                    sys.exit(0)
             print("浏览器已打开，请完成登录/Cloudflare 后再次刷新 Cookie")
             sys.exit(2)
         sys.exit(1)

@@ -982,8 +982,9 @@ class LinuxDoAPIClient:
         return text
 
     def _browser_page_diagnostic_state(self, page: Any, *, challenge_detected: bool) -> Dict[str, Any]:
+        page_url = getattr(page, "current_url", None) or getattr(page, "url", "")
         return {
-            "page_url": self._compact_diagnostic_text(getattr(page, "current_url", ""), limit=240),
+            "page_url": self._compact_diagnostic_text(page_url, limit=240),
             "page_title": self._compact_diagnostic_text(getattr(page, "title", ""), limit=120),
             "challenge_detected": bool(challenge_detected),
         }

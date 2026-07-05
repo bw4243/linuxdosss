@@ -171,10 +171,17 @@ def session_refresh(user=Depends(_read_dep)) -> RefreshResult:
 
     try:
         result = subprocess.run(
-            ["python3", str(script), "--once", "--open-browser-on-failure"],
+            [
+                "python3",
+                str(script),
+                "--once",
+                "--open-browser-on-failure",
+                "--manual-timeout",
+                "45",
+            ],
             capture_output=True,
             text=True,
-            timeout=60,
+            timeout=75,
         )
     except subprocess.TimeoutExpired:
         return RefreshResult(success=False, message="刷新超时")

@@ -264,6 +264,9 @@ def test_refresh_success(client, token):
     assert cmd[0] == "python3"
     assert "--once" in cmd
     assert "--open-browser-on-failure" in cmd
+    assert "--manual-timeout" in cmd
+    assert "45" in cmd
+    assert mock_run.call_args.kwargs["timeout"] == 75
 
 
 def test_refresh_opens_browser_when_manual_login_is_needed(client, token):

@@ -120,16 +120,38 @@ When the latest keyword or CDKey run reports `cloudflare_challenge` or
 
 Recovery path:
 
-1. Refresh API cookies with the existing login/cookie refresh workflow.
-2. Confirm `dev_data/user_data/cookies.json` contains `_t` and
-   `_forum_session`.
-3. Run:
+1. Run the cookie refresh helper. It first tries the open Chrome DevTools
+   endpoint, then the browser profile. If a Cloudflare challenge requires a
+   visible browser, it opens Chrome and waits for the operator to finish login
+   and verification:
+
+   ```bash
+   python3 refresh_api_cookies.py --once --open-browser-on-failure --manual-timeout 600
+   ```
+
+2. Confirm the API cookie file is complete without printing cookie values:
+
+   ```bash
+   python3 - <<'PY'
+   import json
+   from pathlib import Path
+   p = Path("dev_data/user_data/cookies.json")
+   data = json.loads(p.read_text())
+   print("has _t:", bool(data.get("_t")))
+   print("has _forum_session:", bool(data.get("_forum_session")))
+   print("has cf_clearance:", bool(data.get("cf_clearance")))
+   PY
+   ```
+
+3. In Web Admin, run Login Status -> Online Verify, or call
+   `GET /session/verify`. It must return `valid=true` before watch recovery.
+4. Run:
 
    ```bash
    python3 scripts/watchdog_web_admin.py --dry-run --db user_data/web_admin.db
    ```
 
-4. If status is healthy, leave the service running.
+5. If status is healthy, leave the service running.
 
 This is intentional. Blind restarts do not solve expired login cookies and can
 hide the real cause.
