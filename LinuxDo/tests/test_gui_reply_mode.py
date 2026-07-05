@@ -151,15 +151,17 @@ def test_lottery_gui_uses_wait_as_the_only_reply_pacing():
     )
 
 
-@pytest.mark.parametrize("mode", ["off", "dry_run", "live"])
-def test_helper_supports_all_three_modes(mode: str):
-    """Sanity check the helper's return contract matches settings.ReplyMode."""
+@pytest.mark.parametrize("mode", ["off", "dry_run", "review", "live"])
+def test_helper_supports_gui_runtime_modes(mode: str):
+    """Sanity check the GUI runtime branch supports all visible modes."""
     # Trivial: the literal strings appear in the decision branches.
     source = _gui_source_path().read_text(encoding="utf-8")
     if mode == "off":
         assert 'mode == "off"' in source
     elif mode == "live":
         assert 'mode == "live"' in source
+    elif mode == "review":
+        assert 'ai_mode == "review"' in source
     # dry_run is the implicit else in the if/elif chain; covered by the
     # dry-run preview log message in the else branch.
     if mode == "dry_run":

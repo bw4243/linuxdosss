@@ -31,10 +31,11 @@ def _gui_source() -> str:
     return "\n".join(parts)
 
 
-def test_lottery_endless_mode_is_labeled_as_monitor():
+def test_general_reply_endless_mode_is_labeled_as_monitor():
     source = _gui_source()
     assert 'text="新帖监控"' in source
     assert 'value="endless"' in source
+    assert "抽奖/福利类已屏蔽" in source
 
 
 def test_lottery_run_session_reports_monitor_mode_and_waits_for_next_check():

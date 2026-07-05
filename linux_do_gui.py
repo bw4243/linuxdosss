@@ -5385,7 +5385,7 @@ class GUI:
         )
         style.map("Draft.Treeview", background=[("selected", "#0f3460")])
 
-        columns = ("topic_id", "title", "decided_at")
+        columns = ("source_category", "topic_id", "title", "decided_at")
         s._draft_tree = ttk.Treeview(
             tree_frame,
             columns=columns,
@@ -5393,9 +5393,11 @@ class GUI:
             height=10,
             style="Draft.Treeview",
         )
+        s._draft_tree.heading("source_category", text="版块")
         s._draft_tree.heading("topic_id", text="Topic")
         s._draft_tree.heading("title", text="标题")
         s._draft_tree.heading("decided_at", text="生成时间")
+        s._draft_tree.column("source_category", width=120, anchor="w", stretch=False)
         s._draft_tree.column("topic_id", width=80, anchor="w", stretch=False)
         s._draft_tree.column("title", width=420, anchor="w")
         s._draft_tree.column("decided_at", width=140, anchor="w", stretch=False)
@@ -5482,6 +5484,7 @@ class GUI:
             "ai_reply_decision",
             "ai_reply_decided_at",
             "ai_reply_draft",
+            "ai_reply_source_category",
         )
 
         try:
@@ -5521,7 +5524,7 @@ class GUI:
         会把 SQLite 细节漏到 GUI 层。facade 隐藏底层后端，后续若切
         MySQL 这里无需改（D0e）。
         """
-        if _list_drafts is None:
+        if _list_review_drafts is None:
             s._draft_status.set("LinuxDo 包不可用")
             return
         ok, message = s._ensure_draft_storage_ready()
@@ -5529,24 +5532,31 @@ class GUI:
             s._draft_status.set(message)
             return
         try:
-            rows = _list_drafts(limit=50)
+            rows = _list_review_drafts(limit=50)
         except Exception as e:
             s._draft_status.set(f"查询失败: {e}")
             return
 
         s._draft_tree.delete(*s._draft_tree.get_children())
         s._draft_rows = {}
-        for post_id, topic_id, title, draft, decided_at in rows:
+        for row in rows:
+            post_id = row.post_id
+            topic_id = row.topic_id
+            url = row.url
+            source_category = row.source_category
+            title = row.title
+            draft = row.draft
+            decided_at = row.decided_at
             iid = str(post_id)
-            s._draft_rows[iid] = (post_id, topic_id, title, draft, decided_at)
+            s._draft_rows[iid] = (post_id, topic_id, url, source_category, title, draft, decided_at)
             ts = (
-                datetime.fromtimestamp(decided_at).strftime("%m-%d %H:%M")
+                datetime.fromtimestamp(decided_at).strftime("%Y-%m-%d %H:%M")
                 if decided_at
                 else "-"
             )
             s._draft_tree.insert(
                 "", tk.END, iid=iid,
-                values=(topic_id if topic_id is not None else "-", title[:80], ts),
+                values=(source_category, topic_id if topic_id is not None else "-", title[:80], ts),
             )
         s._draft_status.set(f"共 {len(rows)} 条草稿")
         # 重置详情区与按钮
@@ -5563,7 +5573,7 @@ class GUI:
         row = s._draft_rows.get(iid)
         if row is None:
             return
-        _, _, _, draft, _ = row
+        _post_id, _topic_id, _url, _source_category, _title, draft, _ts = row
         s._draft_set_detail(draft or "")
         s._draft_set_actions_enabled(True)
 
@@ -5603,7 +5613,7 @@ class GUI:
         row = s._selected_draft_row()
         if row is None:
             return
-        post_id, topic_id, _title, draft, _ts = row
+        post_id, topic_id, _url, _source_category, _title, draft, _ts = row
         if topic_id is None:
             messagebox.showerror("发布失败", "该草稿缺少 topic_id，无法发布")
             return
@@ -5621,7 +5631,7 @@ class GUI:
         row = s._selected_draft_row()
         if row is None:
             return
-        post_id, topic_id, _title, _draft, _ts = row
+        post_id, topic_id, _url, _source_category, _title, _draft, _ts = row
         if not messagebox.askyesno("丢弃草稿", f"确定丢弃 topic {topic_id} 的草稿？"):
             return
         mgr = s._get_preview_manager()
@@ -5638,7 +5648,7 @@ class GUI:
         row = s._selected_draft_row()
         if row is None:
             return
-        post_id, topic_id, _title, _draft, _ts = row
+        post_id, topic_id, _url, _source_category, _title, _draft, _ts = row
         if topic_id is None:
             messagebox.showerror("重新生成失败", "该草稿缺少 topic_id")
             return
