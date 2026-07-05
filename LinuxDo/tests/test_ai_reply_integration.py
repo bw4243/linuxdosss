@@ -30,6 +30,11 @@ from ._ai_reply_testkit import (
 )
 
 
+def _set_test_db_path(cfg, path: str) -> None:
+    cfg.database_path = path
+    cfg.db_path = path
+
+
 class TestAIReplyIntegration:
     """Integration tests for the complete AI reply workflow."""
     
@@ -136,7 +141,7 @@ class TestAIReplyIntegration:
     async def test_complete_workflow_success(self, mock_config, sample_posts_data, sample_topic_contents, temp_database):
         """Test the complete AI reply workflow with successful scenarios."""
         # Setup database
-        mock_config.database_path = temp_database
+        _set_test_db_path(mock_config, temp_database)
         
         # Insert test posts into database
         conn = sqlite3.connect(temp_database)
@@ -240,7 +245,7 @@ class TestAIReplyIntegration:
     async def test_workflow_with_errors(self, mock_config, sample_posts_data, sample_topic_contents, temp_database):
         """Test the workflow with various error scenarios."""
         # Setup database
-        mock_config.database_path = temp_database
+        _set_test_db_path(mock_config, temp_database)
         
         # Insert test posts
         conn = sqlite3.connect(temp_database)
@@ -321,7 +326,7 @@ class TestAIReplyIntegration:
     @pytest.mark.asyncio
     async def test_rate_limiting_behavior(self, mock_config, sample_posts_data, sample_topic_contents, temp_database):
         """Test rate limiting behavior in the workflow."""
-        mock_config.database_path = temp_database
+        _set_test_db_path(mock_config, temp_database)
         mock_config.ai_reply_max_per_run = 2  # Limit to 2 replies per run
         mock_config.ai_reply_interval_minutes = 0  # Cap, not the timer, gates the test
 
@@ -381,7 +386,7 @@ class TestAIReplyIntegration:
     @pytest.mark.asyncio
     async def test_database_integration(self, mock_config, temp_database):
         """Test database integration for AI reply status tracking."""
-        mock_config.database_path = temp_database
+        _set_test_db_path(mock_config, temp_database)
 
         # Test database operations
         conn = sqlite3.connect(temp_database)
@@ -497,7 +502,7 @@ class TestAIReplyIntegration:
     @pytest.mark.asyncio
     async def test_error_handling_integration(self, mock_config, temp_database):
         """Test error handling and recovery integration."""
-        mock_config.database_path = temp_database
+        _set_test_db_path(mock_config, temp_database)
         
         # Insert test post
         conn = sqlite3.connect(temp_database)
@@ -557,7 +562,7 @@ class TestAIReplyIntegration:
         between successful publishes), so this test no longer asserts wall-clock
         speed-ups — only that the cap is honored and the batch finishes.
         """
-        mock_config.database_path = temp_database
+        _set_test_db_path(mock_config, temp_database)
         mock_config.ai_reply_interval_minutes = 0  # cap, not the timer, must gate us
 
         # Insert multiple test posts

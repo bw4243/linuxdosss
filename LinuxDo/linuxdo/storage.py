@@ -137,8 +137,11 @@ _connection_pool: Optional[ConnectionPool] = None
 def get_connection_pool() -> ConnectionPool:
     """Get or create the global connection pool."""
     global _connection_pool
-    if _connection_pool is None:
-        _connection_pool = ConnectionPool(cfg.db_path)
+    db_path = str(cfg.db_path)
+    if _connection_pool is None or _connection_pool.db_path != db_path:
+        if _connection_pool is not None:
+            _connection_pool.close_all()
+        _connection_pool = ConnectionPool(db_path)
     return _connection_pool
 
 
@@ -200,31 +203,35 @@ def upsert_new_posts(posts: Iterable[Post]) -> int:
         return 0
 
     inserted = 0
-    with _get_connection() as conn:
-        try:
-            # Use transaction for batch insert
-            conn.execute("BEGIN IMMEDIATE")
+    try:
+        with _get_connection() as conn:
+            try:
+                # Use transaction for batch insert
+                conn.execute("BEGIN IMMEDIATE")
 
-            # Get initial count
-            initial_count = conn.execute("SELECT COUNT(*) FROM posts").fetchone()[0]
+                # Get initial count
+                initial_count = conn.execute("SELECT COUNT(*) FROM posts").fetchone()[0]
 
-            # Batch insert with validated data - use site+url as primary deduplication key
-            conn.executemany(
-                "INSERT OR IGNORE INTO posts(topic_id, url, title, status, site, post_created_at, author_user_id, ai_reply_status, ai_reply_content, ai_reply_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                validated_posts
-            )
+                # Batch insert with validated data - use site+url as primary deduplication key
+                conn.executemany(
+                    "INSERT OR IGNORE INTO posts(topic_id, url, title, status, site, post_created_at, author_user_id, ai_reply_status, ai_reply_content, ai_reply_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    validated_posts
+                )
 
-            # Calculate actual insertions
-            final_count = conn.execute("SELECT COUNT(*) FROM posts").fetchone()[0]
-            inserted = final_count - initial_count
+                # Calculate actual insertions
+                final_count = conn.execute("SELECT COUNT(*) FROM posts").fetchone()[0]
+                inserted = final_count - initial_count
 
-            conn.commit()
-            log.debug(f"Batch inserted {inserted} new posts out of {len(validated_posts)} validated candidates")
+                conn.commit()
+                log.debug(f"Batch inserted {inserted} new posts out of {len(validated_posts)} validated candidates")
 
-        except sqlite3.DatabaseError as e:
-            conn.rollback()
-            log.exception(f"Failed to batch insert posts: {e}")
-            inserted = 0
+            except sqlite3.DatabaseError as e:
+                conn.rollback()
+                log.exception(f"Failed to batch insert posts: {e}")
+                inserted = 0
+    except OSError as e:
+        log.exception(f"Failed to open database connection: {e}")
+        return 0
 
     return inserted
 
