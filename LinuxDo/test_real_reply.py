@@ -21,6 +21,10 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
+# This file is a manual real-environment script. Its helper functions keep the
+# historical ``test_*`` names for CLI output, but pytest should not collect them.
+__test__ = False
+
 
 async def test_reply_simple(topic_id: int, content: str, dry_run: bool = False):
     """

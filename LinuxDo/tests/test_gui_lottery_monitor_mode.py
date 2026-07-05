@@ -76,7 +76,7 @@ def test_lottery_monitor_uses_ai_max_per_run_limit():
 def test_lottery_max_per_run_ends_current_round_instead_of_stopping_session():
     source = _gui_source()
     assert "def _reset_ai_reply_round_state" in source
-    assert "manager.reply_count_this_run = 0" in source
+    assert "manager.reset_run_counter()" in source
     assert "结束当前轮次；" in source
     assert "等待一段时间后进入下一轮新帖检查。" in source
     assert "本轮回复额度已用尽，等待下一轮新帖检查..." in source

@@ -303,7 +303,11 @@ def test_source_browser_fallback_attempts_screenshot_for_xhr_403(monkeypatch, tm
             return True
 
     monkeypatch.setattr(client, "_get_browser_topic_page", lambda: FakePage())
-    monkeypatch.setattr("ai_comment_core.api_scraper.CF_DIAGNOSTIC_DIR", tmp_path)
+    monkeypatch.setitem(
+        LinuxDoAPIClient._save_browser_cf_diagnostic_screenshot.__globals__,
+        "CF_DIAGNOSTIC_DIR",
+        tmp_path,
+    )
     client._fetch_source_topics_via_browser_session(
         source,
         build_candidate_urls(source, client.base_url),

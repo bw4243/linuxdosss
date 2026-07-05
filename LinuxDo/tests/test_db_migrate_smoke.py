@@ -1,8 +1,8 @@
 """Smoke tests for DatabaseMigrator after migration pruning (F4-B).
 
 Verifies:
-  1. Clean-DB migrate succeeds with only the post-pruning migration set.
-  2. Only 005_add_reply_decision.sql remains in the migrations directory.
+  1. Clean-DB migrate succeeds with the current post-pruning migration set.
+  2. Removed site migrations (001-004) are not present or applied.
   3. Deleted site migrations (001–004) are never applied.
   4. Rollback works for the remaining migration.
   5. Empty migration directory is handled gracefully.
@@ -12,7 +12,6 @@ import os
 import sqlite3
 import sys
 import tempfile
-import types
 import unittest
 
 # -- path setup so "import ai_comment_core" resolves to the repo package -------
@@ -20,23 +19,20 @@ _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__f
 if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
 
-# Stub ai_comment_core.config (needs dotenv etc. which may not be installed).
-_config_stub = types.ModuleType("ai_comment_core.config")
-_config_stub.cfg = types.SimpleNamespace(db_path=":memory:")
-sys.modules.setdefault("ai_comment_core.config", _config_stub)
-
 from ai_comment_core.db_migrate import DatabaseMigrator  # noqa: E402
 
 # Canonical path to the migrations directory under test.
 _MIGRATIONS_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
                                "ai_comment_core", "migrations")
 
-# Migration files that must remain after pruning.
-# 005: AI reply decision columns (F4-B).
-# 006: Watch-mode storage tables (P2-1).
-EXPECTED_MIGRATIONS = {
+# Migration files that must remain after pruning and later feature additions.
+REQUIRED_MIGRATIONS = {
     "005_add_reply_decision.sql",
     "006_add_watch_tables.sql",
+}
+CURRENT_MIGRATIONS = {
+    f for f in os.listdir(_MIGRATIONS_DIR)
+    if f.endswith(".sql") and not f.endswith("_rollback.sql")
 }
 
 # Migration names that were removed in F4-B (must NOT be applied).
@@ -74,10 +70,8 @@ def _bootstrap_posts(conn: sqlite3.Connection):
 class TestMigrationDirPruned(unittest.TestCase):
     """The migrations directory should only contain post-pruning files."""
 
-    def test_only_expected_migrations_exist(self):
-        sql_files = {f for f in os.listdir(_MIGRATIONS_DIR)
-                     if f.endswith(".sql") and not f.endswith("_rollback.sql")}
-        self.assertEqual(sql_files, EXPECTED_MIGRATIONS)
+    def test_required_migrations_exist(self):
+        self.assertTrue(REQUIRED_MIGRATIONS.issubset(CURRENT_MIGRATIONS))
 
     def test_dead_migrations_not_present(self):
         all_files = set(os.listdir(_MIGRATIONS_DIR))
@@ -120,7 +114,7 @@ class TestMigratorCleanDB(unittest.TestCase):
         finally:
             conn.close()
         for name in applied:
-            self.assertIn(name, EXPECTED_MIGRATIONS)
+            self.assertIn(name, CURRENT_MIGRATIONS)
         for dead in DEAD_MIGRATIONS:
             self.assertNotIn(dead, applied)
 

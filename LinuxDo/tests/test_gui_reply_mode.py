@@ -161,6 +161,6 @@ def test_helper_supports_all_three_modes(mode: str):
     elif mode == "live":
         assert 'mode == "live"' in source
     # dry_run is the implicit else in the if/elif chain; covered by the
-    # '一次性预览 dry_run' log message in the else branch.
+    # dry-run preview log message in the else branch.
     if mode == "dry_run":
-        assert "一次性预览 dry_run" in source
+        assert "[dry_run 预览]" in source
