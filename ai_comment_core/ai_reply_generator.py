@@ -188,13 +188,14 @@ class AIReplyGenerator:
         style_analysis: Optional[ReplyStyleAnalysis] = None,
         context_topic: Optional[TopicContent] = None,
         requirements: Optional[ReplyRequirements] = None,
+        reply_policy: str = "lottery",
     ) -> None:
         trace_logger = getattr(self, "trace_logger", None)
         if trace_logger is None:
             return
 
         try:
-            template = self._resolve_prompt_template()
+            template = self._resolve_prompt_template(reply_policy=reply_policy)
         except Exception:
             template = ""
 
@@ -477,8 +478,9 @@ class AIReplyGenerator:
         style_analysis: Optional[ReplyStyleAnalysis] = None
         context_topic: Optional[TopicContent] = None
         try:
-            # Validate input
-            if not topic_content.replies:
+            # Validate input. Lottery participation keeps the legacy
+            # imitation guard; general replies can use the main post alone.
+            if reply_policy == "lottery" and not topic_content.replies:
                 self._remember_failure("no_existing_replies", "主题没有现成回复可供模仿")
                 log_skip_reason(
                     "No existing replies found",
@@ -491,10 +493,11 @@ class AIReplyGenerator:
                     failure_reason=self.last_failure_reason,
                     failure_detail=self.last_failure_detail,
                     requirements=requirements,
+                    reply_policy=reply_policy,
                 )
                 return None
 
-            if len(topic_content.replies) < cfg.ai_reply_min_existing_replies:
+            if reply_policy == "lottery" and len(topic_content.replies) < cfg.ai_reply_min_existing_replies:
                 self._remember_failure("insufficient_replies", "现有回复数不足")
                 log_skip_reason(
                     f"Insufficient replies ({len(topic_content.replies)} < {cfg.ai_reply_min_existing_replies})",
@@ -510,6 +513,7 @@ class AIReplyGenerator:
                     failure_reason=self.last_failure_reason,
                     failure_detail=self.last_failure_detail,
                     requirements=requirements,
+                    reply_policy=reply_policy,
                 )
                 return None
 
@@ -553,6 +557,7 @@ class AIReplyGenerator:
                     style_analysis=style_analysis,
                     context_topic=context_topic,
                     requirements=requirements,
+                    reply_policy=reply_policy,
                 )
                 return None
 
@@ -565,6 +570,44 @@ class AIReplyGenerator:
                 reply_policy=reply_policy,
             )
             cleaned_reply_content = reply_content.strip()
+
+            if (
+                not validated_reply
+                and reply_policy == "general"
+                and self.last_failure_reason in {
+                    "reply_too_short",
+                    "reply_too_short_after_sanitization",
+                }
+            ):
+                repair_prompt = self._build_short_reply_repair_prompt(
+                    topic_content=context_topic or topic_content,
+                    original_reply=cleaned_reply_content,
+                    min_reply_length=self._get_min_reply_length(),
+                    max_reply_length=cfg.ai_reply_max_reply_length,
+                )
+                try:
+                    repaired_reply = await self._generate_with_ai(
+                        repair_prompt,
+                        topic_content.topic_id,
+                        system_prompt=(
+                            "你是论坛回帖助手。上一条回复太短，请严格按长度要求改写，"
+                            "只输出最终文本。"
+                        ),
+                    )
+                except ReplyGenerationError as exc:
+                    self._remember_failure("reply_repair_failed", str(exc))
+                    repaired_reply = None
+
+                if repaired_reply:
+                    raw_reply_content = (
+                        f"{raw_reply_content}\n[short_reply_repair]\n{repaired_reply}"
+                    )
+                    cleaned_reply_content = repaired_reply.strip()
+                    validated_reply = self._validate_and_filter_reply(
+                        repaired_reply,
+                        topic_content.topic_id,
+                        reply_policy=reply_policy,
+                    )
 
             if validated_reply:
                 final_reply_content = validated_reply
@@ -586,6 +629,7 @@ class AIReplyGenerator:
                     style_analysis=style_analysis,
                     context_topic=context_topic,
                     requirements=requirements,
+                    reply_policy=reply_policy,
                 )
             else:
                 log.warning(f"Generated reply failed validation",
@@ -602,6 +646,7 @@ class AIReplyGenerator:
                     style_analysis=style_analysis,
                     context_topic=context_topic,
                     requirements=requirements,
+                    reply_policy=reply_policy,
                 )
 
             return validated_reply
@@ -623,6 +668,7 @@ class AIReplyGenerator:
                 style_analysis=style_analysis,
                 context_topic=context_topic,
                 requirements=requirements,
+                reply_policy=reply_policy,
             )
             # Already handled and logged
             raise
@@ -640,6 +686,7 @@ class AIReplyGenerator:
                 style_analysis=style_analysis,
                 context_topic=context_topic,
                 requirements=requirements,
+                reply_policy=reply_policy,
             )
             error = handle_ai_reply_error(
                 e, "reply_generation",
@@ -831,7 +878,7 @@ class AIReplyGenerator:
             "mentions_usage": '有使用' if style_analysis.has_mentions else '无使用',
             "language_style": style_analysis.language_style,
         }
-        template = self._resolve_prompt_template()
+        template = self._resolve_prompt_template(reply_policy=reply_policy)
         try:
             return template.format(**prompt_context)
         except (KeyError, IndexError, ValueError) as e:
@@ -843,14 +890,45 @@ class AIReplyGenerator:
             )
             return DEFAULT_AI_REPLY_PROMPT_TEMPLATE.format(**prompt_context)
 
-    def _resolve_prompt_template(self) -> str:
+    def _resolve_prompt_template(self, reply_policy: str = "lottery") -> str:
         """Return operator prompt template when valid, otherwise the safe default."""
+        if reply_policy == "general":
+            return DEFAULT_AI_REPLY_PROMPT_TEMPLATE
+
         template = getattr(cfg, "ai_reply_prompt_template", "") or ""
         if not isinstance(template, str):
             return DEFAULT_AI_REPLY_PROMPT_TEMPLATE
         if any("{" + placeholder + "}" not in template for placeholder in AI_REPLY_TEMPLATE_REQUIRED_PLACEHOLDERS):
             return DEFAULT_AI_REPLY_PROMPT_TEMPLATE
         return template
+
+    def _build_short_reply_repair_prompt(
+        self,
+        *,
+        topic_content: TopicContent,
+        original_reply: str,
+        min_reply_length: int,
+        max_reply_length: int,
+    ) -> str:
+        """Build a focused repair prompt for too-short general replies."""
+        content = (topic_content.content or "").strip()
+        if len(content) > 500:
+            content = f"{content[:500]}..."
+        target_max = min(max_reply_length, max(min_reply_length + 20, 32))
+        return (
+            "上一条回复太短，不能发布。请基于帖子内容把它改写成一条自然论坛回复。\n\n"
+            "【帖子信息】\n"
+            f"标题：{topic_content.title}\n"
+            f"正文：{content}\n\n"
+            "【上一条回复】\n"
+            f"{original_reply}\n\n"
+            "【修正要求】\n"
+            f"1. 硬性要求：不少于 {min_reply_length} 个中文字符，建议 {min_reply_length + 4}-{target_max} 个字符。\n"
+            f"2. 不要超过 {max_reply_length} 个字符。\n"
+            "3. 围绕标题或正文补充一个具体看法、提醒、用途或追问，不要只写感谢、支持、同求。\n"
+            "4. 不要出现 AI、生成、作为用户、首先、其次。\n"
+            "5. 直接输出最终回复正文，不要解释，不要加引号。"
+        )
 
     def _get_min_reply_length(self) -> int:
         """Read forum minimum reply length with backward-compatible fallback."""

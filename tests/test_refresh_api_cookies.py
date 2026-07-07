@@ -11,10 +11,10 @@ import refresh_api_cookies
 
 
 def test_once_flag_refreshes_once(monkeypatch, tmp_path: Path) -> None:
-    calls: list[tuple[Path, str]] = []
+    calls: list[tuple[Path, str, bool]] = []
 
-    def fake_refresh(profile_dir: Path, proxy: str = "") -> bool:
-        calls.append((profile_dir, proxy))
+    def fake_refresh(profile_dir: Path, proxy: str = "", *, headless: bool = False) -> bool:
+        calls.append((profile_dir, proxy, headless))
         return True
 
     profile = tmp_path / "profile"
@@ -30,7 +30,30 @@ def test_once_flag_refreshes_once(monkeypatch, tmp_path: Path) -> None:
         refresh_api_cookies.main()
 
     assert exc.value.code == 0
-    assert calls == [(profile, "")]
+    assert calls == [(profile, "", False)]  # default headless=False
+
+
+def test_once_flag_passes_headless_flag(monkeypatch, tmp_path: Path) -> None:
+    calls: list[bool] = []
+
+    def fake_refresh(*_args, headless: bool = False, **_kwargs) -> bool:
+        calls.append(headless)
+        return True
+
+    profile = tmp_path / "profile"
+    monkeypatch.setattr(refresh_api_cookies, "sync_cookies_from_cdp", lambda: False)
+    monkeypatch.setattr(refresh_api_cookies, "refresh_cookies", fake_refresh)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["refresh_api_cookies.py", "--once", "--headless", "--profile", str(profile)],
+    )
+
+    with pytest.raises(SystemExit) as exc:
+        refresh_api_cookies.main()
+
+    assert exc.value.code == 0
+    assert calls == [True]
 
 
 def test_once_flag_uses_cdp_sync_before_headless_refresh(monkeypatch) -> None:
@@ -179,6 +202,11 @@ def test_refresh_cookies_uses_browser_protocol_cookies(monkeypatch, tmp_path: Pa
     profile.mkdir()
     api_cookie_path = tmp_path / "api" / "cookies.json"
     visits: list[str] = []
+    save_calls: list[dict[str, str]] = []
+
+    def fake_save(cookies):
+        save_calls.append(cookies)
+        return True
 
     class FakePage:
         def get(self, url, **_kwargs):
@@ -198,6 +226,7 @@ def test_refresh_cookies_uses_browser_protocol_cookies(monkeypatch, tmp_path: Pa
             pass
 
     monkeypatch.setattr(refresh_api_cookies, "API_COOKIE_PATH", api_cookie_path)
+    monkeypatch.setattr(refresh_api_cookies, "save_api_cookies", fake_save)
     monkeypatch.setattr(
         "browser_factory.create_browser_page",
         lambda **_kwargs: FakePage(),
@@ -205,12 +234,26 @@ def test_refresh_cookies_uses_browser_protocol_cookies(monkeypatch, tmp_path: Pa
 
     assert refresh_api_cookies.refresh_cookies(profile) is True
     assert visits == ["https://linux.do"]
-    assert api_cookie_path.exists()
-    assert refresh_api_cookies.json.loads(api_cookie_path.read_text()) == {
-        "_t": "tok",
-        "_forum_session": "sess",
-        "cf_clearance": "cf",
-    }
+    assert save_calls == [{"_t": "tok", "_forum_session": "sess", "cf_clearance": "cf"}]
+
+    # Default headless=False
+    monkeypatch.setattr(refresh_api_cookies, "save_api_cookies", fake_save)
+    assert refresh_api_cookies.refresh_cookies(profile, headless=True) is True
+
+
+def test_refresh_cookies_refuses_when_profile_lock_is_busy(monkeypatch, tmp_path: Path) -> None:
+    profile = tmp_path / "profile"
+    profile.mkdir()
+    create_calls: list[bool] = []
+
+    monkeypatch.setattr(refresh_api_cookies, "acquire_profile_lock", lambda: None)
+    monkeypatch.setattr(
+        "browser_factory.create_browser_page",
+        lambda **_kwargs: create_calls.append(True),
+    )
+
+    assert refresh_api_cookies.refresh_cookies(profile) is False
+    assert create_calls == []
 
 
 def test_refresh_cookies_handles_challenge_through_browser_protocol(
@@ -219,6 +262,9 @@ def test_refresh_cookies_handles_challenge_through_browser_protocol(
     profile = tmp_path / "profile"
     profile.mkdir()
     api_cookie_path = tmp_path / "api" / "cookies.json"
+
+    def fake_save(cookies):
+        return True
 
     class FakePage:
         title = "Just a moment..."
@@ -252,6 +298,7 @@ def test_refresh_cookies_handles_challenge_through_browser_protocol(
 
     page = FakePage()
     monkeypatch.setattr(refresh_api_cookies, "API_COOKIE_PATH", api_cookie_path)
+    monkeypatch.setattr(refresh_api_cookies, "save_api_cookies", fake_save)
     monkeypatch.setattr(
         "browser_factory.create_browser_page",
         lambda **_kwargs: page,
@@ -259,7 +306,81 @@ def test_refresh_cookies_handles_challenge_through_browser_protocol(
 
     assert refresh_api_cookies.refresh_cookies(profile) is True
     assert page.handle_calls == 1
-    assert api_cookie_path.exists()
+
+
+def test_save_api_cookies_uses_cookie_manager(monkeypatch, tmp_path: Path) -> None:
+    """save_api_cookies writes through CookieManager so meta is updated."""
+    api_cookie_path = tmp_path / "api" / "cookies.json"
+    monkeypatch.setattr(refresh_api_cookies, "API_COOKIE_PATH", api_cookie_path)
+
+    saved: dict[str, str] = {}
+
+    class FakeCookieManager:
+        def __init__(self):
+            pass
+
+        def save_cookies(self, cookies):
+            nonlocal saved
+            saved = dict(cookies)
+
+        @property
+        def cookie_file(self):
+            return api_cookie_path
+
+    monkeypatch.setattr(
+        "ai_comment_core.cookie_manager.CookieManager", FakeCookieManager
+    )
+
+    assert refresh_api_cookies.save_api_cookies(
+        {"_t": "tok", "_forum_session": "sess", "cf_clearance": "cf"}
+    ) is True
+    assert saved == {"_t": "tok", "_forum_session": "sess", "cf_clearance": "cf"}
+
+
+def test_save_api_cookies_refuses_incomplete_set(monkeypatch, tmp_path: Path) -> None:
+    api_cookie_path = tmp_path / "api" / "cookies.json"
+    monkeypatch.setattr(refresh_api_cookies, "API_COOKIE_PATH", api_cookie_path)
+
+    class FakeCookieManager:
+        @property
+        def cookie_file(self):
+            return api_cookie_path
+
+        def save_cookies(self, _cookies):
+            raise AssertionError("incomplete cookies must not be saved")
+
+    monkeypatch.setattr(
+        "ai_comment_core.cookie_manager.CookieManager", FakeCookieManager
+    )
+
+    result = refresh_api_cookies.save_api_cookies({"_t": "tok", "_forum_session": "sess"})
+
+    assert result is False
+    assert not api_cookie_path.exists()
+
+
+def test_save_api_cookies_does_not_bypass_cookie_manager_on_failure(
+    monkeypatch, tmp_path: Path
+) -> None:
+    api_cookie_path = tmp_path / "api" / "cookies.json"
+    monkeypatch.setattr(refresh_api_cookies, "API_COOKIE_PATH", api_cookie_path)
+
+    class FailingCookieManager:
+        @property
+        def cookie_file(self):
+            return api_cookie_path
+
+        def save_cookies(self, _cookies):
+            raise RuntimeError("write failed")
+
+    monkeypatch.setattr(
+        "ai_comment_core.cookie_manager.CookieManager", FailingCookieManager
+    )
+
+    assert refresh_api_cookies.save_api_cookies(
+        {"_t": "tok", "_forum_session": "sess", "cf_clearance": "cf"}
+    ) is False
+    assert not api_cookie_path.exists()
 
 
 def test_refresh_cookies_rejects_incomplete_challenge_cookie_set(
@@ -292,4 +413,3 @@ def test_refresh_cookies_rejects_incomplete_challenge_cookie_set(
     )
 
     assert refresh_api_cookies.refresh_cookies(profile) is False
-    assert not api_cookie_path.exists()

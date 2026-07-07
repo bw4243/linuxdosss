@@ -3,12 +3,16 @@ import { usePolling } from '../hooks/usePolling';
 import { api, ApiRequestError } from '../api/client';
 import { useToast } from '../components/Toast';
 import type { SessionStatus, VerifyResult, RefreshResult } from '../types/session';
+import { useAuth } from '../auth/AuthProvider';
+import { isOperator } from '../auth/roles';
 
 export function SessionStatusPage() {
   const { showToast } = useToast();
+  const { user } = useAuth();
   const [verifyResult, setVerifyResult] = useState<VerifyResult | null>(null);
   const [verifyLoading, setVerifyLoading] = useState(false);
   const [refreshLoading, setRefreshLoading] = useState(false);
+  const canRefresh = isOperator(user?.role ?? null);
 
   const status = usePolling<SessionStatus>(
     () => api.get<SessionStatus>('/session/status'),
@@ -132,13 +136,15 @@ export function SessionStatusPage() {
             >
               {verifyLoading ? '验证中...' : '在线验证'}
             </button>
-            <button
-              className="btn btn--secondary"
-              onClick={handleRefresh}
-              disabled={refreshLoading}
-            >
-              {refreshLoading ? '刷新中...' : '刷新 Cookie'}
-            </button>
+            {canRefresh && (
+              <button
+                className="btn btn--secondary"
+                onClick={handleRefresh}
+                disabled={refreshLoading}
+              >
+                {refreshLoading ? '刷新中...' : '刷新 Cookie'}
+              </button>
+            )}
           </div>
         </div>
       </div>

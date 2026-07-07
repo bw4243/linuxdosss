@@ -79,6 +79,11 @@ class CBPage:
         if wait_time:
             time.sleep(wait_time)
 
+    def back(self, wait_time: Optional[float] = None) -> None:
+        self.page.go_back(wait_until="domcontentloaded")
+        if wait_time:
+            time.sleep(wait_time)
+
     def ele(self, selector: str, timeout: int = 10) -> Optional[CBElement]:
         try:
             locator = self.page.locator(selector).first
@@ -154,7 +159,10 @@ def create_cb_page(*, headless=False, proxy=None, user_data_dir=None,
     from cloakbrowser import launch, launch_persistent_context
 
     # Proxy normalization
-    if proxy and "://" not in proxy:
+    proxy = str(proxy or "").strip()
+    if not proxy:
+        proxy = None
+    elif "://" not in proxy:
         proxy = f"http://{proxy}"
 
     # Parse window size

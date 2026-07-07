@@ -558,31 +558,41 @@ def save_gui_review_draft(
     with _get_connection() as conn:
         try:
             conn.execute("BEGIN IMMEDIATE")
-            conn.execute(
-                """
-                INSERT INTO posts(
-                  topic_id, url, title, status, site, ai_reply_decision,
-                  ai_reply_decided_at, ai_reply_draft, ai_reply_source_category
-                )
-                VALUES (?, ?, ?, 'notified', 'linuxdo', 'drafted',
-                        CAST(strftime('%s','now') AS INTEGER), ?, ?)
-                ON CONFLICT(site, url) DO UPDATE SET
-                  topic_id=COALESCE(excluded.topic_id, posts.topic_id),
-                  title=excluded.title,
-                  status='notified',
-                  ai_reply_decision='drafted',
-                  ai_reply_decided_at=CAST(strftime('%s','now') AS INTEGER),
-                  ai_reply_draft=excluded.ai_reply_draft,
-                  ai_reply_source_category=excluded.ai_reply_source_category
-                """,
-                (clean_topic_id, normalized_url, clean_title, clean_draft, clean_category),
-            )
             row = conn.execute(
-                "SELECT id FROM posts WHERE site='linuxdo' AND url=?",
+                "SELECT id FROM posts WHERE site='linuxdo' AND url=? ORDER BY id DESC LIMIT 1",
                 (normalized_url,),
             ).fetchone()
+            if row is not None:
+                post_id = int(row["id"])
+                conn.execute(
+                    """
+                    UPDATE posts SET
+                      topic_id=COALESCE(?, topic_id),
+                      title=?,
+                      status='notified',
+                      ai_reply_decision='drafted',
+                      ai_reply_decided_at=CAST(strftime('%s','now') AS INTEGER),
+                      ai_reply_draft=?,
+                      ai_reply_source_category=?
+                    WHERE id=?
+                    """,
+                    (clean_topic_id, clean_title, clean_draft, clean_category, post_id),
+                )
+            else:
+                cur = conn.execute(
+                    """
+                    INSERT INTO posts(
+                      topic_id, url, title, status, site, ai_reply_decision,
+                      ai_reply_decided_at, ai_reply_draft, ai_reply_source_category
+                    )
+                    VALUES (?, ?, ?, 'notified', 'linuxdo', 'drafted',
+                            CAST(strftime('%s','now') AS INTEGER), ?, ?)
+                    """,
+                    (clean_topic_id, normalized_url, clean_title, clean_draft, clean_category),
+                )
+                post_id = int(cur.lastrowid)
             conn.commit()
-            return int(row["id"]) if row is not None else None
+            return post_id
         except sqlite3.DatabaseError as e:
             conn.rollback()
             log.exception(f"Failed to save GUI review draft: {e}")

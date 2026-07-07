@@ -646,8 +646,10 @@ class AIReplyManager:
             True if we should reply, False otherwise
         """
         self._remember_review("", "")
-        # Check if topic has minimum required replies using TopicContentFetcher
-        if not self.topic_content_fetcher.has_enough_replies(len(topic_content.replies)):
+        # Lottery replies still need existing replies to imitate the legacy
+        # participation style. General replies can be drafted from the topic
+        # body alone, which is important for fresh posts.
+        if reply_policy == "lottery" and not self.topic_content_fetcher.has_enough_replies(len(topic_content.replies)):
             reason = f"insufficient_replies ({len(topic_content.replies)} < {cfg.ai_reply_min_existing_replies})"
             self._remember_review("insufficient_replies", reason)
             log_skip_reason(

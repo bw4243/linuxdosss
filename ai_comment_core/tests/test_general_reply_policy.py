@@ -27,15 +27,15 @@ def _clean_env(**overrides: str) -> Iterator[None]:
         reset_settings_cache()
 
 
-def _topic(title: str = "普通技术讨论") -> TopicContent:
+def _topic(title: str = "普通技术讨论", *, reply_total: int = 5) -> TopicContent:
     return TopicContent(
         topic_id=123,
         title=title,
         content="这里讨论一个实际问题的处理方式。",
-        reply_count=5,
+        reply_count=reply_total,
         replies=[
             Reply(user_id=i, username=f"user{i}", content=f"有用回复 {i}", created_at="2026-01-01")
-            for i in range(5)
+            for i in range(reply_total)
         ],
     )
 
@@ -85,6 +85,43 @@ def test_general_policy_allows_non_lottery_topic_even_when_validation_not_lotter
     assert reason == ""
     assert draft == "这点确实值得讨论。"
     manager.ai_reply_generator.generate_reply.assert_awaited_once()
+
+
+def test_general_policy_allows_topics_with_few_or_no_existing_replies():
+    manager = _manager(lottery_match=False)
+    manager.topic_content_fetcher.has_enough_replies.return_value = False
+
+    with _clean_env(AI_API_KEY="sk-test-key-1234567890", AI_REPLY_VALIDATE_CONTENT="false"):
+        skipped, reason, draft = asyncio.run(
+            manager.generate_reply_for_content(
+                _topic("普通新帖讨论", reply_total=0),
+                reply_policy="general",
+            )
+        )
+
+    assert skipped is False
+    assert reason == ""
+    assert draft == "这点确实值得讨论。"
+    manager.ai_reply_generator.generate_reply.assert_awaited_once()
+
+
+def test_lottery_policy_keeps_min_existing_replies_gate():
+    manager = _manager(lottery_match=True)
+    manager.topic_content_fetcher.has_enough_replies.return_value = False
+
+    with _clean_env(AI_API_KEY="sk-test-key-1234567890", AI_REPLY_VALIDATE_CONTENT="false"):
+        skipped, reason, draft = asyncio.run(
+            manager.generate_reply_for_content(
+                _topic("抽奖送福利", reply_total=0),
+                reply_policy="lottery",
+            )
+        )
+
+    assert skipped is True
+    assert reason == "content_filtered"
+    assert draft is None
+    assert manager.last_review_reason == "insufficient_replies"
+    manager.ai_reply_generator.generate_reply.assert_not_awaited()
 
 
 def test_general_policy_skips_lottery_topic_before_generation():

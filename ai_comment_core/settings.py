@@ -25,10 +25,10 @@ AI_REPLY_SUPPORTED_PLACEHOLDERS = AI_REPLY_TEMPLATE_SUPPORTED_PLACEHOLDERS
 
 ReplyMode = Literal["off", "dry_run", "live"]
 LotteryRunMode = Literal["endless", "topics", "time"]
-LotteryReplyMode = Literal["dry_run", "live"]
+LotteryReplyMode = Literal["dry_run", "review", "live"]
 _VALID_MODES = {"off", "dry_run", "live"}
 _VALID_LOTTERY_RUN_MODES = {"endless", "topics", "time"}
-_VALID_LOTTERY_REPLY_MODES = {"dry_run", "live"}
+_VALID_LOTTERY_REPLY_MODES = {"dry_run", "review", "live"}
 
 
 def _resolve_ai_reply_mode(cfg: Config) -> ReplyMode:
@@ -328,7 +328,7 @@ class AppSettings:
 def _default_lottery_settings(cfg: Config) -> LotterySettings:
     resolved_mode = _resolve_ai_reply_mode(cfg)
     reply_mode: LotteryReplyMode = "live" if resolved_mode == "live" else "dry_run"
-    proxy = (cfg.proxy_server or "127.0.0.1:7897").strip() or "127.0.0.1:7897"
+    proxy = (cfg.proxy_server or "").strip()
     return LotterySettings(
         run_mode="endless",
         topics=20,
@@ -368,6 +368,11 @@ def build_lottery_settings_from_mapping(
     has_categories = "categories" in payload
     categories = _split_csv(payload.get("categories", base.categories))
     state_dir = str(state.get("dir", base.state_dir) or base.state_dir).strip() or base.state_dir
+    proxy = (
+        str(network.get("proxy") or "").strip()
+        if "proxy" in network
+        else base.proxy
+    )
 
     return LotterySettings(
         run_mode=_coerce_choice(run.get("mode"), base.run_mode, _VALID_LOTTERY_RUN_MODES),  # type: ignore[arg-type]
@@ -395,7 +400,7 @@ def build_lottery_settings_from_mapping(
         wait_enabled=_coerce_bool(wait.get("enabled"), base.wait_enabled),
         wait_min_seconds=wait_min,
         wait_max_seconds=wait_max,
-        proxy=str(network.get("proxy", base.proxy) or base.proxy).strip() or base.proxy,
+        proxy=proxy,
         categories=categories if has_categories else base.categories,
         state_dir=state_dir,
     )

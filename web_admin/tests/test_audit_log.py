@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 
+import jwt
 import pytest
 from fastapi.testclient import TestClient
 
@@ -115,6 +116,38 @@ class TestAuditMiddleware:
         rid = resp.headers["X-Request-ID"]
         rows = _audit_rows(client, admin_token, target_kind="setting")
         assert any(r["request_id"] == rid for r in rows)
+
+    def test_rejected_forged_token_does_not_spoof_audit_identity(self, client, admin_token):
+        forged = jwt.encode(
+            {"sub": "admin", "role": "admin"},
+            "wrong-secret",
+            algorithm="HS256",
+        )
+
+        resp = client.put(
+            "/admin/settings/WATCH_DEDUP_COOLDOWN_HOURS",
+            headers=_auth(forged),
+            json={"value": 12.0},
+        )
+
+        assert resp.status_code == 401
+        rows = _audit_rows(client, admin_token, target_kind="setting")
+        latest = next(r for r in rows if r["status_code"] == 401)
+        assert latest["user"] is None
+        assert latest["role"] is None
+
+    def test_empty_bearer_token_is_rejected_without_500(self, client, admin_token):
+        resp = client.put(
+            "/admin/settings/WATCH_DEDUP_COOLDOWN_HOURS",
+            headers={"Authorization": "Bearer "},
+            json={"value": 12.0},
+        )
+
+        assert resp.status_code == 401
+        rows = _audit_rows(client, admin_token, target_kind="setting")
+        latest = next(r for r in rows if r["status_code"] == 401)
+        assert latest["user"] is None
+        assert latest["role"] is None
 
 
 class TestAuditLogQuery:

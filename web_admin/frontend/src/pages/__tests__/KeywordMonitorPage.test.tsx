@@ -4,8 +4,10 @@ import userEvent from '@testing-library/user-event';
 import { KeywordMonitorPage } from '../KeywordMonitorPage';
 import { api, ApiRequestError } from '../../api/client';
 
+let currentRole = 'operator';
+
 vi.mock('../../auth/AuthProvider', () => ({
-  useAuth: () => ({ user: { username: 'viewer', role: 'viewer' }, loading: false }),
+  useAuth: () => ({ user: { username: currentRole, role: currentRole }, loading: false }),
 }));
 
 const showToast = vi.fn();
@@ -40,6 +42,7 @@ function deferred<T = unknown>() {
 
 describe('KeywordMonitorPage', () => {
   beforeEach(() => {
+    currentRole = 'operator';
     vi.resetAllMocks();
     showToast.mockReset();
     vi.mocked(api.post).mockResolvedValue({});
@@ -114,6 +117,16 @@ describe('KeywordMonitorPage', () => {
     expect(screen.getAllByText('1 条').length).toBeGreaterThan(0);
     expect(screen.getAllByText('待反馈命中').length).toBeGreaterThan(0);
     expect(screen.getAllByText('疑似漏报').length).toBeGreaterThan(0);
+  });
+
+  it('does not expose feedback write actions to viewers', async () => {
+    currentRole = 'viewer';
+
+    renderPage();
+
+    expect(await screen.findByText('有效反馈')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '标为有效' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '标为误报' })).not.toBeInTheDocument();
   });
 
   it('applies keyword feedback filters through query parameters', async () => {

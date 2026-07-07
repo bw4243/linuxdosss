@@ -11,11 +11,10 @@ which combined with ``method + path + status_code`` is enough to
 reconstruct what the operator did. PRD §5 explicitly approves this
 precision / performance trade-off.
 
-User identity is extracted from the JWT bearer header without
-re-validating the signature — the underlying request still goes
-through ``get_current_user`` for real auth; we just need the
-username for audit attribution. If JWT decode fails or the header
-is missing, ``user / role`` stay null.
+User identity is extracted from a signature-validated JWT bearer
+header. The underlying request still goes through ``get_current_user``
+for real auth; audit attribution must not trust unsigned token claims.
+If JWT decode fails or the header is missing, ``user / role`` stay null.
 """
 
 from __future__ import annotations
@@ -30,6 +29,7 @@ from fastapi import Request, Response
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.types import ASGIApp
 
+from ..auth.tokens import decode_token
 from ..services.audit_log import AuditLog, AuditLogQueue
 
 logger = logging.getLogger(__name__)
@@ -94,7 +94,7 @@ class AuditMiddleware(BaseHTTPMiddleware):
 
         request._receive = _replay  # type: ignore[attr-defined]
 
-        # User / role from JWT (best-effort decode; do NOT re-validate).
+        # User / role from JWT (best-effort attribution, signature-validated).
         user, role = self._extract_identity(request, body, request.headers.get("content-type", ""))
 
         response = await call_next(request)
@@ -158,19 +158,20 @@ class AuditMiddleware(BaseHTTPMiddleware):
                 except Exception:  # noqa: BLE001
                     return None, None
             return None, None
-        token = auth.split(None, 1)[1].strip()
-        try:
-            import jwt
-            # Decode without verifying — purely for attribution.
-            payload = jwt.decode(token, options={"verify_signature": False})
-            user = payload.get("sub")
-            role = payload.get("role")
-            return (
-                str(user) if user is not None else None,
-                str(role) if role is not None else None,
-            )
-        except Exception:  # noqa: BLE001
+        parts = auth.split(None, 1)
+        if len(parts) < 2 or not parts[1].strip():
             return None, None
+        token = parts[1].strip()
+        config = request.app.state.config
+        payload = decode_token(token, config.secret_key)
+        if payload is None:
+            return None, None
+        user = payload.get("sub")
+        role = payload.get("role")
+        return (
+            str(user) if user is not None else None,
+            str(role) if role is not None else None,
+        )
 
     @staticmethod
     def _mask_payload_dict(payload: dict, path: str) -> dict:

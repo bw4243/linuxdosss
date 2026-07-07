@@ -13,6 +13,7 @@ from web_admin.auth.models import Role
 from web_admin.auth.service import create_user
 from web_admin.auth.tokens import decode_message_stream_token
 from web_admin.config import WebAdminConfig
+from web_admin.routers.messages import _authenticate_sse
 from web_admin.services.messages import InAppMessageService, SSEBroadcaster
 from web_admin.services.push_log import PushLog
 from content_watch.notifier import NotifyPayload
@@ -196,3 +197,35 @@ def test_stream_token_is_short_lived_and_access_token_query_is_rejected(client):
     # EventSource URLs must not carry the normal access token.
     rejected = client.get(f"/me/messages/stream?token={access_token}")
     assert rejected.status_code == 401
+
+
+def test_message_stream_rejects_revoked_authorization_token(client):
+    access_token = _login(client, "admin", "admin123")
+
+    revoked = client.post(
+        "/auth/sessions/revoke-all",
+        headers=_auth(access_token),
+    )
+    assert revoked.status_code == 200
+    assert client.get("/auth/me", headers=_auth(access_token)).status_code == 401
+
+    request = _make_sse_request(client, access_token)
+    assert _authenticate_sse(request) is None
+
+
+def _make_sse_request(client: TestClient, access_token: str):
+    from starlette.requests import Request
+
+    return Request(
+        {
+            "type": "http",
+            "method": "GET",
+            "path": "/me/messages/stream",
+            "headers": [(b"authorization", f"Bearer {access_token}".encode("ascii"))],
+            "query_string": b"",
+            "app": client.app,
+            "server": ("testserver", 80),
+            "scheme": "http",
+            "client": ("testclient", 50000),
+        }
+    )

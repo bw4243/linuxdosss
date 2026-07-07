@@ -19,6 +19,7 @@ from ..auth.models import Role
 router = APIRouter(prefix="/session", tags=["session"])
 
 _read_dep = require_role(Role.viewer, Role.operator, Role.admin)
+_write_dep = require_role(Role.operator, Role.admin)
 
 # Project root (two levels up from this file)
 _PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
@@ -155,7 +156,7 @@ _REFRESH_SCRIPT = _PROJECT_ROOT / "refresh_api_cookies.py"
 
 
 @router.post("/refresh", response_model=RefreshResult)
-def session_refresh(user=Depends(_read_dep)) -> RefreshResult:
+def session_refresh(user=Depends(_write_dep)) -> RefreshResult:
     """Run the cookie refresh script and return the result.
 
     Validates that the script path is within the project root to prevent

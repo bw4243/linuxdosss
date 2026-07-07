@@ -14,12 +14,11 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 
-from ..auth.dependencies import get_current_user
+from ..auth.dependencies import get_current_user, resolve_user_from_access_token
 from ..auth.models import User
 from ..auth.tokens import (
     create_message_stream_token,
     decode_message_stream_token,
-    decode_token,
 )
 
 logger = logging.getLogger(__name__)
@@ -105,9 +104,9 @@ def _authenticate_sse(request: Request) -> Optional[str]:
     auth_header = request.headers.get("authorization", "")
     if auth_header.startswith("Bearer "):
         token = auth_header[7:]
-        payload = decode_token(token, secret)
-        if payload:
-            return payload["sub"]
+        user, _detail = resolve_user_from_access_token(request, token)
+        if user:
+            return user.username
 
     # Try query param
     token = request.query_params.get("token")
@@ -119,9 +118,9 @@ def _authenticate_sse(request: Request) -> Optional[str]:
     # Try cookie
     token = request.cookies.get("access_token")
     if token:
-        payload = decode_token(token, secret)
-        if payload:
-            return payload["sub"]
+        user, _detail = resolve_user_from_access_token(request, token)
+        if user:
+            return user.username
 
     return None
 

@@ -20,6 +20,7 @@ import queue
 import webbrowser
 from datetime import datetime, date
 from pathlib import Path
+from types import SimpleNamespace
 from urllib.parse import urlparse
 
 import linux_do_gui_runtime as _runtime_helpers
@@ -172,6 +173,7 @@ _list_drafts = None
 _list_review_drafts = None
 _has_pending_review_draft = None
 _save_gui_review_draft = None
+_mark_draft_published = None
 _verify_ai_reply_schema = None
 _init_storage_db = None
 _DatabaseMigrator = None
@@ -200,6 +202,7 @@ try:
         has_pending_review_draft as _has_pending_review_draft,
         list_drafts as _list_drafts,
         list_review_drafts as _list_review_drafts,
+        mark_draft_published as _mark_draft_published,
         save_gui_review_draft as _save_gui_review_draft,
         verify_schema as _verify_ai_reply_schema,
     )
@@ -215,6 +218,51 @@ try:
     from ai_comment_core.browser_lock import BrowserLock as _BrowserLock
 except Exception:  # pragma: no cover — defensive; module has no third-party deps
     _BrowserLock = None  # type: ignore[assignment]
+
+
+_DRAFT_STORAGE_REQUIRED_COLUMNS = (
+    "ai_reply_decision",
+    "ai_reply_decided_at",
+    "ai_reply_draft",
+    "ai_reply_source_category",
+)
+
+
+def _ensure_ai_draft_storage_ready():
+    """Ensure review-draft storage exists before saving or listing drafts."""
+    if _verify_ai_reply_schema is None:
+        return True, ""
+
+    try:
+        probe = _verify_ai_reply_schema(_DRAFT_STORAGE_REQUIRED_COLUMNS)
+    except Exception as e:
+        return False, f"草稿存储检查失败: {e}"
+
+    if probe.ok:
+        return True, ""
+
+    if _init_storage_db is not None:
+        try:
+            _init_storage_db()
+        except Exception as e:
+            return False, f"初始化数据库失败: {e}"
+
+    if _DatabaseMigrator is not None:
+        try:
+            _DatabaseMigrator().migrate()
+        except Exception as e:
+            return False, f"数据库迁移失败: {e}"
+
+    try:
+        probe = _verify_ai_reply_schema(_DRAFT_STORAGE_REQUIRED_COLUMNS)
+    except Exception as e:
+        return False, f"草稿存储复检失败: {e}"
+
+    if probe.ok:
+        return True, ""
+
+    return False, probe.error or "草稿存储未初始化"
+
 
 # Merged auto-comment: safe import of full AI reply logic from prior project (LinuxDo/ai_reply_manager)
 try:
@@ -245,6 +293,51 @@ from tkinter import ttk, scrolledtext, messagebox
 
 # 版本信息
 VERSION = "8.5.0"
+GUI_DEFAULT_WIDTH = 700
+GUI_DEFAULT_HEIGHT = 950
+GUI_MIN_WIDTH = 650
+GUI_MIN_HEIGHT = 560
+GUI_SCREEN_MARGIN = 48
+
+
+def _fit_gui_window_to_screen(
+    desired_width,
+    desired_height,
+    screen_width,
+    screen_height,
+):
+    """Return GUI dimensions that fit on the current display."""
+
+    def fit_dimension(desired, minimum, screen_size):
+        try:
+            desired = int(desired)
+        except (TypeError, ValueError):
+            desired = minimum
+        try:
+            screen_size = int(screen_size)
+        except (TypeError, ValueError):
+            screen_size = 0
+
+        if screen_size > 0:
+            if screen_size > GUI_SCREEN_MARGIN:
+                limit = screen_size - GUI_SCREEN_MARGIN
+            else:
+                limit = screen_size
+        else:
+            limit = max(desired, minimum)
+
+        size = min(max(desired, minimum), max(1, limit))
+        min_size = min(minimum, size)
+        return size, min_size
+
+    width, min_width = fit_dimension(desired_width, GUI_MIN_WIDTH, screen_width)
+    height, min_height = fit_dimension(desired_height, GUI_MIN_HEIGHT, screen_height)
+    return SimpleNamespace(
+        width=width,
+        height=height,
+        min_width=min_width,
+        min_height=min_height,
+    )
 
 # 跨平台字体配置
 import platform
@@ -345,7 +438,7 @@ CATS = [
 ]
 
 CFG = {
-    "proxy": "127.0.0.1:7897",
+    "proxy": "",
     "base": "https://linux.do",
     "connect": "https://connect.linux.do",
     "headless": False,
@@ -603,6 +696,9 @@ class Bot:
         entry["last_reply_at_ts"] = now_ts
         s.ai_topic_history[key] = entry
         s._save_ai_topic_history()
+
+    def _ensure_draft_storage_ready(s):
+        return _ensure_ai_draft_storage_ready()
 
     def _is_lottery_monitor_mode(s):
         """抽奖 AI 的 endless 语义：不刷旧帖，只持续检查新帖。"""
@@ -2892,9 +2988,7 @@ class Bot:
 
     def _run_ai_coro(s, coro, timeout=30):
         """在常驻 loop 上运行协程，统一加超时，避免 AI 请求挂起阻塞 worker 线程。"""
-        if s._ai_loop is None or s._ai_loop.is_closed():
-            s._ai_loop = asyncio.new_event_loop()
-        return s._ai_loop.run_until_complete(asyncio.wait_for(coro, timeout=timeout))
+        return _runtime_helpers.run_coroutine_blocking(coro, timeout=timeout)
 
     def acquired_browser(s, owner, *, timeout=120.0):
         """Context manager wrapper for s._browser_lock.acquired_by.
@@ -3137,6 +3231,10 @@ class Bot:
         if _save_gui_review_draft is None:
             s.lg("AI 草稿存储不可用，已跳过保存；不会自动发布")
             return False
+        ok, message = s._ensure_draft_storage_ready()
+        if not ok:
+            s.lg(f"[review] 草稿存储未就绪: {message}；已跳过发布")
+            return False
         topic_id = s._extract_topic_id(topic)
         normalized_url = s._normalize_topic_url(topic.get("url", ""))
         if _has_pending_review_draft is not None and _has_pending_review_draft(
@@ -3153,7 +3251,9 @@ class Bot:
             draft=reply_content,
         )
         if post_id is None:
-            s.lg("[review] 保存待审草稿失败，已跳过发布")
+            ok, message = s._ensure_draft_storage_ready()
+            detail = f": {message}" if not ok and message else ""
+            s.lg(f"[review] 保存待审草稿失败{detail}，已跳过发布")
             return False
         s.lg(f"[review] 已保存待审草稿 post_id={post_id}: {topic.get('title', '')}")
         s._remember_ai_topic(topic, reply_status="review_drafted")
@@ -3700,9 +3800,18 @@ class Bot:
 class GUI:
     def __init__(s):
         s.rt = tk.Tk()
+        s._ui_main_thread_id = threading.get_ident()
+        s._ui_queue = queue.Queue()
+        s._ui_queue_poll_job = None
         s.rt.title(f"Linux.do 刷帖助手 v{VERSION}")
-        s.rt.geometry("700x950")
-        s.rt.minsize(650, 850)  # 设置最小窗口大小
+        window_size = _fit_gui_window_to_screen(
+            GUI_DEFAULT_WIDTH,
+            GUI_DEFAULT_HEIGHT,
+            s.rt.winfo_screenwidth(),
+            s.rt.winfo_screenheight(),
+        )
+        s.rt.geometry(f"{window_size.width}x{window_size.height}")
+        s.rt.minsize(window_size.min_width, window_size.min_height)
         s.rt.configure(bg="#1a1a2e")
 
         # 设置窗口图标
@@ -3752,6 +3861,28 @@ class GUI:
 
         # 窗口关闭时的处理
         s.rt.protocol("WM_DELETE_WINDOW", s._on_close_window)
+        s._ui_queue_poll_job = s.rt.after(100, s._drain_ui_queue)
+
+    def _post_ui(s, func, *args, **kwargs):
+        if threading.get_ident() == getattr(s, "_ui_main_thread_id", None):
+            return func(*args, **kwargs)
+        s._ui_queue.put((func, args, kwargs))
+        return None
+
+    def _drain_ui_queue(s):
+        while True:
+            try:
+                func, args, kwargs = s._ui_queue.get_nowait()
+            except queue.Empty:
+                break
+            try:
+                func(*args, **kwargs)
+            except Exception:
+                logging.getLogger(__name__).exception("GUI callback failed")
+        try:
+            s._ui_queue_poll_job = s.rt.after(100, s._drain_ui_queue)
+        except Exception:
+            s._ui_queue_poll_job = None
 
     def _settings_section(s, section_name):
         """读取 GUI 本地偏好配置的某个分区。"""
@@ -3835,7 +3966,7 @@ class GUI:
                 "include_existing": bool(s.cfg.get("lottery_monitor_include_existing", True)),
                 "wait": {"enabled": True, "min_seconds": 3.0, "max_seconds": 8.0},
             },
-            "network": {"proxy": str(s.cfg.get("proxy", CFG["proxy"]))},
+            "network": {"proxy": str(s.cfg.get("proxy", ""))},
             "categories": ["/c/welfare/36"],
             "state": {"dir": str(s.cfg.get("lottery_state_dir", "dev_data"))},
         }
@@ -3900,7 +4031,7 @@ class GUI:
                 },
             },
             "network": {
-                "proxy": str(section.get("proxy", s.cfg.get("proxy", CFG["proxy"])))
+                "proxy": str(section.get("proxy", s.cfg.get("proxy", "")))
             },
             "categories": selected_paths,
             "state": {"dir": str(s.cfg.get("lottery_state_dir", "dev_data"))},
@@ -3945,7 +4076,7 @@ class GUI:
             "run_mode": str(run.get("mode", "endless") or "endless"),
             "topics": str(run.get("topics", 20)),
             "time_minutes": str(run.get("time_minutes", 30)),
-            "proxy": str(network.get("proxy", CFG["proxy"]) or CFG["proxy"]),
+            "proxy": str(network.get("proxy", "")) if "proxy" in network else str(CFG["proxy"]),
             "enable_wait": s._coerce_bool(wait.get("enabled", True), True),
             "wait_range": _format_wait_range_label(
                 wait.get("min_seconds", 3),
@@ -4199,9 +4330,14 @@ class GUI:
         match = re.match(r"^(\d+)x(\d+)", geometry)
         if match:
             try:
-                width = max(int(match.group(1)), 650)
-                height = max(int(match.group(2)), 850)
-                s.rt.geometry(f"{width}x{height}")
+                window_size = _fit_gui_window_to_screen(
+                    int(match.group(1)),
+                    int(match.group(2)),
+                    s.rt.winfo_screenwidth(),
+                    s.rt.winfo_screenheight(),
+                )
+                s.rt.minsize(window_size.min_width, window_size.min_height)
+                s.rt.geometry(f"{window_size.width}x{window_size.height}")
                 s._center_window()
             except Exception:
                 pass
@@ -4321,7 +4457,7 @@ class GUI:
 
     def _show_window(s, icon=None, item=None):
         """显示窗口"""
-        s.rt.after(0, s._do_show_window)
+        s._post_ui(s._do_show_window)
 
     def _do_show_window(s):
         """在主线程中显示窗口"""
@@ -4331,17 +4467,17 @@ class GUI:
 
     def _tray_start(s, icon=None, item=None):
         """从托盘启动"""
-        s.rt.after(0, s._start)
+        s._post_ui(s._start)
 
     def _tray_stop(s, icon=None, item=None):
         """从托盘停止"""
-        s.rt.after(0, s._stop)
+        s._post_ui(s._stop)
 
     def _tray_quit(s, icon=None, item=None):
         """从托盘退出"""
         if s.tray_icon:
             s.tray_icon.stop()
-        s.rt.after(0, s._close)
+        s._post_ui(s._close)
 
     def _on_close_window(s):
         """窗口关闭按钮处理 - 最小化到托盘"""
@@ -4358,8 +4494,8 @@ class GUI:
         h = s.rt.winfo_height()
         sw = s.rt.winfo_screenwidth()
         sh = s.rt.winfo_screenheight()
-        x = (sw - w) // 2
-        y = (sh - h) // 2
+        x = max((sw - w) // 2, 0)
+        y = max((sh - h) // 2, 0)
         s.rt.geometry(f"{w}x{h}+{x}+{y}")
 
     def _start_drag(s, event):
@@ -4409,6 +4545,12 @@ class GUI:
         # the next process invocation on Windows file locks.
         s._close_watch_service()
         s._close_watch_store()
+        if getattr(s, "_ui_queue_poll_job", None) is not None:
+            try:
+                s.rt.after_cancel(s._ui_queue_poll_job)
+            except Exception:
+                pass
+            s._ui_queue_poll_job = None
         s.rt.destroy()
 
     def _ui(s):
@@ -5477,45 +5619,7 @@ class GUI:
 
     def _ensure_draft_storage_ready(s):
         """确保草稿页依赖的 posts 表与 AI reply 列已就绪。"""
-        if _verify_ai_reply_schema is None:
-            return True, ""
-
-        required_columns = (
-            "ai_reply_decision",
-            "ai_reply_decided_at",
-            "ai_reply_draft",
-            "ai_reply_source_category",
-        )
-
-        try:
-            probe = _verify_ai_reply_schema(required_columns)
-        except Exception as e:
-            return False, f"草稿存储检查失败: {e}"
-
-        if probe.ok:
-            return True, ""
-
-        if _init_storage_db is not None:
-            try:
-                _init_storage_db()
-            except Exception as e:
-                return False, f"初始化数据库失败: {e}"
-
-        if _DatabaseMigrator is not None:
-            try:
-                _DatabaseMigrator().migrate()
-            except Exception as e:
-                return False, f"数据库迁移失败: {e}"
-
-        try:
-            probe = _verify_ai_reply_schema(required_columns)
-        except Exception as e:
-            return False, f"草稿存储复检失败: {e}"
-
-        if probe.ok:
-            return True, ""
-
-        return False, probe.error or "草稿存储未初始化"
+        return _ensure_ai_draft_storage_ready()
 
     def _draft_refresh(s):
         """Reload the draft list via the ``ai_reply_storage`` facade.
@@ -5609,23 +5713,107 @@ class GUI:
             return None
         return s._preview_manager
 
+    def _draft_log(s, msg):
+        """Log draft publishing messages without depending on a run tab log binding."""
+        logging.getLogger(__name__).info("[draft] %s", msg)
+
+        def update():
+            try:
+                s._draft_status.set(str(msg))
+            except Exception:
+                pass
+
+        s._post_ui(update)
+
     def _draft_publish(s):
         row = s._selected_draft_row()
         if row is None:
             return
-        post_id, topic_id, _url, _source_category, _title, draft, _ts = row
+        post_id, topic_id, url, _source_category, title, draft, _ts = row
         if topic_id is None:
             messagebox.showerror("发布失败", "该草稿缺少 topic_id，无法发布")
             return
-        mgr = s._get_preview_manager()
-        if mgr is None:
+        if _mark_draft_published is None:
+            messagebox.showerror("发布失败", "草稿状态更新模块不可用")
             return
+        try:
+            proxy_value = s._sanitize_configured_proxy(
+                s.ai_proxy_var.get(),
+                var_attr_name="ai_proxy_var",
+            )
+            s.cfg["proxy"] = proxy_value
+            s._flush_gui_settings()
+        except Exception:
+            proxy_value = str(s.cfg.get("proxy", ""))
+
         s._draft_set_actions_enabled(False)
-        s._draft_status.set(f"正在发布 topic {topic_id}...")
-        s._run_draft_async(
-            mgr.publish_draft(post_id, topic_id, draft),
+        s._draft_status.set(f"正在用浏览器发布 topic {topic_id}...")
+        s._run_draft_action(
+            lambda: s._publish_draft_via_browser(
+                post_id=post_id,
+                topic_id=topic_id,
+                url=url,
+                title=title,
+                draft=draft,
+                proxy=proxy_value,
+            ),
             on_result=lambda r: s._on_publish_result(post_id, r),
         )
+
+    def _publish_draft_via_browser(s, *, post_id, topic_id, url, title, draft, proxy):
+        """Publish an approved draft through the browser session.
+
+        Manual approval should reuse the same browser composer path as GUI live
+        replies. The API publisher is more likely to fail on CSRF/Cloudflare.
+        """
+        if not draft or not str(draft).strip():
+            return SimpleNamespace(outcome="failed", reason="empty_draft", error="草稿内容为空")
+
+        bot_cfg = s.cfg.copy()
+        bot_cfg["proxy"] = proxy
+        bot = Bot(
+            bot_cfg,
+            [],
+            s._draft_log,
+            mode="topics",
+            target_value=1,
+            enable_like=False,
+            enable_reply=False,
+            enable_wait=True,
+            browse_mode="quick",
+            ai_mode_override=None,
+        )
+
+        try:
+            if not bot.start():
+                return SimpleNamespace(outcome="failed", reason="browser_start_failed", error="浏览器启动失败")
+            if not bot.check_login(wait_for_login=True, max_wait=120, check_interval=5):
+                return SimpleNamespace(outcome="failed", reason="login_failed", error="登录检查失败或超时")
+
+            target_url = bot._normalize_topic_url(url) or f"{bot.cfg['base']}/t/{topic_id}"
+            bot.lg(f"[review] 打开待发布草稿: {title}")
+            if not bot._safe_get(
+                target_url,
+                reason="待审草稿帖子加载",
+                retries=2,
+                strict_challenge_check=True,
+            ):
+                return SimpleNamespace(outcome="failed", reason="topic_load_failed", error=target_url)
+
+            if not bot.do_reply(str(draft).strip()):
+                return SimpleNamespace(outcome="failed", reason="browser_publish_failed", error="浏览器页面提交失败")
+
+            if not _mark_draft_published(post_id, str(draft).strip()):
+                return SimpleNamespace(outcome="failed", reason="mark_published_failed", error="回复已提交，但数据库状态更新失败")
+
+            return SimpleNamespace(outcome="published", reason="", draft=str(draft).strip())
+        except Exception as e:
+            return SimpleNamespace(outcome="failed", reason="publish_exception", error=f"{type(e).__name__}: {e}")
+        finally:
+            try:
+                bot.close()
+            except Exception as e:
+                logging.getLogger(__name__).exception("Failed to close draft publish browser: %s", e)
 
     def _draft_discard(s):
         row = s._selected_draft_row()
@@ -5677,6 +5865,17 @@ class GUI:
 
         threading.Thread(target=target, daemon=True).start()
 
+    def _run_draft_action(s, action, on_result):
+        """Run a blocking draft action in a worker and return through the queue."""
+        def target():
+            try:
+                result = action()
+                s._draft_result_queue.put(("ok", on_result, result))
+            except Exception as e:
+                s._draft_result_queue.put(("err", on_result, e))
+
+        threading.Thread(target=target, daemon=True).start()
+
     def _drain_draft_result_queue(s):
         """Poll the result queue from UI thread (via tk.after)."""
         try:
@@ -5701,6 +5900,12 @@ class GUI:
         else:
             reason = getattr(result, "reason", "unknown")
             err = getattr(result, "error", "") or ""
+            logging.getLogger(__name__).error(
+                "Draft publish failed: post_id=%s reason=%s error=%s",
+                post_id,
+                reason,
+                err,
+            )
             messagebox.showerror("发布失败", f"原因: {reason}\n{err}")
             s._draft_status.set(f"发布失败: {reason}")
             s._draft_set_actions_enabled(True)
@@ -5769,7 +5974,7 @@ class GUI:
                     # 结束时更新，显示实际变化
                     s._update_final_progress(requirements)
 
-        s.rt.after(0, update)
+        s._post_ui(update)
 
     def _update_final_progress(s, new_requirements):
         """结束时更新进度面板，显示实际变化"""
@@ -5915,7 +6120,7 @@ class GUI:
             # 更新托盘状态（实时显示统计）
             s._update_tray_status("运行中", stats)
 
-        s.rt.after(0, update)
+        s._post_ui(update)
 
     def _update_countdown(s, text):
         """更新倒计时显示"""
@@ -5923,7 +6128,7 @@ class GUI:
         def update():
             s.countdown_var.set(text)
 
-        s.rt.after(0, update)
+        s._post_ui(update)
 
     def _lg(s, msg):
         def log():
@@ -5946,7 +6151,7 @@ class GUI:
                 )
                 s.stats_reply.set(f"回复: {s.bot.stats['reply']}")
 
-        s.rt.after(0, log)
+        s._post_ui(log)
 
     def _start(s):
         tab_label = s._current_notebook_tab_label()
@@ -5981,6 +6186,22 @@ class GUI:
                 target_value = default_time
         return target_value
 
+    def _sanitize_configured_proxy(s, value, *, var_attr_name=None):
+        proxy, warning = _runtime_helpers.sanitize_browser_proxy(value)
+        if var_attr_name:
+            var = getattr(s, var_attr_name, None)
+            try:
+                if var is not None and var.get() != proxy:
+                    var.set(proxy)
+            except Exception:
+                pass
+        if warning:
+            try:
+                s.lg(warning)
+            except Exception:
+                print(warning)
+        return proxy
+
     def _apply_lottery_runtime_settings(s):
         lottery_profile = s._collect_lottery_profile()
         s.lottery_profile = lottery_profile
@@ -6005,11 +6226,6 @@ class GUI:
     def _start_browse(s):
         if s.th and s.th.is_alive():
             return
-        s._flush_gui_settings()
-        for cat in s.cats:
-            var = s.browse_cat_vars.get(cat["n"])
-            if var is not None:
-                cat["e"] = bool(var.get())
         s._bind_output_widgets(
             log_widget=s.browse_log,
             countdown_var=s.browse_countdown_var,
@@ -6019,6 +6235,12 @@ class GUI:
             stats_like=s.browse_stats_like,
             stats_reply=s.browse_stats_reply,
         )
+        s._sanitize_configured_proxy(s.proxy_var.get(), var_attr_name="proxy_var")
+        s._flush_gui_settings()
+        for cat in s.cats:
+            var = s.browse_cat_vars.get(cat["n"])
+            if var is not None:
+                cat["e"] = bool(var.get())
 
         s.cfg["proxy"] = s.proxy_var.get()
         try:
@@ -6070,15 +6292,6 @@ class GUI:
     def _start_lottery(s):
         if s.th and s.th.is_alive():
             return
-        s._flush_gui_settings()
-        if not s.enable_reply_var.get():
-            messagebox.showinfo("提示", "请先在“通用AI回复”标签页勾选“启用通用AI回复”。")
-            return
-
-        for cat in s.ai_cats:
-            var = s.ai_cat_vars.get(cat["n"])
-            if var is not None:
-                cat["e"] = bool(var.get())
         s._bind_output_widgets(
             log_widget=s.ai_log,
             countdown_var=s.ai_countdown_var,
@@ -6088,6 +6301,16 @@ class GUI:
             stats_like=s.ai_stats_like,
             stats_reply=s.ai_stats_reply,
         )
+        s._sanitize_configured_proxy(s.ai_proxy_var.get(), var_attr_name="ai_proxy_var")
+        s._flush_gui_settings()
+        if not s.enable_reply_var.get():
+            messagebox.showinfo("提示", "请先在“通用AI回复”标签页勾选“启用通用AI回复”。")
+            return
+
+        for cat in s.ai_cats:
+            var = s.ai_cat_vars.get(cat["n"])
+            if var is not None:
+                cat["e"] = bool(var.get())
 
         s.cfg["proxy"] = s.ai_proxy_var.get()
         s.cfg["like_rate"] = 0.0
@@ -6134,7 +6357,7 @@ class GUI:
         try:
             s.bot.run_session()
         finally:
-            s.rt.after(0, s._done)
+            s._post_ui(s._done)
 
     def _done(s):
         s._set_run_buttons(False)

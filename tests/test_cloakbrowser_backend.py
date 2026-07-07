@@ -2,7 +2,7 @@
 """Tests for CloakBrowser backend."""
 import pytest
 from unittest.mock import MagicMock, patch
-from cloakbrowser_backend import CBElement, CBPage
+from cloakbrowser_backend import CBElement, CBPage, create_cb_page
 
 
 def test_cb_element_clear():
@@ -85,6 +85,16 @@ def test_cb_page_delete_cookie():
     assert result is True
 
 
+def test_cb_page_back_delegates_to_playwright_page():
+    page = MagicMock()
+    context = MagicMock()
+
+    cb_page = CBPage(page=page, context=context)
+    cb_page.back()
+
+    page.go_back.assert_called_once_with(wait_until="domcontentloaded")
+
+
 def test_cb_page_quit_persistent():
     """Persistent context: close context only."""
     page = MagicMock()
@@ -104,3 +114,32 @@ def test_cb_page_quit_non_persistent():
     cb_page = CBPage(page=page, context=context, close_owner=close_owner)
     cb_page.quit()
     close_owner.assert_called_once()
+
+
+def test_create_cb_page_treats_blank_proxy_as_disabled(tmp_path):
+    """Blank GUI proxy setting must not be passed as an invalid URL."""
+    context = MagicMock()
+    context.new_page.return_value = MagicMock()
+
+    with patch("cloakbrowser.launch_persistent_context", return_value=context) as launch:
+        create_cb_page(
+            headless=True,
+            proxy="",
+            user_data_dir=str(tmp_path / "profile"),
+        )
+
+    assert launch.call_args.kwargs["proxy"] is None
+
+
+def test_create_cb_page_adds_scheme_to_host_port_proxy(tmp_path):
+    context = MagicMock()
+    context.new_page.return_value = MagicMock()
+
+    with patch("cloakbrowser.launch_persistent_context", return_value=context) as launch:
+        create_cb_page(
+            headless=True,
+            proxy="127.0.0.1:7897",
+            user_data_dir=str(tmp_path / "profile"),
+        )
+
+    assert launch.call_args.kwargs["proxy"] == "http://127.0.0.1:7897"

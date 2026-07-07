@@ -10,6 +10,8 @@ from fastapi.testclient import TestClient
 
 from web_admin.config import WebAdminConfig
 from web_admin.app import create_app
+from web_admin.auth.models import Role
+from web_admin.auth.service import create_user
 
 
 @pytest.fixture
@@ -30,6 +32,20 @@ def client(tmp_path):
 @pytest.fixture
 def token(client):
     resp = client.post("/auth/login", json={"username": "admin", "password": "admin123"})
+    return resp.json()["access_token"]
+
+
+@pytest.fixture
+def viewer_token(client):
+    create_user(client.app.state.config.db_path, "viewer", "viewer123", Role.viewer)
+    resp = client.post("/auth/login", json={"username": "viewer", "password": "viewer123"})
+    return resp.json()["access_token"]
+
+
+@pytest.fixture
+def operator_token(client):
+    create_user(client.app.state.config.db_path, "operator", "operator123", Role.operator)
+    resp = client.post("/auth/login", json={"username": "operator", "password": "operator123"})
     return resp.json()["access_token"]
 
 
@@ -267,6 +283,27 @@ def test_refresh_success(client, token):
     assert "--manual-timeout" in cmd
     assert "45" in cmd
     assert mock_run.call_args.kwargs["timeout"] == 75
+
+
+def test_refresh_requires_operator_role(client, viewer_token):
+    with patch("web_admin.routers.session.subprocess.run") as mock_run:
+        resp = client.post("/session/refresh", headers=_auth(viewer_token))
+
+    assert resp.status_code == 403
+    mock_run.assert_not_called()
+
+
+def test_refresh_allows_operator_role(client, operator_token):
+    mock_result = MagicMock()
+    mock_result.returncode = 0
+    mock_result.stdout = ""
+    mock_result.stderr = ""
+
+    with patch("web_admin.routers.session.subprocess.run", return_value=mock_result):
+        resp = client.post("/session/refresh", headers=_auth(operator_token))
+
+    assert resp.status_code == 200
+    assert resp.json()["success"] is True
 
 
 def test_refresh_opens_browser_when_manual_login_is_needed(client, token):

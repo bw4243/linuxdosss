@@ -12,7 +12,12 @@ working (e.g. ``linux_do_gui._apply_lottery_runtime_overrides``).
 
 from __future__ import annotations
 
+import asyncio
+import queue
+import socket
+import threading
 from typing import Any, Callable, Dict, Optional
+from urllib.parse import urlparse
 
 
 def coerce_recent_window_days(value: Any, default: float = 0.0, minimum: float = 0.0) -> float:
@@ -54,6 +59,108 @@ def format_wait_range_label(min_seconds: Any, max_seconds: Any) -> str:
     if abs(min_value - max_value) < 1e-9:
         return f"{min_value:g}"
     return f"{min_value:g}-{max_value:g}"
+
+
+def _default_proxy_connect_check(host: str, port: int, timeout: float) -> bool:
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
+def _proxy_endpoint(proxy: str) -> Optional[tuple[str, int]]:
+    value = str(proxy or "").strip()
+    if not value:
+        return None
+    candidate = value if "://" in value else f"http://{value}"
+    try:
+        parsed = urlparse(candidate)
+        host = parsed.hostname
+        port = parsed.port
+    except ValueError:
+        return None
+    if not host or port is None:
+        return None
+    return host, int(port)
+
+
+def _is_loopback_proxy_host(host: str) -> bool:
+    normalized = str(host or "").strip().lower()
+    return (
+        normalized == "localhost"
+        or normalized == "::1"
+        or normalized == "0.0.0.0"
+        or normalized.startswith("127.")
+    )
+
+
+def sanitize_browser_proxy(
+    proxy: Any,
+    *,
+    connect_check: Optional[Callable[[str, int, float], bool]] = None,
+    timeout: float = 0.25,
+) -> tuple[str, Optional[str]]:
+    """Return a browser-safe proxy value and an optional user-facing warning.
+
+    Only loopback proxies are probed. Remote proxies may be valid but
+    unreachable from the current machine for many reasons, so the GUI leaves
+    those unchanged.
+    """
+    value = str(proxy or "").strip()
+    if not value:
+        return "", None
+
+    endpoint = _proxy_endpoint(value)
+    if endpoint is None:
+        return value, None
+
+    host, port = endpoint
+    if not _is_loopback_proxy_host(host):
+        return value, None
+
+    checker = connect_check or _default_proxy_connect_check
+    if checker(host, port, timeout):
+        return value, None
+
+    return (
+        "",
+        f"代理 {value} 的本地端口不可连接，已临时禁用代理；"
+        "请检查代理端口，或在代理输入框留空。",
+    )
+
+
+def run_coroutine_blocking(coro: Any, *, timeout: Optional[float] = None) -> Any:
+    """Run an awaitable to completion without using the caller thread's loop."""
+    result_queue: queue.Queue[tuple[str, Any]] = queue.Queue(maxsize=1)
+
+    def _runner() -> None:
+        loop = asyncio.new_event_loop()
+        try:
+            asyncio.set_event_loop(loop)
+            awaitable = asyncio.wait_for(coro, timeout=timeout) if timeout else coro
+            result_queue.put(("result", loop.run_until_complete(awaitable)))
+        except BaseException as exc:
+            result_queue.put(("error", exc))
+        finally:
+            try:
+                loop.run_until_complete(loop.shutdown_asyncgens())
+            except Exception:
+                pass
+            asyncio.set_event_loop(None)
+            loop.close()
+
+    thread = threading.Thread(target=_runner, daemon=True)
+    thread.start()
+    join_timeout = None if timeout is None else max(float(timeout) + 1.0, 1.0)
+    thread.join(join_timeout)
+    if thread.is_alive():
+        raise asyncio.TimeoutError()
+
+    status, payload = result_queue.get_nowait()
+    if status == "error":
+        raise payload
+    return payload
 
 
 def apply_lottery_runtime_overrides(
@@ -111,10 +218,10 @@ def apply_lottery_runtime_overrides(
 
     if callable(log):
         log(
-            "抽奖AI运行参数："
+            "通用AI运行参数："
             f"关键词={cfg_dict['ai_reply_keywords']} | "
             f"上下文={lottery_settings.context_replies} | "
-            f"最小回复={lottery_settings.min_existing_replies} | "
+            f"最小回复={lottery_settings.min_existing_replies}(仅抽奖策略) | "
             f"排除标题关键词={cfg_dict['ai_reply_exclude_keywords'] or '无'} | "
             f"最近窗口={format_recent_window_label(lottery_settings.recent_window_days)} | "
             f"等待={format_wait_range_label(cfg_dict['wait_min'], cfg_dict['wait_max'])} | "

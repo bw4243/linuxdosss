@@ -38,6 +38,7 @@ from content_watch.notifier import (  # noqa: E402
     NotifyResult,
     WebhookChannel,
     WecomAppChannel,
+    _default_wecom_app_transport,
     build_channels_from_settings,
     render_batch_payload,
     render_instant_payload,
@@ -440,6 +441,48 @@ class TestBuildChannelsFromSettings(unittest.TestCase):
             "access_token=token-123",
             mock_post.call_args.args[0],
         )
+
+    def test_wecom_app_default_transport_rejects_business_error(self) -> None:
+        response = Mock(status_code=200)
+        response.json.return_value = {"errcode": 81013, "errmsg": "userid invalid"}
+
+        with patch("requests.post", return_value=response), self.assertRaisesRegex(
+            NotifierTransportError,
+            "wecom_app send error 81013: userid invalid",
+        ):
+            _default_wecom_app_transport(
+                "https://qyapi.weixin.qq.com/cgi-bin/message/send",
+                {"msgtype": "text"},
+                {"Content-Type": "application/json"},
+            )
+
+    def test_wecom_app_default_transport_rejects_non_object_response(self) -> None:
+        response = Mock(status_code=200)
+        response.json.return_value = ["not", "an", "object"]
+
+        with patch("requests.post", return_value=response), self.assertRaisesRegex(
+            NotifierTransportError,
+            "wecom_app send response is not an object",
+        ):
+            _default_wecom_app_transport(
+                "https://qyapi.weixin.qq.com/cgi-bin/message/send",
+                {"msgtype": "text"},
+                {"Content-Type": "application/json"},
+            )
+
+    def test_wecom_app_default_transport_rejects_invalid_errcode(self) -> None:
+        response = Mock(status_code=200)
+        response.json.return_value = {"errcode": "not-a-number", "errmsg": "bad"}
+
+        with patch("requests.post", return_value=response), self.assertRaisesRegex(
+            NotifierTransportError,
+            "wecom_app send response invalid errcode: 'not-a-number'",
+        ):
+            _default_wecom_app_transport(
+                "https://qyapi.weixin.qq.com/cgi-bin/message/send",
+                {"msgtype": "text"},
+                {"Content-Type": "application/json"},
+            )
 
     def test_email_channel_uses_provided_to_addrs(self) -> None:
         settings = _make_publisher(

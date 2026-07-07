@@ -21,6 +21,8 @@ def test_default_lottery_profile_uses_settings_defaults():
     settings = get_settings().lottery
     assert profile["run"]["mode"] == settings.run_mode
     assert profile["reply"]["max_per_run"] == settings.max_per_run
+    assert profile["network"]["proxy"] == ""
+    assert settings.proxy == ""
     assert profile["state"]["dir"] == settings.state_dir
 
 
@@ -53,6 +55,18 @@ def test_normalize_lottery_profile_accepts_csv_like_inputs():
     assert normalized["browse"]["recent_window_days"] == 0.5
     assert normalized["browse"]["wait"]["enabled"] is False
     assert normalized["state"]["dir"] == "dev_data/test-cli"
+
+
+def test_normalize_lottery_profile_preserves_explicit_blank_proxy():
+    normalized = normalize_lottery_profile({"network": {"proxy": ""}})
+
+    assert normalized["network"]["proxy"] == ""
+
+
+def test_normalize_lottery_profile_preserves_review_reply_mode():
+    normalized = normalize_lottery_profile({"reply": {"mode": "review"}})
+
+    assert normalized["reply"]["mode"] == "review"
 
 
 def test_save_and_load_lottery_profile_roundtrip(tmp_path: Path):

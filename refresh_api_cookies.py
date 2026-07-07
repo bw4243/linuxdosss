@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """刷新 API 客户端的 cookies.json。
 
-使用与 GUI 相同的 Chrome profile（已有登录态）headless 访问论坛，
+使用与 GUI 相同的 Chrome profile（已有登录态）访问论坛，
 获取有效的 cf_clearance + session cookie，写入 API 客户端路径。
 
 用法：
@@ -27,6 +27,7 @@ from ai_comment_core.anti_cf_session import (
     load_cookies_from_cdp,
     normalise_cdp_endpoint,
 )
+from profile_lock import acquire_profile_lock
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
 log = logging.getLogger(__name__)
@@ -122,6 +123,66 @@ def _has_complete_api_cookie_set(cookies: dict[str, str]) -> bool:
     )
 
 
+def _check_api_cookie_path_consistency() -> Path | None:
+    """Verify API_COOKIE_PATH matches CookieManager's path.  Return the
+    validated path on success, or log an error and return None when they
+    diverge; callers MUST NOT write cookies when this returns None."""
+    try:
+        from ai_comment_core.cookie_manager import CookieManager
+
+        manager = CookieManager()
+    except Exception as exc:
+        log.warning("Cannot import CookieManager to verify cookie path: %s", exc)
+        return API_COOKIE_PATH
+
+    mgr_path = manager.cookie_file.resolve()
+    api_path = API_COOKIE_PATH.resolve()
+    if mgr_path != api_path:
+        log.error(
+            "API_COOKIE_PATH (%s) does not match CookieManager.cookie_file (%s). "
+            "Cookies will NOT be written. Set USER_DATA_DIR_PATH to align both paths.",
+            api_path,
+            mgr_path,
+        )
+        return None
+    return api_path
+
+
+def save_api_cookies(cookies: dict[str, str]) -> bool:
+    """Write the complete cookie set through CookieManager so that
+    ``cf_clearance`` meta (issued_at) stays in sync with ``cookies.json``.
+
+    Returns True on success.
+    """
+    target = _check_api_cookie_path_consistency()
+    if target is None:
+        return False
+    if not _has_complete_api_cookie_set(cookies):
+        log.error(
+            "Refusing to write incomplete cookie set "
+            "(cf_clearance=%s, _t=%s, _forum_session=%s)",
+            "YES" if cookies.get("cf_clearance") else "NO",
+            "YES" if cookies.get("_t") else "NO",
+            "YES" if cookies.get("_forum_session") else "NO",
+        )
+        return False
+    try:
+        from ai_comment_core.cookie_manager import CookieManager
+
+        CookieManager().save_cookies(cookies)
+    except Exception as exc:
+        log.error("CookieManager.save_cookies failed: %s", exc)
+        return False
+    log.info(
+        "Wrote %d cookies to %s (cf_clearance=%s, _t=%s)",
+        len(cookies),
+        target,
+        "YES" if cookies.get("cf_clearance") else "NO",
+        "YES" if cookies.get("_t") else "NO",
+    )
+    return True
+
+
 def get_profile_dir() -> Path:
     """获取 Chrome profile 目录，优先读环境变量。"""
     env_dir = os.environ.get("LINUXDO_USER_DATA_DIR")
@@ -141,8 +202,8 @@ def get_profile_dir() -> Path:
     return DEFAULT_PROFILE_DIR
 
 
-def refresh_cookies(profile_dir: Path, proxy: str = "") -> bool:
-    """用 headless Chrome 访问论坛，提取 cookie 写入 API 路径。"""
+def refresh_cookies(profile_dir: Path, proxy: str = "", *, headless: bool = False) -> bool:
+    """用 Chrome 访问论坛，提取 cookie 写入 API 路径。默认 headed 以减少 headless 指纹带来的重复 challenge。"""
     try:
         from browser_factory import create_browser_page
     except ImportError:
@@ -155,15 +216,20 @@ def refresh_cookies(profile_dir: Path, proxy: str = "") -> bool:
         return False
 
     log.info(f"使用 Chrome profile: {profile_dir}")
-    log.info("启动 headless 浏览器...")
+    log.info("启动 %s 浏览器...", "headless" if headless else "headed")
+
+    profile_lock = acquire_profile_lock()
+    if profile_lock is None:
+        log.error("Chrome profile is already in use by another maintenance process")
+        return False
 
     driver = None
     try:
         driver = create_browser_page(
-            headless=True,
+            headless=headless,
             proxy=proxy or None,
             user_data_dir=str(profile_dir),
-            window_size="1200,900",
+            window_size="1920,1080",
         )
 
         # 访问论坛首页
@@ -198,22 +264,13 @@ def refresh_cookies(profile_dir: Path, proxy: str = "") -> bool:
             )
             return False
 
-        # 写入 API 客户端路径
-        API_COOKIE_PATH.parent.mkdir(parents=True, exist_ok=True)
-        with open(API_COOKIE_PATH, "w", encoding="utf-8") as f:
-            json.dump(cookie_dict, f, ensure_ascii=False, indent=2)
-
-        log.info(
-            f"已写入 {len(cookie_dict)} 个 cookie 到 {API_COOKIE_PATH}"
-            f" (cf_clearance={'YES' if cookie_dict.get('cf_clearance') else 'NO'},"
-            f" _t={'YES' if cookie_dict.get('_t') else 'NO'})"
-        )
-        return True
+        return save_api_cookies(cookie_dict)
 
     except Exception as e:
         log.error(f"刷新失败: {e}")
         return False
     finally:
+        profile_lock.release()
         if driver:
             try:
                 driver.quit()
@@ -246,11 +303,7 @@ def sync_cookies_from_cdp() -> bool:
         log.debug("CDP cookie sync did not find a complete Linux.do session")
         return False
 
-    API_COOKIE_PATH.parent.mkdir(parents=True, exist_ok=True)
-    with open(API_COOKIE_PATH, "w", encoding="utf-8") as f:
-        json.dump(cookies, f, ensure_ascii=False, indent=2)
-    log.info(f"已通过 CDP 同步 {len(cookies)} 个 cookie 到 {API_COOKIE_PATH}")
-    return True
+    return save_api_cookies(cookies)
 
 
 def open_login_browser(profile_dir: Path) -> bool:
@@ -306,6 +359,11 @@ def main():
     parser.add_argument("--interval", type=int, default=7200, help="循环间隔秒数（默认 7200 = 2小时）")
     parser.add_argument("--proxy", type=str, default="", help="代理地址（留空则不使用）")
     parser.add_argument("--profile", type=str, default="", help="Chrome profile 目录路径")
+    parser.add_argument(
+        "--headless",
+        action="store_true",
+        help="Use headless mode. Not recommended when refreshing cf_clearance.",
+    )
     args = parser.parse_args()
 
     if args.once and args.loop:
@@ -317,11 +375,11 @@ def main():
         log.info(f"循环模式启动，间隔 {args.interval} 秒")
         while True:
             if not sync_cookies_from_cdp():
-                refresh_cookies(profile_dir, proxy=args.proxy)
+                refresh_cookies(profile_dir, proxy=args.proxy, headless=args.headless)
             log.info(f"下次刷新: {args.interval} 秒后")
             time.sleep(args.interval)
     else:
-        success = sync_cookies_from_cdp() or refresh_cookies(profile_dir, proxy=args.proxy)
+        success = sync_cookies_from_cdp() or refresh_cookies(profile_dir, proxy=args.proxy, headless=args.headless)
         if success:
             sys.exit(0)
         if args.open_browser_on_failure and open_login_browser(profile_dir):

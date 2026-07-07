@@ -274,7 +274,23 @@ def _default_wecom_app_transport(
     import requests  # type: ignore
 
     response = requests.post(url, json=body, headers=headers, timeout=10)
-    return int(response.status_code)
+    if response.status_code >= 400:
+        raise NotifierTransportError(f"wecom_app HTTP {response.status_code}")
+    try:
+        data = response.json()
+    except Exception as exc:  # noqa: BLE001 - defensive: upstream body is untrusted
+        raise NotifierTransportError(f"wecom_app send response is not JSON: {exc}") from exc
+    if not isinstance(data, dict):
+        raise NotifierTransportError("wecom_app send response is not an object")
+    try:
+        errcode = int(data.get("errcode", 0) or 0)
+    except (TypeError, ValueError) as exc:
+        raise NotifierTransportError(
+            f"wecom_app send response invalid errcode: {data.get('errcode')!r}"
+        ) from exc
+    if errcode != 0:
+        raise NotifierTransportError(f"wecom_app send error {errcode}: {data.get('errmsg', '')}")
+    return response.status_code
 
 
 def _fetch_wecom_access_token(corp_id: str, corp_secret: str) -> str:

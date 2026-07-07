@@ -63,6 +63,11 @@ class SeleniumPageAdapter:
         if wait_time:
             time.sleep(wait_time)
 
+    def back(self, wait_time: Optional[float] = None) -> None:
+        self._page.driver.back()
+        if wait_time:
+            time.sleep(wait_time)
+
     def ele(self, selector: str, timeout: int = 10) -> Optional[SeleniumElementAdapter]:
         element = self._page.ele(selector, timeout=timeout)
         if element is None:

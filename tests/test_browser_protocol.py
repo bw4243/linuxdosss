@@ -9,7 +9,7 @@ def test_browser_page_protocol_has_required_methods():
         "get", "reload", "ele", "run_js", "save_screenshot",
         "stop_loading", "cookies", "add_cookies", "delete_cookie",
         "export_storage_state", "has_human_verification",
-        "try_handle_bot_challenge", "quit",
+        "try_handle_bot_challenge", "back", "quit",
     ]
     for method in required_methods:
         assert hasattr(BrowserPage, method), f"BrowserPage missing: {method}"

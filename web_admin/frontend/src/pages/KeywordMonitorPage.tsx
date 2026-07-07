@@ -4,6 +4,8 @@ import {
   fetchOperatorEventsByKinds,
   KEYWORD_OPERATOR_EVENT_KINDS,
 } from '../api/watchOperator';
+import { useAuth } from '../auth/AuthProvider';
+import { isOperator } from '../auth/roles';
 import { useToast } from '../components/Toast';
 import type {
   KeywordFeedbackSummary,
@@ -46,7 +48,9 @@ function buildKeywordFeedbackUrl(filters: KeywordFeedbackFilters): string {
 }
 
 export function KeywordMonitorPage() {
+  const { user } = useAuth();
   const { showToast } = useToast();
+  const canSubmitFeedback = isOperator(user?.role ?? null);
   const [operatorEvents, setOperatorEvents] = useState<OperatorEvent[]>([]);
   const [keywordSummary, setKeywordSummary] = useState<KeywordFeedbackSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -267,7 +271,7 @@ export function KeywordMonitorPage() {
                 <th>来源</th>
                 <th>命中</th>
                 <th>判定</th>
-                <th>操作</th>
+                {canSubmitFeedback && <th>操作</th>}
               </tr>
             </thead>
             <tbody>
@@ -278,30 +282,36 @@ export function KeywordMonitorPage() {
                   <td>{hit.source_key}</td>
                   <td><a href={`/hits/${hit.id}`}>{hit.title}</a></td>
                   <td>{hit.judge_status || '--'}</td>
-                  <td>
-                    <div className="btn-group">
-                      <button
-                        type="button"
-                        className="btn btn--primary"
-                        disabled={reviewingHitIds.has(hit.id)}
-                        onClick={() => { void submitFeedback(hit.id, 'good'); }}
-                      >
-                        标为有效
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn--warning"
-                        disabled={reviewingHitIds.has(hit.id)}
-                        onClick={() => { void submitFeedback(hit.id, 'bad'); }}
-                      >
-                        标为误报
-                      </button>
-                    </div>
-                  </td>
+                  {canSubmitFeedback && (
+                    <td>
+                      <div className="btn-group">
+                        <button
+                          type="button"
+                          className="btn btn--primary"
+                          disabled={reviewingHitIds.has(hit.id)}
+                          onClick={() => { void submitFeedback(hit.id, 'good'); }}
+                        >
+                          标为有效
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn--warning"
+                          disabled={reviewingHitIds.has(hit.id)}
+                          onClick={() => { void submitFeedback(hit.id, 'bad'); }}
+                        >
+                          标为误报
+                        </button>
+                      </div>
+                    </td>
+                  )}
                 </tr>
               ))}
               {keywordSummary.unreviewed_hits.length === 0 && (
-                <tr><td colSpan={6} className="td-muted">暂无待反馈命中</td></tr>
+                <tr>
+                  <td colSpan={canSubmitFeedback ? 6 : 5} className="td-muted">
+                    暂无待反馈命中
+                  </td>
+                </tr>
               )}
             </tbody>
           </table>
