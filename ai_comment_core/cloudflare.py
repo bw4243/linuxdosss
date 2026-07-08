@@ -16,19 +16,51 @@ except ImportError:  # pragma: no cover - optional dependency for browser-only p
         pass
 
 
+def _header_value(headers: Any, name: str) -> str:
+    """Return a response header value with case-insensitive dict fallback."""
+    try:
+        value = headers.get(name, "")
+        if value:
+            return str(value)
+    except Exception:
+        return ""
+
+    try:
+        wanted = name.lower()
+        for key, value in headers.items():
+            if str(key).lower() == wanted:
+                return str(value)
+    except Exception:
+        return ""
+    return ""
+
+
+def _is_challenge_header(value: str) -> bool:
+    return value.strip().lower() in ("challenge", "true", "1")
+
+
 def is_cloudflare_challenge_response(response: Any) -> bool:
     """判断 HTTP 响应是否命中了 Cloudflare challenge。"""
     try:
         headers = getattr(response, "headers", {}) or {}
-        if str(headers.get("cf-mitigated", "")).lower() == "challenge":
-            return True
+        for header_name in ("cf-mitigated", "cf-mitimated"):
+            if _is_challenge_header(_header_value(headers, header_name)):
+                return True
         status_code = getattr(response, "status_code", None)
         if status_code in (401, 403):
-            body = (getattr(response, "text", "") or "")[:4000].lower()
-            return any(
-                marker in body
-                for marker in ("challenge", "cloudflare", "attention required")
+            body = (getattr(response, "text", "") or "")[:8000].lower()
+            strong_markers = (
+                "cloudflare",
+                "attention required",
+                "just a moment",
+                "cf-browser-verification",
+                "cf-chl-bypass",
+                "cf_chl_opt",
+                "turnstile",
+                "cf-turnstile",
+                "challenges.cloudflare.com",
             )
+            return any(marker in body for marker in strong_markers)
     except Exception:
         return False
     return False

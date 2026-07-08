@@ -141,6 +141,27 @@ def test_source_topics_fall_back_to_browser_session_after_cloudflare(monkeypatch
     assert visited_urls == ["https://linux.do/c/36"]
 
 
+def test_get_topics_from_html_records_cloudflare_exception_detail(monkeypatch):
+    client = LinuxDoAPIClient()
+
+    def blocked_request(_method, url, **_kwargs):
+        raise CloudflareChallengeError(
+            f"Cloudflare challenge detected at {url}",
+            status_code=403,
+        )
+
+    monkeypatch.setattr(client, "_make_request", blocked_request)
+
+    topics = client.get_topics_from_html("https://linux.do/latest")
+
+    assert topics == []
+    failure = client.last_fetch_failure()
+    assert failure is not None
+    assert failure.category == "cloudflare_challenge"
+    assert failure.url == "https://linux.do/latest"
+    assert "Cloudflare challenge detected at https://linux.do/latest" in failure.detail
+
+
 def test_browser_fallback_page_is_recreated_when_called_from_different_thread(monkeypatch):
     client = LinuxDoAPIClient()
     created_threads: list[int] = []

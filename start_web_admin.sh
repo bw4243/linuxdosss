@@ -16,8 +16,22 @@ PID_FILE=""
 LOG_FILE=""
 
 configure_args() {
-    local first="${1:-}"
-    local second="${2:-}"
+    local positional=()
+    local arg=""
+    local first=""
+    local second=""
+
+    FORCE_FLAG=0
+
+    for arg in "$@"; do
+        if [ "$arg" = "--force" ]; then
+            FORCE_FLAG=1
+        else
+            positional+=("$arg")
+        fi
+    done
+    first="${positional[0]:-}"
+    second="${positional[1]:-}"
 
     case "$first" in
         start|stop|restart|status|run)
@@ -47,6 +61,9 @@ usage() {
   ./start_web_admin.sh stop [端口号]   停止后台进程
   ./start_web_admin.sh restart [端口号] 重启后台进程
   ./start_web_admin.sh status [端口号] 查看后台进程状态
+
+选项:
+  --force              强制清理端口上的现有进程（绕过安全检查）
 
 默认端口: ${DEFAULT_PORT}
 开发账号: admin / admin123
@@ -85,6 +102,7 @@ port_pid_list() {
 
 cleanup_port_processes() {
     local port="$1"
+    local force="${2:-0}"
     local pids=()
     local remaining=()
     local pids_text=""
@@ -97,6 +115,19 @@ cleanup_port_processes() {
         return 0
     fi
     read -r -a pids <<< "$pids_text"
+
+    # Safety: if this port is already held by a Web Admin process, refuse to
+    # kill it unless --force is given. This covers foreground runs that do not
+    # write PID files, stale PID files, and same-app instances on this port.
+    if [ "$force" != "1" ]; then
+        for candidate in "${pids[@]}"; do
+            if is_web_admin_pid "$candidate"; then
+                echo "⚠ 端口 ${port} 已被 Web Admin 进程占用 (PID ${candidate})"
+                echo "  使用 'restart' 或 '--force' 来强制重启"
+                return 2
+            fi
+        done
+    fi
 
     echo "⚠ 检测到端口 ${port} 已被占用，准备清理进程: ${pids[*]}"
     kill -TERM "${pids[@]}" 2>/dev/null || true
@@ -135,6 +166,20 @@ export_dev_env() {
 is_pid_running() {
     local pid="${1:-}"
     [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null
+}
+
+is_web_admin_pid() {
+    local pid="${1:-}"
+    local args=""
+
+    if [ -z "$pid" ]; then
+        return 1
+    fi
+    args="$(ps -p "$pid" -o args= 2>/dev/null || true)"
+    case "$args" in
+        *"web_admin.main"*) return 0 ;;
+        *) return 1 ;;
+    esac
 }
 
 pid_from_file() {
@@ -209,10 +254,11 @@ start_backend_process() {
 
 start_background() {
     local pid=""
+    local force_flag="${1:-0}"
 
     ensure_runtime_dirs
     pid="$(pid_from_file)"
-    if is_pid_running "$pid"; then
+    if [ "$force_flag" != "1" ] && is_pid_running "$pid"; then
         echo "✓ Web Admin 已在运行: PID $pid"
         echo "  地址: http://127.0.0.1:${PORT}"
         echo "  日志: $LOG_FILE"
@@ -220,7 +266,13 @@ start_background() {
     fi
     rm -f "$PID_FILE"
 
-    cleanup_port_processes "$PORT"
+    cleanup_port_processes "$PORT" "$force_flag" || {
+        local rc=$?
+        if [ "$rc" = "2" ]; then
+            echo "✗ 端口已被 Web Admin 占用，请使用 restart 或 --force"
+            return 1
+        fi
+    }
     install_dependencies
     export_dev_env
 
@@ -260,11 +312,17 @@ status_service() {
 
 restart_service() {
     stop_service
-    start_background
+    start_background "$FORCE_FLAG"
 }
 
 run_foreground() {
-    cleanup_port_processes "$PORT"
+    cleanup_port_processes "$PORT" "$FORCE_FLAG" || {
+        local rc=$?
+        if [ "$rc" = "2" ]; then
+            echo "✗ 端口被占用，使用 --force 强制启动"
+            return 1
+        fi
+    }
     install_dependencies
     export_dev_env
 

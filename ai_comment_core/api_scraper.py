@@ -1313,6 +1313,20 @@ class LinuxDoAPIClient:
         try:
             target_url = url if url else self.base_url
             response = self._make_request('GET', target_url)
+
+            # Gracefully handle 403 before raise_for_status so non-CF 403s
+            # don't produce an opaque HTTPError that gets lost in the generic
+            # except block.
+            if response.status_code in (401, 403):
+                failure = classify_http_response(response, url=target_url)
+                if failure is not None:
+                    self._record_fetch_failure(failure)
+                log.warning(
+                    f"HTML scrape returned {response.status_code}, "
+                    f"likely blocked by Cloudflare or rate limiting"
+                )
+                return []
+
             response.raise_for_status()
             
             soup = self._parse_html(response.text)
@@ -1376,11 +1390,19 @@ class LinuxDoAPIClient:
                     continue
                     
             return topics
-            
+
+        except CloudflareChallengeError as exc:
+            target_url = url or self.base_url
+            self._record_fetch_failure(classify_exception(exc, url=target_url))
+            log.warning(
+                "Cloudflare challenge detected during HTML scrape, "
+                "cookie refresh may be needed"
+            )
+            return []
         except Exception as e:
             log.error(f"Failed to scrape HTML from {url if url else 'base_url'}: {e}")
             return []
-    
+
     async def fetch_topic_content(
         self,
         topic_id: int,

@@ -34,6 +34,44 @@ def test_classifies_cloudflare_challenge_response():
     assert "Cloudflare" in failure.detail
 
 
+def test_classifies_cloudflare_header_case_insensitively():
+    response = FakeResponse(
+        status_code=403,
+        text="",
+        headers={"CF-Mitigated": "Challenge"},
+    )
+
+    failure = classify_http_response(response, url="https://linux.do/latest.json")
+
+    assert failure is not None
+    assert failure.category == "cloudflare_challenge"
+
+
+def test_classifies_cloudflare_mitimated_header_truthy_values():
+    response = FakeResponse(
+        status_code=403,
+        text="",
+        headers={"cf-mitimated": "true"},
+    )
+
+    failure = classify_http_response(response, url="https://linux.do/latest.json")
+
+    assert failure is not None
+    assert failure.category == "cloudflare_challenge"
+
+
+def test_generic_challenge_word_does_not_make_403_cloudflare():
+    response = FakeResponse(
+        status_code=403,
+        text="Login challenge failed. Please authenticate again.",
+    )
+
+    failure = classify_http_response(response, url="https://linux.do/latest.json")
+
+    assert failure is not None
+    assert failure.category == "auth_expired"
+
+
 def test_classifies_auth_expired_response_without_challenge():
     response = FakeResponse(status_code=401, text='{"error":"not logged in"}')
 

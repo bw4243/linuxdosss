@@ -182,6 +182,147 @@ printf 'status:%s:%s\n' "$COMMAND" "$PORT"
     ]
 
 
+def test_configure_args_supports_force_without_treating_it_as_port():
+    script = r'''
+set -euo pipefail
+WEB_ADMIN_SKIP_MAIN=1 source ./start_web_admin.sh
+configure_args start --force
+printf 'start_force:%s:%s:%s\n' "$COMMAND" "$PORT" "$FORCE_FLAG"
+configure_args restart --force
+printf 'restart_force:%s:%s:%s\n' "$COMMAND" "$PORT" "$FORCE_FLAG"
+configure_args --force 18123
+printf 'force_port:%s:%s:%s\n' "$COMMAND" "$PORT" "$FORCE_FLAG"
+configure_args start 18124 --force
+printf 'start_port_force:%s:%s:%s\n' "$COMMAND" "$PORT" "$FORCE_FLAG"
+'''
+    result = subprocess.run(
+        ["bash", "-c", script],
+        cwd=SCRIPT.parent,
+        check=True,
+        text=True,
+        capture_output=True,
+    )
+
+    assert result.stdout.splitlines() == [
+        "start_force:start:8100:1",
+        "restart_force:restart:8100:1",
+        "force_port:run:18123:1",
+        "start_port_force:start:18124:1",
+    ]
+
+
+def test_cleanup_refuses_web_admin_port_process_when_pid_file_is_stale(tmp_path):
+    run_dir = tmp_path / "run"
+    log_dir = tmp_path / "logs"
+    run_dir.mkdir()
+    log_dir.mkdir()
+    script = r'''
+set -euo pipefail
+WEB_ADMIN_SKIP_MAIN=1 WEB_ADMIN_RUN_DIR="$1" WEB_ADMIN_LOG_DIR="$2" source ./start_web_admin.sh
+configure_args run 18126
+echo 999999999 > "$PID_FILE"
+bash -c 'exec -a "python3 -m web_admin.main" sleep 60' &
+FAKE_PID=$!
+trap 'kill "$FAKE_PID" 2>/dev/null || true; wait "$FAKE_PID" 2>/dev/null || true' EXIT
+port_pid_list() {
+    if kill -0 "$FAKE_PID" 2>/dev/null; then
+        printf '%s ' "$FAKE_PID"
+    fi
+}
+status=0
+cleanup_port_processes "$PORT" 0 >/tmp/start_web_admin_cleanup.out || status=$?
+if kill -0 "$FAKE_PID" 2>/dev/null; then
+    alive=1
+else
+    alive=0
+fi
+printf 'status=%s alive=%s\n' "$status" "$alive"
+'''
+    result = subprocess.run(
+        ["bash", "-c", script, "bash", str(run_dir), str(log_dir)],
+        cwd=SCRIPT.parent,
+        check=True,
+        text=True,
+        capture_output=True,
+    )
+
+    assert result.stdout.strip() == "status=2 alive=1"
+
+
+def test_cleanup_refuses_web_admin_port_process_without_pid_file(tmp_path):
+    run_dir = tmp_path / "run"
+    log_dir = tmp_path / "logs"
+    run_dir.mkdir()
+    log_dir.mkdir()
+    script = r'''
+set -euo pipefail
+WEB_ADMIN_SKIP_MAIN=1 WEB_ADMIN_RUN_DIR="$1" WEB_ADMIN_LOG_DIR="$2" source ./start_web_admin.sh
+configure_args run 18127
+rm -f "$PID_FILE"
+bash -c 'exec -a "python3 -m web_admin.main" sleep 60' &
+FAKE_PID=$!
+trap 'kill "$FAKE_PID" 2>/dev/null || true; wait "$FAKE_PID" 2>/dev/null || true' EXIT
+port_pid_list() {
+    if kill -0 "$FAKE_PID" 2>/dev/null; then
+        printf '%s ' "$FAKE_PID"
+    fi
+}
+status=0
+cleanup_port_processes "$PORT" 0 >/tmp/start_web_admin_cleanup.out || status=$?
+if kill -0 "$FAKE_PID" 2>/dev/null; then
+    alive=1
+else
+    alive=0
+fi
+printf 'status=%s alive=%s\n' "$status" "$alive"
+'''
+    result = subprocess.run(
+        ["bash", "-c", script, "bash", str(run_dir), str(log_dir)],
+        cwd=SCRIPT.parent,
+        check=True,
+        text=True,
+        capture_output=True,
+    )
+
+    assert result.stdout.strip() == "status=2 alive=1"
+
+
+def test_start_background_force_cleans_even_when_pid_file_is_running(tmp_path):
+    run_dir = tmp_path / "run"
+    log_dir = tmp_path / "logs"
+    run_dir.mkdir()
+    log_dir.mkdir()
+    script = r'''
+set -euo pipefail
+WEB_ADMIN_SKIP_MAIN=1 WEB_ADMIN_RUN_DIR="$1" WEB_ADMIN_LOG_DIR="$2" source ./start_web_admin.sh
+configure_args start 18128 --force
+bash -c 'exec -a "python3 -m web_admin.main" sleep 60' &
+FAKE_PID=$!
+trap 'kill "$FAKE_PID" 2>/dev/null || true; wait "$FAKE_PID" 2>/dev/null || true' EXIT
+echo "$FAKE_PID" > "$PID_FILE"
+cleanup_called=0
+cleanup_port_processes() {
+    cleanup_called=1
+    printf 'cleanup:%s:%s\n' "$1" "$2"
+}
+install_dependencies() { :; }
+export_dev_env() { :; }
+start_backend_process() { echo "$$" > "$PID_FILE"; }
+wait_for_health() { return 0; }
+start_background "$FORCE_FLAG" >/tmp/start_web_admin_force.out
+printf 'cleanup_called=%s\n' "$cleanup_called"
+'''
+    result = subprocess.run(
+        ["bash", "-c", script, "bash", str(run_dir), str(log_dir)],
+        cwd=SCRIPT.parent,
+        check=True,
+        text=True,
+        capture_output=True,
+    )
+
+    assert result.stdout.strip() == "cleanup_called=1"
+
+
 def test_background_mode_uses_pid_log_and_health_check():
     text = SCRIPT.read_text(encoding="utf-8")
 
