@@ -161,3 +161,24 @@ hide the real cause.
 The watchdog does not enable auto-claim and does not claim CDKeys. It only
 starts/restarts the monitoring runtime when configured to do so. Existing
 `push_only` CDKey behavior remains unchanged.
+# Browser Worker operations
+
+The watch process connects to the isolated Browser Worker over
+`user_data/browser_worker.sock`; it never launches Playwright inside Uvicorn.
+
+```bash
+sudo cp docs/browser-worker-systemd.service /etc/systemd/system/linuxdo-browser-worker.service
+sudo systemctl daemon-reload
+sudo systemctl enable --now linuxdo-browser-worker
+systemctl status linuxdo-browser-worker
+```
+
+The socket must be owner-only (`0600`). If Worker health reports
+`challenge_required`, use the persistent profile under `user_data/browser_profile`
+to complete the normal site login/verification process, then restart the Worker.
+Do not delete Cookie files or retry sources repeatedly; the watch runtime records
+the cooldown in SQLite and resumes automatically after the deadline.
+
+To make an emergency API-only rollback, set
+`WEB_ADMIN_BROWSER_WORKER_ENABLED=false` and restart Web Admin. This disables the
+Worker collector but does not restore synchronous browser fallback.
