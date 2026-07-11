@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 from urllib.parse import urlparse
 
 from .config import BrowserWorkerConfig
@@ -61,6 +62,15 @@ class BrowserWorkerService:
                 except BrowserSession.FetchFailure as exc:
                     return WorkerResponse(request.id, False, error=WorkerError(exc.category, exc.detail))
                 return WorkerResponse(request.id, True, {"method": "browser_json", "topics": self._normalize_topics(data, url)})
+            if request.method == "fetch_topic":
+                topic_id = request.payload.get("topic_id")
+                if not isinstance(topic_id, int) or topic_id <= 0:
+                    return WorkerResponse(request.id, False, error=WorkerError(FailureCategory.INVALID_REQUEST, "topic_id must be positive"))
+                try:
+                    data = await self._session.fetch_json(f"https://linux.do/t/{topic_id}.json")
+                except BrowserSession.FetchFailure as exc:
+                    return WorkerResponse(request.id, False, error=WorkerError(exc.category, exc.detail))
+                return WorkerResponse(request.id, True, self._normalize_topic(data, topic_id, int(request.payload.get("max_replies") or 0)))
             return WorkerResponse(
                 request.id, False,
                 error=WorkerError(FailureCategory.INVALID_REQUEST, f"unsupported worker method: {request.method}"),
@@ -109,3 +119,20 @@ class BrowserWorkerService:
                     break
             topics.append([topic_id, url, title, author_id, item.get("created_at"), site])
         return topics
+
+    @staticmethod
+    def _normalize_topic(data: object, requested_id: int, max_replies: int) -> dict[str, object]:
+        if not isinstance(data, dict):
+            return {"topic_id": requested_id, "title": "", "content": "", "content_html": "", "replies": [], "reply_count": 0, "main_author_id": 0, "main_author_username": ""}
+        posts = data.get("post_stream", {}).get("posts", [])
+        if not isinstance(posts, list) or not posts:
+            return {"topic_id": int(data.get("id") or requested_id), "title": str(data.get("title") or ""), "content": "", "content_html": "", "replies": [], "reply_count": 0, "main_author_id": 0, "main_author_username": ""}
+        main = posts[0] if isinstance(posts[0], dict) else {}
+        html = str(main.get("cooked") or "")
+        replies = []
+        for post in posts[1: max_replies + 1 if max_replies > 0 else None]:
+            if not isinstance(post, dict):
+                continue
+            reply_html = str(post.get("cooked") or "")
+            replies.append({"user_id": int(post.get("user_id") or 0), "username": str(post.get("username") or ""), "content": re.sub(r"<[^>]+>", "", reply_html).strip(), "created_at": str(post.get("created_at") or "")})
+        return {"topic_id": int(data.get("id") or requested_id), "title": str(data.get("title") or ""), "content": re.sub(r"<[^>]+>", "", html).strip(), "content_html": html, "replies": replies, "reply_count": len(replies), "main_author_id": int(main.get("user_id") or 0), "main_author_username": str(main.get("username") or "")}

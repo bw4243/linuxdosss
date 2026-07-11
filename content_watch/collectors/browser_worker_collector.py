@@ -6,6 +6,7 @@ import uuid
 from typing import Any
 
 from ai_comment_core.monitor_source_parser import MonitorSource, build_candidate_urls
+from ai_comment_core.api_scraper import Reply, TopicContent
 from browser_worker.models import WorkerRequest
 
 from . import CollectorFetchError
@@ -53,3 +54,37 @@ class BrowserWorkerCollector:
         rows = result.get("topics", [])
         items = [ApiCollector._row_to_item(tuple(row), source.key) for row in rows if isinstance(row, list) and len(row) == 6]
         return items, str(result.get("method", "browser_json"))
+
+    async def fetch_topic_content(self, topic_id: int, *, max_replies: int | None = None) -> TopicContent | None:
+        response = await self._client.call(
+            WorkerRequest(
+                id=str(uuid.uuid4()), method="fetch_topic", deadline_ms=15_000,
+                payload={"topic_id": topic_id, "max_replies": max_replies or 0},
+            )
+        )
+        if not response.ok:
+            return None
+        result = response.result or {}
+        replies = [
+            Reply(
+                user_id=int(item.get("user_id") or 0),
+                username=str(item.get("username") or ""),
+                content=str(item.get("content") or ""),
+                created_at=str(item.get("created_at") or ""),
+            )
+            for item in result.get("replies", []) if isinstance(item, dict)
+        ]
+        return TopicContent(
+            topic_id=int(result.get("topic_id") or topic_id),
+            title=str(result.get("title") or ""),
+            content=str(result.get("content") or ""),
+            content_html=str(result.get("content_html") or ""),
+            replies=replies,
+            reply_count=int(result.get("reply_count") or len(replies)),
+            main_author_id=int(result.get("main_author_id") or 0),
+            main_author_username=str(result.get("main_author_username") or ""),
+        )
+
+    async def fetch_topic_replies(self, topic_id: int):
+        content = await self.fetch_topic_content(topic_id)
+        return content.replies if content is not None else []

@@ -42,6 +42,18 @@ class _TopicsSession(_Session):
         }
 
 
+class _TopicSession(_Session):
+    async def fetch_json(self, url):
+        return {
+            "id": 42,
+            "title": "Worker topic",
+            "post_stream": {"posts": [
+                {"user_id": 7, "username": "author", "cooked": "<p>Main <b>body</b></p>", "created_at": "2026-07-11T00:00:00Z"},
+                {"user_id": 8, "username": "reply", "cooked": "<p>Reply body</p>", "created_at": "2026-07-11T00:01:00Z"},
+            ]},
+        }
+
+
 @pytest.mark.asyncio
 async def test_service_fetch_json_keeps_response_inside_worker_contract(tmp_path):
     service = BrowserWorkerService(BrowserWorkerConfig.from_root(tmp_path), session=_Session())
@@ -67,3 +79,17 @@ async def test_service_fetch_source_returns_normalized_topic_rows(tmp_path):
         "method": "browser_json",
         "topics": [[42, "https://linux.do/t/worker-topic/42", "A valid worker topic", 7, "2026-07-11T00:00:00Z", "linux.do"]],
     }
+
+
+@pytest.mark.asyncio
+async def test_service_fetch_topic_returns_normalized_content(tmp_path):
+    service = BrowserWorkerService(BrowserWorkerConfig.from_root(tmp_path), session=_TopicSession())
+
+    response = await service.dispatch(
+        WorkerRequest(id="req-4", method="fetch_topic", deadline_ms=100, payload={"topic_id": 42, "max_replies": 1})
+    )
+
+    assert response.ok is True
+    assert response.result["topic_id"] == 42
+    assert response.result["content"] == "Main body"
+    assert response.result["replies"][0]["username"] == "reply"
