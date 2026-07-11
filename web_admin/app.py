@@ -10,6 +10,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
+from browser_worker.client import BrowserWorkerClient
 from watch_runtime import WatchRuntimeAssembly, WatchRuntimeConfig
 
 from .config import WebAdminConfig, load_config
@@ -112,6 +113,10 @@ def create_app(config: WebAdminConfig | None = None) -> FastAPI:
                 user=kw.pop("user", None),
                 role=kw.pop("role", None),
                 **kw,
+            ),
+            browser_worker_client=(
+                BrowserWorkerClient(Path(config.browser_worker_socket_path))
+                if config.browser_worker_enabled else None
             ),
         )
         assembly = WatchRuntimeAssembly(watch_config)

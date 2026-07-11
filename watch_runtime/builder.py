@@ -124,6 +124,7 @@ def build_watch_runtime(
     push_log_hook: Optional[Callable[..., None]] = None,
     audit_hook: Optional[Callable[..., None]] = None,
     extra_notify_channels: Sequence[Any] = (),
+    browser_worker_client: Any = None,
 ) -> dict:
     """Build the full watch runtime component dict.
 
@@ -194,7 +195,13 @@ def build_watch_runtime(
     else:
         logger.info("watch runtime: cookie health check passed at startup")
 
-    api_collector = ApiCollector(api_client)
+    if browser_worker_client is not None:
+        from content_watch.collectors.browser_worker_collector import BrowserWorkerCollector
+
+        api_collector = BrowserWorkerCollector(browser_worker_client)
+        logger.info("watch runtime: browser Worker collector is the primary source path")
+    else:
+        api_collector = ApiCollector(api_client)
     dispatcher = CollectorDispatcher(api_collector)
     watch_settings = settings.watch
 

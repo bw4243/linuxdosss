@@ -36,6 +36,12 @@ class WebAdminConfig:
     watch_sources: str = field(
         default_factory=lambda: _env("WATCH_SOURCES", "latest")
     )
+    browser_worker_enabled: bool = field(
+        default_factory=lambda: _env("BROWSER_WORKER_ENABLED", "true").lower() in ("1", "true", "yes")
+    )
+    browser_worker_socket_path: str = field(
+        default_factory=lambda: _env("BROWSER_WORKER_SOCKET_PATH", "user_data/browser_worker.sock")
+    )
     dev_mode: bool = field(
         default_factory=lambda: _env("DEV_MODE", "").lower() in ("1", "true", "yes")
     )
