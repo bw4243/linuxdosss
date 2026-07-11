@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+from urllib.parse import urlparse
 
 from .config import BrowserWorkerConfig
 from .models import FailureCategory, WorkerError, WorkerRequest, WorkerResponse
@@ -48,6 +49,18 @@ class BrowserWorkerService:
                     return WorkerResponse(request.id, True, {"data": await self._session.fetch_json(url)})
                 except BrowserSession.FetchFailure as exc:
                     return WorkerResponse(request.id, False, error=WorkerError(exc.category, exc.detail))
+            if request.method == "fetch_source":
+                url = str(request.payload.get("url", ""))
+                if not url.startswith("https://linux.do/"):
+                    return WorkerResponse(
+                        request.id, False,
+                        error=WorkerError(FailureCategory.INVALID_REQUEST, "fetch URL must target linux.do"),
+                    )
+                try:
+                    data = await self._session.fetch_json(url)
+                except BrowserSession.FetchFailure as exc:
+                    return WorkerResponse(request.id, False, error=WorkerError(exc.category, exc.detail))
+                return WorkerResponse(request.id, True, {"method": "browser_json", "topics": self._normalize_topics(data, url)})
             return WorkerResponse(
                 request.id, False,
                 error=WorkerError(FailureCategory.INVALID_REQUEST, f"unsupported worker method: {request.method}"),
@@ -67,3 +80,32 @@ class BrowserWorkerService:
         await writer.drain()
         writer.close()
         await writer.wait_closed()
+
+    @staticmethod
+    def _normalize_topics(data: object, source_url: str) -> list[list[object]]:
+        if not isinstance(data, dict):
+            return []
+        records = data.get("topic_list", {}).get("topics", [])
+        if not isinstance(records, list):
+            records = data.get("topics", [])
+        if not isinstance(records, list):
+            return []
+        base = "https://linux.do"
+        site = urlparse(source_url).netloc or "linux.do"
+        topics: list[list[object]] = []
+        for item in records:
+            if not isinstance(item, dict):
+                continue
+            topic_id = item.get("id")
+            title = str(item.get("title") or "").strip()
+            if not isinstance(topic_id, int) or not title:
+                continue
+            slug = str(item.get("slug") or "").strip()
+            url = f"{base}/t/{slug}/{topic_id}" if slug else f"{base}/t/{topic_id}"
+            author_id = None
+            for poster in item.get("posters", []):
+                if isinstance(poster, dict) and poster.get("user_id"):
+                    author_id = poster["user_id"]
+                    break
+            topics.append([topic_id, url, title, author_id, item.get("created_at"), site])
+        return topics
