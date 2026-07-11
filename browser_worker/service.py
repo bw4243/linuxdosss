@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 import re
 import uuid
@@ -12,6 +13,9 @@ from .config import BrowserWorkerConfig
 from .models import FailureCategory, WorkerError, WorkerRequest, WorkerResponse
 from .protocol import decode_message, encode_message
 from .session import BrowserSession, PersistentBrowserSession
+
+
+logger = logging.getLogger(__name__)
 
 
 class BrowserWorkerService:
@@ -82,6 +86,7 @@ class BrowserWorkerService:
             request = WorkerRequest.from_dict(decode_message(await reader.readline()))
             response = await asyncio.wait_for(self.dispatch(request), request.deadline_ms / 1000)
         except Exception:
+            logger.exception("browser worker received an invalid request")
             response = WorkerResponse("unknown", False, error=WorkerError(FailureCategory.INVALID_REQUEST, "invalid worker request"))
         if response.ok:
             payload = {"id": response.id, "ok": True, "result": dict(response.result or {})}
