@@ -46,6 +46,10 @@ class WebAdminConfig:
             raise ConfigError(
                 "WEB_ADMIN_SECRET_KEY must be set (or set WEB_ADMIN_DEV_MODE=1 for development)"
             )
+        if not self.dev_mode and len(self.secret_key.encode("utf-8")) < 32:
+            raise ConfigError(
+                "WEB_ADMIN_SECRET_KEY must be at least 32 bytes in production"
+            )
 
 
 def load_config() -> WebAdminConfig:
