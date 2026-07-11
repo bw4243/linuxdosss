@@ -182,3 +182,7 @@ the cooldown in SQLite and resumes automatically after the deadline.
 To make an emergency API-only rollback, set
 `WEB_ADMIN_BROWSER_WORKER_ENABLED=false` and restart Web Admin. This disables the
 Worker collector but does not restore synchronous browser fallback.
+
+Headless Linux services must set `WEB_ADMIN_BROWSER_WORKER_HEADLESS=true`.
+This mode can detect and report a challenge, but an operator needs a display-capable
+browser session to complete interactive login or verification.

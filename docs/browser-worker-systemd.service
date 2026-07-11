@@ -10,6 +10,7 @@ ExecStart=/usr/bin/python3 -m browser_worker.main
 Restart=on-failure
 RestartSec=15
 Environment=WEB_ADMIN_BROWSER_WORKER_DATA_DIR=/srv/linuxdosss/user_data
+Environment=WEB_ADMIN_BROWSER_WORKER_HEADLESS=true
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=full
