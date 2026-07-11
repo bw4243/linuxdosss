@@ -8,18 +8,21 @@ import os
 from .config import BrowserWorkerConfig
 from .models import FailureCategory, WorkerError, WorkerRequest, WorkerResponse
 from .protocol import decode_message, encode_message
+from .session import BrowserSession, PersistentBrowserSession
 
 
 class BrowserWorkerService:
-    def __init__(self, config: BrowserWorkerConfig) -> None:
+    def __init__(self, config: BrowserWorkerConfig, *, session: object | None = None) -> None:
         self._config = config
         self._server: asyncio.AbstractServer | None = None
         self._lock = asyncio.Lock()
         self._session_revision = 0
+        self._session = session or PersistentBrowserSession(config.profile_path, headless=config.headless)
 
     async def start(self) -> None:
         self._config.socket_path.parent.mkdir(parents=True, exist_ok=True)
         self._config.socket_path.unlink(missing_ok=True)
+        await self._session.close()
         self._server = await asyncio.start_unix_server(self._handle_connection, path=str(self._config.socket_path))
         os.chmod(self._config.socket_path, 0o600)
 
@@ -34,6 +37,17 @@ class BrowserWorkerService:
         async with self._lock:
             if request.method == "health":
                 return WorkerResponse(request.id, True, {"status": "ok", "session_revision": self._session_revision})
+            if request.method == "fetch_json":
+                url = str(request.payload.get("url", ""))
+                if not url.startswith("https://linux.do/"):
+                    return WorkerResponse(
+                        request.id, False,
+                        error=WorkerError(FailureCategory.INVALID_REQUEST, "fetch URL must target linux.do"),
+                    )
+                try:
+                    return WorkerResponse(request.id, True, {"data": await self._session.fetch_json(url)})
+                except BrowserSession.FetchFailure as exc:
+                    return WorkerResponse(request.id, False, error=WorkerError(exc.category, exc.detail))
             return WorkerResponse(
                 request.id, False,
                 error=WorkerError(FailureCategory.INVALID_REQUEST, f"unsupported worker method: {request.method}"),
