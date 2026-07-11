@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import os
 import re
+import uuid
 from urllib.parse import urlparse
 
 from .config import BrowserWorkerConfig
@@ -18,7 +19,7 @@ class BrowserWorkerService:
         self._config = config
         self._server: asyncio.AbstractServer | None = None
         self._lock = asyncio.Lock()
-        self._session_revision = 0
+        self._session_revision = uuid.uuid4().hex
         self._session = session or PersistentBrowserSession(config.profile_path, headless=config.headless)
 
     async def start(self) -> None:

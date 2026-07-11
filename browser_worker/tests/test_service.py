@@ -15,7 +15,9 @@ async def test_service_health_round_trip(tmp_path):
         await service.close()
 
     assert response.ok is True
-    assert response.result == {"status": "ok", "session_revision": 0}
+    assert response.result["status"] == "ok"
+    assert isinstance(response.result["session_revision"], str)
+    assert response.result["session_revision"]
     assert not (tmp_path / "browser_worker.sock").exists()
 
 
