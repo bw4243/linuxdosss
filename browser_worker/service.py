@@ -1,0 +1,144 @@
+"""Local asynchronous Worker service with serialized request dispatch."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import os
+import re
+import uuid
+from urllib.parse import urlparse
+
+from .config import BrowserWorkerConfig
+from .models import FailureCategory, WorkerError, WorkerRequest, WorkerResponse
+from .protocol import decode_message, encode_message
+from .session import BrowserSession, PersistentBrowserSession
+
+
+logger = logging.getLogger(__name__)
+
+
+class BrowserWorkerService:
+    def __init__(self, config: BrowserWorkerConfig, *, session: object | None = None) -> None:
+        self._config = config
+        self._server: asyncio.AbstractServer | None = None
+        self._lock = asyncio.Lock()
+        self._session_revision = uuid.uuid4().hex
+        self._session = session or PersistentBrowserSession(config.profile_path, headless=config.headless)
+
+    async def start(self) -> None:
+        self._config.socket_path.parent.mkdir(parents=True, exist_ok=True)
+        self._config.socket_path.unlink(missing_ok=True)
+        await self._session.close()
+        self._server = await asyncio.start_unix_server(self._handle_connection, path=str(self._config.socket_path))
+        os.chmod(self._config.socket_path, 0o600)
+
+    async def close(self) -> None:
+        if self._server is not None:
+            self._server.close()
+            await self._server.wait_closed()
+            self._server = None
+        self._config.socket_path.unlink(missing_ok=True)
+
+    async def dispatch(self, request: WorkerRequest) -> WorkerResponse:
+        async with self._lock:
+            if request.method == "health":
+                return WorkerResponse(request.id, True, {"status": "ok", "session_revision": self._session_revision})
+            if request.method == "fetch_json":
+                url = str(request.payload.get("url", ""))
+                if not url.startswith("https://linux.do/"):
+                    return WorkerResponse(
+                        request.id, False,
+                        error=WorkerError(FailureCategory.INVALID_REQUEST, "fetch URL must target linux.do"),
+                    )
+                try:
+                    return WorkerResponse(request.id, True, {"data": await self._session.fetch_json(url)})
+                except BrowserSession.FetchFailure as exc:
+                    return WorkerResponse(request.id, False, error=WorkerError(exc.category, exc.detail))
+            if request.method == "fetch_source":
+                url = str(request.payload.get("url", ""))
+                if not url.startswith("https://linux.do/"):
+                    return WorkerResponse(
+                        request.id, False,
+                        error=WorkerError(FailureCategory.INVALID_REQUEST, "fetch URL must target linux.do"),
+                    )
+                try:
+                    data = await self._session.fetch_json(url)
+                except BrowserSession.FetchFailure as exc:
+                    return WorkerResponse(request.id, False, error=WorkerError(exc.category, exc.detail))
+                return WorkerResponse(request.id, True, {"method": "browser_json", "topics": self._normalize_topics(data, url)})
+            if request.method == "fetch_topic":
+                topic_id = request.payload.get("topic_id")
+                if not isinstance(topic_id, int) or topic_id <= 0:
+                    return WorkerResponse(request.id, False, error=WorkerError(FailureCategory.INVALID_REQUEST, "topic_id must be positive"))
+                try:
+                    data = await self._session.fetch_json(f"https://linux.do/t/{topic_id}.json")
+                except BrowserSession.FetchFailure as exc:
+                    return WorkerResponse(request.id, False, error=WorkerError(exc.category, exc.detail))
+                return WorkerResponse(request.id, True, self._normalize_topic(data, topic_id, int(request.payload.get("max_replies") or 0)))
+            return WorkerResponse(
+                request.id, False,
+                error=WorkerError(FailureCategory.INVALID_REQUEST, f"unsupported worker method: {request.method}"),
+            )
+
+    async def _handle_connection(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        try:
+            request = WorkerRequest.from_dict(decode_message(await reader.readline()))
+            response = await asyncio.wait_for(self.dispatch(request), request.deadline_ms / 1000)
+        except Exception:
+            logger.exception("browser worker received an invalid request")
+            response = WorkerResponse("unknown", False, error=WorkerError(FailureCategory.INVALID_REQUEST, "invalid worker request"))
+        if response.ok:
+            payload = {"id": response.id, "ok": True, "result": dict(response.result or {})}
+        else:
+            payload = {"id": response.id, "ok": False, "error": response.error.to_dict() if response.error else {}}
+        writer.write(encode_message(payload))
+        await writer.drain()
+        writer.close()
+        await writer.wait_closed()
+
+    @staticmethod
+    def _normalize_topics(data: object, source_url: str) -> list[list[object]]:
+        if not isinstance(data, dict):
+            return []
+        records = data.get("topic_list", {}).get("topics", [])
+        if not isinstance(records, list):
+            records = data.get("topics", [])
+        if not isinstance(records, list):
+            return []
+        base = "https://linux.do"
+        site = urlparse(source_url).netloc or "linux.do"
+        topics: list[list[object]] = []
+        for item in records:
+            if not isinstance(item, dict):
+                continue
+            topic_id = item.get("id")
+            title = str(item.get("title") or "").strip()
+            if not isinstance(topic_id, int) or not title:
+                continue
+            slug = str(item.get("slug") or "").strip()
+            url = f"{base}/t/{slug}/{topic_id}" if slug else f"{base}/t/{topic_id}"
+            author_id = None
+            for poster in item.get("posters", []):
+                if isinstance(poster, dict) and poster.get("user_id"):
+                    author_id = poster["user_id"]
+                    break
+            topics.append([topic_id, url, title, author_id, item.get("created_at"), site])
+        return topics
+
+    @staticmethod
+    def _normalize_topic(data: object, requested_id: int, max_replies: int) -> dict[str, object]:
+        if not isinstance(data, dict):
+            return {"topic_id": requested_id, "title": "", "content": "", "content_html": "", "replies": [], "reply_count": 0, "main_author_id": 0, "main_author_username": ""}
+        posts = data.get("post_stream", {}).get("posts", [])
+        if not isinstance(posts, list) or not posts:
+            return {"topic_id": int(data.get("id") or requested_id), "title": str(data.get("title") or ""), "content": "", "content_html": "", "replies": [], "reply_count": 0, "main_author_id": 0, "main_author_username": ""}
+        main = posts[0] if isinstance(posts[0], dict) else {}
+        html = str(main.get("cooked") or "")
+        replies = []
+        for post in posts[1: max_replies + 1 if max_replies > 0 else None]:
+            if not isinstance(post, dict):
+                continue
+            reply_html = str(post.get("cooked") or "")
+            replies.append({"user_id": int(post.get("user_id") or 0), "username": str(post.get("username") or ""), "content": re.sub(r"<[^>]+>", "", reply_html).strip(), "created_at": str(post.get("created_at") or "")})
+        return {"topic_id": int(data.get("id") or requested_id), "title": str(data.get("title") or ""), "content": re.sub(r"<[^>]+>", "", html).strip(), "content_html": html, "replies": replies, "reply_count": len(replies), "main_author_id": int(main.get("user_id") or 0), "main_author_username": str(main.get("username") or "")}

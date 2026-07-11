@@ -182,6 +182,7 @@ class SourceResponse(BaseModel):
     last_failure_at: Optional[str] = None
     health_status: str
     consecutive_failures: int = 0
+    retry_after: Optional[str] = None
 
 
 class HitResponse(BaseModel):
@@ -1584,6 +1585,12 @@ def _source_rows(assembly, profile) -> list[SourceResponse]:
         if isinstance(health_snapshot, dict)
         else {}
     )
+    persistent_state_store = None
+    try:
+        runtime = assembly.runtime()
+        persistent_state_store = runtime.get("source_state_store") if isinstance(runtime, dict) else None
+    except Exception:  # noqa: BLE001
+        persistent_state_store = None
 
     rows: list[SourceResponse] = []
     for entry in profile.sources:
@@ -1596,8 +1603,13 @@ def _source_rows(assembly, profile) -> list[SourceResponse]:
         runtime_source = source_health.get(key, {}) if isinstance(source_health, dict) else {}
         if not isinstance(runtime_source, dict):
             runtime_source = {}
+        persistent = persistent_state_store.state_for(key) if persistent_state_store is not None else None
         if not entry.enabled:
             health = "disabled"
+        elif persistent is not None and persistent.status != "healthy":
+            health = persistent.status
+            last_error = persistent.detail or last_error
+            consecutive = persistent.failure_count
         elif latest is None:
             health = "never_run"
         elif last_error:
@@ -1616,11 +1628,12 @@ def _source_rows(assembly, profile) -> list[SourceResponse]:
                 interval_minutes=entry.interval_minutes,
                 last_run_at=last_run_at,
                 last_error=None if last_error is None else str(last_error),
-                last_error_category=runtime_source.get("last_error_category"),
+                last_error_category=(persistent.category if persistent is not None else runtime_source.get("last_error_category")),
                 last_success_at=runtime_source.get("last_success_at"),
                 last_failure_at=runtime_source.get("last_failure_at"),
                 health_status=health,
                 consecutive_failures=consecutive,
+                retry_after=_dt_to_iso(persistent.retry_after) if persistent is not None else None,
             )
         )
     return rows

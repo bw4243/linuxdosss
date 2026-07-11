@@ -13,6 +13,7 @@ import httpx
 
 DEFAULT_BASE_URL = "https://linux.do"
 DEFAULT_CDP_ENDPOINT = "http://127.0.0.1:9222"
+_SUPPORTED_CHROME_IMPERSONATE_VERSIONS = (99, 100, 101, 104, 107, 110, 116, 119, 120, 123, 124, 131, 133, 136, 142, 145, 146)
 
 
 def choose_impersonate(user_agent: str = "", env: Optional[Mapping[str, str]] = None) -> str:
@@ -23,7 +24,9 @@ def choose_impersonate(user_agent: str = "", env: Optional[Mapping[str, str]] = 
         return override
     match = re.search(r"Chrome/(\d+)", user_agent or "")
     if match:
-        return f"chrome{match.group(1)}"
+        requested = int(match.group(1))
+        supported = [version for version in _SUPPORTED_CHROME_IMPERSONATE_VERSIONS if version <= requested]
+        return f"chrome{supported[-1] if supported else _SUPPORTED_CHROME_IMPERSONATE_VERSIONS[0]}"
     return "chrome120"
 
 

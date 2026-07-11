@@ -11,28 +11,18 @@ from ai_comment_core.api_scraper import LinuxDoAPIClient
 from ai_comment_core.monitor_source_parser import MonitorSource, build_candidate_urls
 
 
-def test_browser_fallback_records_missing_dependency(monkeypatch):
-    real_import = builtins.__import__
-
-    def fake_import(name, *args, **kwargs):
-        if name == "browser_factory":
-            raise ModuleNotFoundError("No module named 'cloakbrowser'")
-        return real_import(name, *args, **kwargs)
-
+def test_browser_fallback_reports_worker_required(monkeypatch):
     client = LinuxDoAPIClient()
-    monkeypatch.setattr(builtins, "__import__", fake_import)
-
     assert client._get_browser_topic_page() is None
     assert client.browser_fallback_health()["available"] is False
-    assert client.browser_fallback_health()["reason"] == "missing_dependency"
-    assert "cloakbrowser" in client.browser_fallback_health()["detail"]
+    assert client.browser_fallback_health()["reason"] == "worker_required"
 
 
-def test_browser_fallback_create_failure_classifies_missing_dependency(monkeypatch):
+def test_browser_fallback_does_not_import_browser_factory(monkeypatch):
     module = ModuleType("browser_factory")
 
     def create_browser_page(**_kwargs):
-        raise ModuleNotFoundError("No module named 'cloakbrowser'")
+        raise AssertionError("retired fallback must not create a page")
 
     module.create_browser_page = create_browser_page  # type: ignore[attr-defined]
     monkeypatch.setitem(sys.modules, "browser_factory", module)
@@ -41,8 +31,7 @@ def test_browser_fallback_create_failure_classifies_missing_dependency(monkeypat
 
     assert client._get_browser_topic_page() is None
     assert client.browser_fallback_health()["available"] is False
-    assert client.browser_fallback_health()["reason"] == "missing_dependency"
-    assert "cloakbrowser" in client.browser_fallback_health()["detail"]
+    assert client.browser_fallback_health()["reason"] == "worker_required"
 
 
 def test_topic_browser_fallback_runs_outside_event_loop_thread(monkeypatch):
@@ -162,7 +151,7 @@ def test_get_topics_from_html_records_cloudflare_exception_detail(monkeypatch):
     assert "Cloudflare challenge detected at https://linux.do/latest" in failure.detail
 
 
-def test_browser_fallback_page_is_recreated_when_called_from_different_thread(monkeypatch):
+def test_browser_fallback_does_not_create_pages_from_any_thread(monkeypatch):
     client = LinuxDoAPIClient()
     created_threads: list[int] = []
     quit_threads: list[int] = []
@@ -193,10 +182,10 @@ def test_browser_fallback_page_is_recreated_when_called_from_different_thread(mo
     thread.join(timeout=2)
 
     assert thread.is_alive() is False
-    assert first is not result_holder["page"]
-    assert len(created_threads) == 2
-    assert created_threads[0] != created_threads[1]
-    assert quit_threads
+    assert first is None
+    assert result_holder["page"] is None
+    assert created_threads == []
+    assert quit_threads == []
 
 
 def test_source_browser_fallback_records_xhr_403_diagnostics(monkeypatch):

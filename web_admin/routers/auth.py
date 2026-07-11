@@ -94,6 +94,27 @@ def _clear_refresh_cookie(response: Response, dev_mode: bool) -> None:
     )
 
 
+def _set_access_cookie(response: Response, token: str, dev_mode: bool) -> None:
+    response.set_cookie(
+        key="access_token",
+        value=token,
+        httponly=True,
+        secure=not dev_mode,
+        samesite="lax",
+        path="/",
+    )
+
+
+def _clear_access_cookie(response: Response, dev_mode: bool) -> None:
+    response.delete_cookie(
+        key="access_token",
+        httponly=True,
+        secure=not dev_mode,
+        samesite="lax",
+        path="/",
+    )
+
+
 @router.post("/login", response_model=LoginResponse)
 def login(body: LoginRequest, request: Request, response: Response):
     config = request.app.state.config
@@ -104,6 +125,7 @@ def login(body: LoginRequest, request: Request, response: Response):
     if not _refresh_enabled(request):
         # Legacy mode: simple access token
         token = create_token(user.username, user.role.value, config.secret_key)
+        _set_access_cookie(response, token, config.dev_mode)
         return LoginResponse(access_token=token)
 
     # Refresh mode
@@ -132,6 +154,7 @@ def login(body: LoginRequest, request: Request, response: Response):
     )
 
     _set_refresh_cookie(response, raw_token, expires_at, config.dev_mode)
+    _set_access_cookie(response, access_token, config.dev_mode)
 
     return LoginResponse(
         access_token=access_token,
@@ -237,6 +260,7 @@ def refresh(request: Request, response: Response, refresh_token: Optional[str] =
         expire_minutes=expire_minutes, session_id=new_session_id,
     )
     session_metrics.inc_refresh_attempts("ok")
+    _set_access_cookie(response, access_token, config.dev_mode)
 
     return RefreshResponse(
         access_token=access_token,
@@ -256,7 +280,8 @@ def logout(request: Request, response: Response, refresh_token: Optional[str] = 
         if session and session.revoked_at is None:
             store.revoke(session.id)
             session_metrics.inc_sessions_revoked("user_logout")
-        _clear_refresh_cookie(response, config.dev_mode)
+    _clear_refresh_cookie(response, config.dev_mode)
+    _clear_access_cookie(response, config.dev_mode)
     return {"detail": "Logged out"}
 
 

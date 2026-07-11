@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
-import { api } from '../api/client';
 
 interface UseSSEOptions {
   enabled?: boolean;
@@ -8,11 +7,6 @@ interface UseSSEOptions {
 
 interface UseSSEResult {
   connected: boolean;
-}
-
-interface StreamTokenResponse {
-  token: string;
-  expires_in: number;
 }
 
 /**
@@ -45,24 +39,11 @@ export function useSSE(url: string, options: UseSSEOptions = {}): UseSSEResult {
     // After max retries, stop trying — caller should fall back to polling
   }, [enabled]);
 
-  const connect = useCallback(async () => {
+  const connect = useCallback(() => {
     if (!enabled) return;
-
-    let token: string;
-    try {
-      const tokenResponse = await api.post<StreamTokenResponse>('/me/messages/stream-token');
-      token = tokenResponse.token;
-    } catch {
-      setConnected(false);
-      scheduleReconnect();
-      return;
-    }
     if (cancelledRef.current) return;
 
-    const separator = url.includes('?') ? '&' : '?';
-    const fullUrl = `${url}${separator}token=${encodeURIComponent(token)}`;
-
-    const es = new EventSource(fullUrl);
+    const es = new EventSource(url, { withCredentials: true });
     esRef.current = es;
 
     es.onopen = () => {

@@ -89,6 +89,7 @@ class WatchRuntimeConfig:
     extra_notify_channels_factory: Optional[Callable[[], list[Any]]] = None
     judge_system_prompt: Optional[str] = None
     judge_user_prompt_template: Optional[str] = None
+    browser_worker_client: Optional[Any] = None
 
 
 class WatchRuntimeAssembly:
@@ -213,6 +214,7 @@ class WatchRuntimeAssembly:
                 push_log_hook=self._config.push_log_hook,
                 audit_hook=self._config.audit_hook,
                 extra_notify_channels=self._extra_notify_channels(),
+                browser_worker_client=self._config.browser_worker_client,
             )
         except Exception as exc:  # noqa: BLE001
             self._last_error = f"内容监控运行时初始化失败：{exc}"
