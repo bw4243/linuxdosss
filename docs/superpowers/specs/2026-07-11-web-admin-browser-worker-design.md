@@ -203,3 +203,12 @@ remain enabled because they are independent security fixes.
   `challenge_required` rather than pretending recovery succeeded.
 - Reports may retain sanitized diagnostics and screenshots only under
   `reports/cloudflare/` with restrictive permissions and retention cleanup.
+
+## Implementation Record
+
+Implemented on 2026-07-11 in commits on `feat/web-admin-browser-worker`.
+The Browser Worker owns the only async Playwright lifecycle. Web Admin and the
+watch runtime communicate with it through the local Unix socket and no longer
+create in-process browser pages. The legacy API client remains available only
+for explicit API-only rollback and reports `worker_required` for retired
+browser fallback requests.

@@ -52,3 +52,18 @@ serialized. Web Admin stops recording authentication tokens in access logs.
   rollback.
 - Existing worktree changes: all implementation occurs on
   `feat/web-admin-browser-worker` in its dedicated worktree.
+
+## Implementation Status
+
+Completed on 2026-07-11.
+
+- Added an isolated async Playwright Worker with an owner-only Unix socket,
+  persistent Chromium profile, session revision, structured source/topic RPC,
+  and systemd deployment asset.
+- Switched Web Admin watch collection and topic enrichment to the Worker while
+  retaining an explicit API-only rollback flag.
+- Added persistent source retry state, cooldown enforcement, and source-health
+  API visibility.
+- Replaced URL-token SSE setup with HttpOnly access-cookie authentication,
+  added credential sanitizers, enforced production key strength, and retired
+  in-process browser creation from `api_scraper`.
