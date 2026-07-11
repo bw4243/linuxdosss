@@ -11,6 +11,7 @@ class BrowserWorkerConfig:
     socket_path: Path
     profile_path: Path
     request_timeout_ms: int = 15_000
+    headless: bool = False
 
     @classmethod
     def from_root(cls, root: Path) -> "BrowserWorkerConfig":
