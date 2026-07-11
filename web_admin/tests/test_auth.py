@@ -13,7 +13,7 @@ from web_admin.app import create_app
 def client(tmp_path):
     config = WebAdminConfig(
         db_path=str(tmp_path / "test.db"),
-        secret_key="test-secret",
+        secret_key="test-secret-key-with-at-least-32-bytes",
         dev_mode=True,
         migrations_dir=str(
             os.path.join(os.path.dirname(__file__), "..", "..", "ai_comment_core", "migrations")
