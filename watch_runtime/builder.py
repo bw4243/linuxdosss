@@ -177,6 +177,7 @@ def build_watch_runtime(
         DEFAULT_SYSTEM_PROMPT,
         DEFAULT_USER_PROMPT_TEMPLATE,
     )
+    from watch_runtime.source_state import SourceStateStore
 
     api_client = LinuxDoAPIClient()
 
@@ -305,6 +306,7 @@ def build_watch_runtime(
         "marginal_band": float(getattr(watch_settings, "llm_marginal_band", 2.0)),
         "relevance_threshold": relevance_threshold,
         "audit_hook": audit_hook,
+        "source_state_store": SourceStateStore(store.db_path),
     }
 
 
