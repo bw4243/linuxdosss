@@ -1,0 +1,19 @@
+# Optional FlareSolverr for CF clearance bypass (not the main scrape path).
+# Usage:
+#   docker compose -f docs/docker-compose.flaresolverr.yml up -d
+#   export FLARESOLVERR_ENABLED=true
+#   export FLARESOLVERR_URL=http://127.0.0.1:8191/v1
+#
+# See docs/flaresolverr.md
+
+services:
+  flaresolverr:
+    image: ghcr.io/flaresolverr/flaresolverr:latest
+    container_name: linuxdo-flaresolverr
+    environment:
+      - LOG_LEVEL=info
+      - TZ=Asia/Shanghai
+    ports:
+      # Bind localhost only
+      - "127.0.0.1:8191:8191"
+    restart: unless-stopped

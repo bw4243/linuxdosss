@@ -66,4 +66,33 @@ describe('SessionStatusPage', () => {
 
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/session/refresh'));
   });
+
+  it('shows recovery actions when online verify fails while local status is logged in', async () => {
+    currentRole = 'operator';
+    vi.mocked(api.get).mockImplementation((url: string) => {
+      if (url === '/session/status') {
+        return Promise.resolve({
+          logged_in: true,
+          has_cf_clearance: true,
+          cookie_sources: { browser: false, api: true },
+          checked_at: '2026-07-13T00:00:00+00:00',
+        });
+      }
+      if (url === '/session/verify') {
+        return Promise.resolve({
+          valid: false,
+          message: 'cookie 已过期，请重新登录',
+        });
+      }
+      return Promise.reject(new Error(`unexpected ${url}`));
+    });
+
+    render(<SessionStatusPage />);
+    await userEvent.click(await screen.findByRole('button', { name: '在线验证' }));
+
+    expect(await screen.findByText(/cookie 已过期，请重新登录/)).toBeInTheDocument();
+    expect(await screen.findByText(/恢复登录/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '刷新 Cookie' })).toBeInTheDocument();
+    expect(screen.getByText(/bootstrap_login_profile\.py/)).toBeInTheDocument();
+  });
 });

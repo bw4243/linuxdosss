@@ -76,18 +76,131 @@ class BrowserWorkerService:
                 except BrowserSession.FetchFailure as exc:
                     return WorkerResponse(request.id, False, error=WorkerError(exc.category, exc.detail))
                 return WorkerResponse(request.id, True, self._normalize_topic(data, topic_id, int(request.payload.get("max_replies") or 0)))
+            if request.method == "export_cookies":
+                try:
+                    export = getattr(self._session, "export_cookies", None)
+                    if export is None:
+                        return WorkerResponse(
+                            request.id,
+                            False,
+                            error=WorkerError(FailureCategory.INVALID_REQUEST, "export_cookies unsupported by session"),
+                        )
+                    cookies = await export()
+                except BrowserSession.FetchFailure as exc:
+                    return WorkerResponse(request.id, False, error=WorkerError(exc.category, exc.detail))
+                if not isinstance(cookies, dict):
+                    return WorkerResponse(
+                        request.id,
+                        False,
+                        error=WorkerError(FailureCategory.INTERNAL, "export_cookies returned invalid payload"),
+                    )
+                names = sorted(str(k) for k in cookies.keys())
+                return WorkerResponse(
+                    request.id,
+                    True,
+                    {
+                        "cookies": {str(k): str(v) for k, v in cookies.items()},
+                        "cookie_names": names,
+                        "has_auth": bool(cookies.get("_t") and cookies.get("_forum_session")),
+                        "has_cf": bool(cookies.get("cf_clearance")),
+                    },
+                )
+            if request.method == "ensure_cf":
+                try:
+                    ensure = getattr(self._session, "ensure_cf", None)
+                    if ensure is None:
+                        return WorkerResponse(
+                            request.id,
+                            False,
+                            error=WorkerError(FailureCategory.INVALID_REQUEST, "ensure_cf unsupported by session"),
+                        )
+                    result = await ensure()
+                except BrowserSession.FetchFailure as exc:
+                    return WorkerResponse(request.id, False, error=WorkerError(exc.category, exc.detail))
+                if not isinstance(result, dict):
+                    return WorkerResponse(
+                        request.id,
+                        False,
+                        error=WorkerError(FailureCategory.INTERNAL, "ensure_cf returned invalid payload"),
+                    )
+                # Never include cookie values in ensure_cf result.
+                safe = {
+                    "cf_ready": bool(result.get("cf_ready")),
+                    "cookie_names": list(result.get("cookie_names") or []),
+                    "has_cf": bool(result.get("has_cf")),
+                    "has_auth": bool(result.get("has_auth")),
+                }
+                return WorkerResponse(request.id, True, safe)
+            if request.method == "import_cookies":
+                raw = request.payload.get("cookies")
+                if not isinstance(raw, dict) or not raw:
+                    return WorkerResponse(
+                        request.id,
+                        False,
+                        error=WorkerError(FailureCategory.INVALID_REQUEST, "import_cookies requires cookies map"),
+                    )
+                try:
+                    importer = getattr(self._session, "import_cookies", None)
+                    if importer is None:
+                        return WorkerResponse(
+                            request.id,
+                            False,
+                            error=WorkerError(FailureCategory.INVALID_REQUEST, "import_cookies unsupported by session"),
+                        )
+                    # Values stay in-process; response only returns names/flags.
+                    result = await importer({str(k): str(v) for k, v in raw.items() if v is not None})
+                except BrowserSession.FetchFailure as exc:
+                    return WorkerResponse(request.id, False, error=WorkerError(exc.category, exc.detail))
+                if not isinstance(result, dict):
+                    return WorkerResponse(
+                        request.id,
+                        False,
+                        error=WorkerError(FailureCategory.INTERNAL, "import_cookies returned invalid payload"),
+                    )
+                return WorkerResponse(
+                    request.id,
+                    True,
+                    {
+                        "imported_names": list(result.get("imported_names") or []),
+                        "has_cf": bool(result.get("has_cf")),
+                        "has_auth": bool(result.get("has_auth")),
+                    },
+                )
             return WorkerResponse(
                 request.id, False,
                 error=WorkerError(FailureCategory.INVALID_REQUEST, f"unsupported worker method: {request.method}"),
             )
 
     async def _handle_connection(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        request_id = "unknown"
         try:
             request = WorkerRequest.from_dict(decode_message(await reader.readline()))
+            request_id = request.id
             response = await asyncio.wait_for(self.dispatch(request), request.deadline_ms / 1000)
-        except Exception:
-            logger.exception("browser worker received an invalid request")
-            response = WorkerResponse("unknown", False, error=WorkerError(FailureCategory.INVALID_REQUEST, "invalid worker request"))
+        except asyncio.TimeoutError:
+            logger.exception("browser worker request timed out")
+            response = WorkerResponse(
+                request_id,
+                False,
+                error=WorkerError(FailureCategory.WORKER_UNAVAILABLE, "browser worker request timed out"),
+            )
+        except BrowserSession.FetchFailure as exc:
+            response = WorkerResponse(
+                request_id,
+                False,
+                error=WorkerError(exc.category, exc.detail),
+            )
+        except Exception as exc:
+            # Launch/display/runtime failures are internal, not protocol errors.
+            logger.exception("browser worker request failed")
+            response = WorkerResponse(
+                request_id,
+                False,
+                error=WorkerError(
+                    FailureCategory.INTERNAL,
+                    f"browser worker internal error: {type(exc).__name__}",
+                ),
+            )
         if response.ok:
             payload = {"id": response.id, "ok": True, "result": dict(response.result or {})}
         else:

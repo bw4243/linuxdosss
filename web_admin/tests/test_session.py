@@ -59,7 +59,9 @@ def _auth(token):
 def test_status_no_cookies(client, token, tmp_path):
     """When no cookie files exist, logged_in is False."""
     with patch("web_admin.routers.session._BROWSER_COOKIES", tmp_path / "nope.json"), \
-         patch("web_admin.routers.session._API_COOKIES", tmp_path / "nope.json"):
+         patch("web_admin.routers.session._API_COOKIES", tmp_path / "nope.json"), \
+         patch("web_admin.routers.session._WORKER_PROFILE", tmp_path / "no-profile"), \
+         patch("web_admin.routers.session._WORKER_SOCKET", tmp_path / "no.sock"):
         resp = client.get("/session/status", headers=_auth(token))
     assert resp.status_code == 200
     data = resp.json()
@@ -108,7 +110,9 @@ def test_status_partial_cookies(client, token, tmp_path):
     api_file = tmp_path / "cookies.json"
     api_file.write_text(json.dumps({"_t": "only_t"}))
     with patch("web_admin.routers.session._BROWSER_COOKIES", tmp_path / "nope.json"), \
-         patch("web_admin.routers.session._API_COOKIES", api_file):
+         patch("web_admin.routers.session._API_COOKIES", api_file), \
+         patch("web_admin.routers.session._WORKER_PROFILE", tmp_path / "no-profile"), \
+         patch("web_admin.routers.session._WORKER_SOCKET", tmp_path / "no.sock"):
         resp = client.get("/session/status", headers=_auth(token))
     assert resp.json()["logged_in"] is False
 
@@ -118,7 +122,9 @@ def test_status_malformed_json(client, token, tmp_path):
     api_file = tmp_path / "cookies.json"
     api_file.write_text("NOT JSON {{{")
     with patch("web_admin.routers.session._BROWSER_COOKIES", tmp_path / "nope.json"), \
-         patch("web_admin.routers.session._API_COOKIES", api_file):
+         patch("web_admin.routers.session._API_COOKIES", api_file), \
+         patch("web_admin.routers.session._WORKER_PROFILE", tmp_path / "no-profile"), \
+         patch("web_admin.routers.session._WORKER_SOCKET", tmp_path / "no.sock"):
         resp = client.get("/session/status", headers=_auth(token))
     assert resp.status_code == 200
     assert resp.json()["logged_in"] is False
@@ -134,31 +140,37 @@ def test_status_requires_auth(client):
 
 
 def test_verify_success(client, token, tmp_path):
-    """Valid cookies + successful API call -> valid True with user info."""
-    mock_resp = MagicMock()
-    mock_resp.status_code = 200
-    mock_resp.json.return_value = {
-        "current_user_id": 42,
-        "user": {"id": 42, "username": "testuser"},
-    }
-    anti_cf = MagicMock()
-    anti_cf.load_cookies.return_value = {"_t": "tok", "_forum_session": "sess"}
-    anti_cf.get.return_value = mock_resp
+    """Worker-first probe OK -> valid True."""
+    from web_admin.services.session_health import OnlineHealth
 
-    with patch("web_admin.routers.session.AntiCFSession", return_value=anti_cf):
+    worker_ok = OnlineHealth(
+        cf_ready=True,
+        forum_auth_ready=True,
+        category="ok",
+        detail="在线会话有效（经 Browser Worker 探针）",
+        username="testuser",
+        user_id=42,
+    )
+    with patch(
+        "web_admin.services.session_health.SessionHealthService._probe_online_via_worker",
+        return_value=worker_ok,
+    ):
         resp = client.get("/session/verify", headers=_auth(token))
     data = resp.json()
     assert data["valid"] is True
     assert data["username"] == "testuser"
     assert data["user_id"] == 42
-    anti_cf.get.assert_called_once_with("https://linux.do/session/current.json", timeout=10)
+    assert data.get("category") == "ok"
 
 
-def test_verify_uses_shared_anti_cf_session(client, token):
-    """Online verify should delegate CF-compatible requests to AntiCFSession."""
-    mock_resp = MagicMock()
-    mock_resp.status_code = 200
-    mock_resp.json.return_value = {
+def test_verify_api_fallback_when_worker_unavailable(client, token):
+    """When worker probe is None, fall back to AntiCFSession API path."""
+    notif_resp = MagicMock()
+    notif_resp.status_code = 200
+    notif_resp.json.return_value = {"notifications": []}
+    profile_resp = MagicMock()
+    profile_resp.status_code = 200
+    profile_resp.json.return_value = {
         "current_user": {"id": 42, "username": "testuser"},
     }
     anti_cf = MagicMock()
@@ -168,31 +180,68 @@ def test_verify_uses_shared_anti_cf_session(client, token):
         "cf_clearance": "cf",
         "_rt": "rt",
     }
-    anti_cf.get.return_value = mock_resp
+    anti_cf.get.side_effect = [notif_resp, profile_resp]
 
-    with patch("web_admin.routers.session.AntiCFSession", return_value=anti_cf) as session_cls:
+    with patch(
+        "web_admin.services.session_health.SessionHealthService._probe_online_via_worker",
+        return_value=None,
+    ), patch("web_admin.services.session_health.AntiCFSession", return_value=anti_cf) as session_cls:
         resp = client.get("/session/verify", headers=_auth(token))
 
     data = resp.json()
     assert data["valid"] is True
     assert data["username"] == "testuser"
     session_cls.assert_called_once()
-    anti_cf.get.assert_called_once_with("https://linux.do/session/current.json", timeout=10)
+    assert anti_cf.get.call_args_list[0].args[0] == (
+        "https://linux.do/notifications.json?limit=1"
+    )
 
 
 def test_verify_expired_cookies(client, token):
-    """API returns 401 -> valid False, message mentions expiry."""
+    """notifications.json not_logged_in -> valid False, message mentions re-login."""
     mock_resp = MagicMock()
-    mock_resp.status_code = 401
+    mock_resp.status_code = 403
+    mock_resp.json.return_value = {
+        "error_type": "not_logged_in",
+        "errors": ["You need to be logged in to do that."],
+    }
     anti_cf = MagicMock()
     anti_cf.load_cookies.return_value = {"_t": "tok", "_forum_session": "sess"}
     anti_cf.get.return_value = mock_resp
 
-    with patch("web_admin.routers.session.AntiCFSession", return_value=anti_cf):
+    with patch(
+        "web_admin.services.session_health.SessionHealthService._probe_online_via_worker",
+        return_value=None,
+    ), patch("web_admin.services.session_health.AntiCFSession", return_value=anti_cf):
         resp = client.get("/session/verify", headers=_auth(token))
     data = resp.json()
     assert data["valid"] is False
-    assert "过期" in data["message"]
+    assert "过期" in data["message"] or "重新登录" in data["message"]
+    anti_cf.get.assert_called_once_with(
+        "https://linux.do/notifications.json?limit=1", timeout=10
+    )
+
+
+def test_verify_does_not_treat_session_current_404_as_expiry(client, token):
+    """Missing session/current.json must not alone mark cookies expired."""
+    notif_resp = MagicMock()
+    notif_resp.status_code = 200
+    notif_resp.json.return_value = {"notifications": []}
+    current_resp = MagicMock()
+    current_resp.status_code = 404
+    current_resp.json.side_effect = json.JSONDecodeError("empty", "", 0)
+    anti_cf = MagicMock()
+    anti_cf.load_cookies.return_value = {"_t": "tok", "_forum_session": "sess"}
+    anti_cf.get.side_effect = [notif_resp, current_resp]
+
+    with patch(
+        "web_admin.services.session_health.SessionHealthService._probe_online_via_worker",
+        return_value=None,
+    ), patch("web_admin.services.session_health.AntiCFSession", return_value=anti_cf):
+        resp = client.get("/session/verify", headers=_auth(token))
+    data = resp.json()
+    assert data["valid"] is True
+    assert data.get("username") in (None, "")
 
 
 def test_verify_no_local_cookies(client, token):
@@ -201,7 +250,10 @@ def test_verify_no_local_cookies(client, token):
     anti_cf.load_cookies.return_value = {}
     anti_cf.sync_cookies_from_cdp.return_value = False
 
-    with patch("web_admin.routers.session.AntiCFSession", return_value=anti_cf):
+    with patch(
+        "web_admin.services.session_health.SessionHealthService._probe_online_via_worker",
+        return_value=None,
+    ), patch("web_admin.services.session_health.AntiCFSession", return_value=anti_cf):
         resp = client.get("/session/verify", headers=_auth(token))
     data = resp.json()
     assert data["valid"] is False
@@ -210,9 +262,12 @@ def test_verify_no_local_cookies(client, token):
 
 def test_verify_syncs_from_open_browser_when_local_cookies_are_missing(client, token):
     """Missing API cookies should be imported from an open debugging browser before verify."""
-    mock_resp = MagicMock()
-    mock_resp.status_code = 200
-    mock_resp.json.return_value = {
+    notif_resp = MagicMock()
+    notif_resp.status_code = 200
+    notif_resp.json.return_value = {"notifications": []}
+    profile_resp = MagicMock()
+    profile_resp.status_code = 200
+    profile_resp.json.return_value = {
         "current_user_id": 42,
         "user": {"id": 42, "username": "testuser"},
     }
@@ -222,9 +277,12 @@ def test_verify_syncs_from_open_browser_when_local_cookies_are_missing(client, t
         {"_t": "tok", "_forum_session": "sess"},
     ]
     anti_cf.sync_cookies_from_cdp.return_value = True
-    anti_cf.get.return_value = mock_resp
+    anti_cf.get.side_effect = [notif_resp, profile_resp]
 
-    with patch("web_admin.routers.session.AntiCFSession", return_value=anti_cf):
+    with patch(
+        "web_admin.services.session_health.SessionHealthService._probe_online_via_worker",
+        return_value=None,
+    ), patch("web_admin.services.session_health.AntiCFSession", return_value=anti_cf):
         resp = client.get("/session/verify", headers=_auth(token))
 
     data = resp.json()
@@ -239,7 +297,10 @@ def test_verify_network_error(client, token):
     anti_cf.load_cookies.return_value = {"_t": "tok", "_forum_session": "sess"}
     anti_cf.get.side_effect = httpx.ConnectError("timeout")
 
-    with patch("web_admin.routers.session.AntiCFSession", return_value=anti_cf):
+    with patch(
+        "web_admin.services.session_health.SessionHealthService._probe_online_via_worker",
+        return_value=None,
+    ), patch("web_admin.services.session_health.AntiCFSession", return_value=anti_cf):
         resp = client.get("/session/verify", headers=_auth(token))
     data = resp.json()
     assert data["valid"] is False
@@ -247,7 +308,7 @@ def test_verify_network_error(client, token):
 
 
 def test_verify_malformed_json_response(client, token):
-    """API returns HTTP 200 with non-JSON body -> valid False, no crash."""
+    """Login probe returns HTTP 200 with non-JSON body -> valid False, no crash."""
     mock_resp = MagicMock()
     mock_resp.status_code = 200
     mock_resp.json.side_effect = json.JSONDecodeError("bad json", "", 0)
@@ -255,7 +316,10 @@ def test_verify_malformed_json_response(client, token):
     anti_cf.load_cookies.return_value = {"_t": "tok", "_forum_session": "sess"}
     anti_cf.get.return_value = mock_resp
 
-    with patch("web_admin.routers.session.AntiCFSession", return_value=anti_cf):
+    with patch(
+        "web_admin.services.session_health.SessionHealthService._probe_online_via_worker",
+        return_value=None,
+    ), patch("web_admin.services.session_health.AntiCFSession", return_value=anti_cf):
         resp = client.get("/session/verify", headers=_auth(token))
     data = resp.json()
     assert data["valid"] is False
@@ -265,41 +329,39 @@ def test_verify_malformed_json_response(client, token):
 
 
 def test_refresh_success(client, token):
-    mock_result = MagicMock()
-    mock_result.returncode = 0
-    mock_result.stdout = ""
-    mock_result.stderr = ""
+    from web_admin.services.session_sync import SyncResult
 
-    with patch("web_admin.routers.session.subprocess.run", return_value=mock_result) as mock_run:
+    sync_result = SyncResult(
+        success=True,
+        source="worker",
+        cookie_names=["_t", "_forum_session", "cf_clearance"],
+        has_auth=True,
+        has_cf=True,
+        message="ok",
+        online_valid=True,
+    )
+    with patch("web_admin.routers.session.sync_cookies", return_value=sync_result) as mock_sync:
         resp = client.post("/session/refresh", headers=_auth(token))
     data = resp.json()
     assert data["success"] is True
-    assert data["browser_opened"] is False
-    mock_run.assert_called_once()
-    cmd = mock_run.call_args[0][0]
-    assert cmd[0] == "python3"
-    assert "--once" in cmd
-    assert "--open-browser-on-failure" in cmd
-    assert "--manual-timeout" in cmd
-    assert "45" in cmd
-    assert mock_run.call_args.kwargs["timeout"] == 75
+    assert data["source"] == "worker"
+    assert data["online_valid"] is True
+    mock_sync.assert_called_once()
 
 
 def test_refresh_requires_operator_role(client, viewer_token):
-    with patch("web_admin.routers.session.subprocess.run") as mock_run:
+    with patch("web_admin.routers.session.sync_cookies") as mock_sync:
         resp = client.post("/session/refresh", headers=_auth(viewer_token))
 
     assert resp.status_code == 403
-    mock_run.assert_not_called()
+    mock_sync.assert_not_called()
 
 
 def test_refresh_allows_operator_role(client, operator_token):
-    mock_result = MagicMock()
-    mock_result.returncode = 0
-    mock_result.stdout = ""
-    mock_result.stderr = ""
+    from web_admin.services.session_sync import SyncResult
 
-    with patch("web_admin.routers.session.subprocess.run", return_value=mock_result):
+    sync_result = SyncResult(success=True, source="cdp", message="ok", online_valid=True, has_auth=True, has_cf=True)
+    with patch("web_admin.routers.session.sync_cookies", return_value=sync_result):
         resp = client.post("/session/refresh", headers=_auth(operator_token))
 
     assert resp.status_code == 200
@@ -307,12 +369,15 @@ def test_refresh_allows_operator_role(client, operator_token):
 
 
 def test_refresh_opens_browser_when_manual_login_is_needed(client, token):
-    mock_result = MagicMock()
-    mock_result.returncode = 2
-    mock_result.stdout = "浏览器已打开，请完成登录后再次刷新"
-    mock_result.stderr = ""
+    from web_admin.services.session_sync import SyncResult
 
-    with patch("web_admin.routers.session.subprocess.run", return_value=mock_result):
+    sync_result = SyncResult(
+        success=False,
+        source="legacy",
+        message="浏览器已打开，请完成登录后再次刷新",
+        online_valid=False,
+    )
+    with patch("web_admin.routers.session.sync_cookies", return_value=sync_result):
         resp = client.post("/session/refresh", headers=_auth(token))
 
     data = resp.json()
@@ -322,11 +387,15 @@ def test_refresh_opens_browser_when_manual_login_is_needed(client, token):
 
 
 def test_refresh_failure(client, token):
-    mock_result = MagicMock()
-    mock_result.returncode = 1
-    mock_result.stderr = "cookie file not found"
+    from web_admin.services.session_sync import SyncResult
 
-    with patch("web_admin.routers.session.subprocess.run", return_value=mock_result):
+    sync_result = SyncResult(
+        success=False,
+        source="none",
+        message="cookie file not found",
+        online_valid=False,
+    )
+    with patch("web_admin.routers.session.sync_cookies", return_value=sync_result):
         resp = client.post("/session/refresh", headers=_auth(token))
     data = resp.json()
     assert data["success"] is False
@@ -334,9 +403,60 @@ def test_refresh_failure(client, token):
 
 
 def test_refresh_timeout(client, token):
-    import subprocess
-    with patch("web_admin.routers.session.subprocess.run", side_effect=subprocess.TimeoutExpired(cmd="x", timeout=60)):
+    from web_admin.services.session_sync import SyncResult
+
+    sync_result = SyncResult(success=False, source="legacy", message="刷新超时")
+    with patch("web_admin.routers.session.sync_cookies", return_value=sync_result):
         resp = client.post("/session/refresh", headers=_auth(token))
     data = resp.json()
     assert data["success"] is False
     assert "超时" in data["message"]
+
+
+def test_health_endpoint_returns_local_online_worker(client, token):
+    online = MagicMock()
+    online.cf_ready = True
+    online.forum_auth_ready = False
+    online.category = "auth_expired"
+    online.detail = "cookie 已过期，请重新登录"
+    online.username = None
+    online.user_id = None
+    online.checked_at = "2026-07-13T00:00:00+00:00"
+    online_dict = {
+        "cf_ready": True,
+        "forum_auth_ready": False,
+        "category": "auth_expired",
+        "detail": "cookie 已过期，请重新登录",
+        "username": None,
+        "user_id": None,
+        "checked_at": "2026-07-13T00:00:00+00:00",
+    }
+    local_dict = {
+        "has_auth_cookies": True,
+        "has_cf_clearance": True,
+        "sources": {"api": True, "browser_file": False, "worker_profile": False},
+        "api_cookie_mtime": None,
+        "cookie_names": ["_t", "_forum_session", "cf_clearance"],
+    }
+    worker_dict = {
+        "socket_ok": True,
+        "profile_has_cf": True,
+        "profile_has_auth": False,
+        "profile_cookie_names": ["cf_clearance"],
+        "detail": "",
+    }
+    health = MagicMock()
+    health.to_dict.return_value = {
+        "local": local_dict,
+        "online": online_dict,
+        "worker": worker_dict,
+        "checked_at": "2026-07-13T00:00:00+00:00",
+    }
+    with patch("web_admin.routers.session._health_service") as hs:
+        hs.return_value.build.return_value = health
+        resp = client.get("/session/health", headers=_auth(token))
+    assert resp.status_code == 200
+    data = resp.json()
+    assert data["online"]["category"] == "auth_expired"
+    assert data["local"]["has_auth_cookies"] is True
+    assert data["worker"]["socket_ok"] is True

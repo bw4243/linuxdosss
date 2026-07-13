@@ -262,6 +262,15 @@ class TestWatchRun:
         with pytest.raises(ValueError, match="collector"):
             WatchRun(run_at=NOW, source_key="latest", collector="rss")  # type: ignore[arg-type]
 
+    def test_browser_worker_collector_accepted(self) -> None:
+        run = WatchRun(
+            run_at=NOW,
+            source_key="latest",
+            collector="browser_worker",
+            fetched_count=2,
+        )
+        assert run.collector == "browser_worker"
+
     def test_negative_fetched_count_rejected(self) -> None:
         with pytest.raises(ValueError, match="fetched_count"):
             WatchRun(

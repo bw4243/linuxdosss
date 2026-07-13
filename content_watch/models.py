@@ -38,11 +38,11 @@ WatchHitStatus = Literal["pending", "notified", "skipped"]
 - ``skipped``  — explicitly suppressed (e.g. user dismissed in GUI)
 """
 
-WatchCollectorKind = Literal["api", "gui"]
+WatchCollectorKind = Literal["api", "gui", "browser_worker"]
 """Which collector produced the run. Mirrors P0-6 / P0-7 dispatch."""
 
 _VALID_HIT_STATUSES: frozenset[str] = frozenset({"pending", "notified", "skipped"})
-_VALID_COLLECTOR_KINDS: frozenset[str] = frozenset({"api", "gui"})
+_VALID_COLLECTOR_KINDS: frozenset[str] = frozenset({"api", "gui", "browser_worker"})
 
 
 def _require_non_empty(value: str, field_name: str) -> None:
