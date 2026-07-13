@@ -13,7 +13,12 @@ services:
     environment:
       - LOG_LEVEL=info
       - TZ=Asia/Shanghai
+      # Optional: if you run a local HTTP proxy on the host, use the docker bridge IP.
+      # - PROXY_URL=http://172.17.0.1:7890
     ports:
       # Bind localhost only
       - "127.0.0.1:8191:8191"
+    # If stock bridge networking cannot solve challenges, try host network:
+    # network_mode: host
+    # and remove the ports: section above when using host network.
     restart: unless-stopped

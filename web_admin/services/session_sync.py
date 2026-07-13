@@ -222,60 +222,31 @@ def _flaresolverr_url(env: Optional[Mapping[str, str]] = None) -> str:
     return str(source.get("FLARESOLVERR_URL", "http://127.0.0.1:8191/v1")).rstrip("/")
 
 
-def export_from_flaresolverr(
-    api_cookie_path: Path,
-    *,
-    base_url: str = "https://linux.do",
-    timeout: int = 60,
-    env: Optional[Mapping[str, str]] = None,
-) -> SyncResult:
-    """Optional FlareSolverr bypass to obtain/update cf_clearance.
-
-    Controlled by FLARESOLVERR_ENABLED. Merges returned cookies into the
-    existing API cookie file so forum auth cookies are preserved when present.
-    """
-    if not _flaresolverr_enabled(env):
-        return SyncResult(
-            success=False,
-            source="flaresolverr",
-            message="FlareSolverr disabled",
-        )
-    endpoint = _flaresolverr_url(env)
-    target_url = f"{base_url.rstrip('/')}/"
-    payload = {
-        "cmd": "request.get",
-        "url": target_url,
-        "maxTimeout": max(1000, int(timeout) * 1000),
-    }
+def _flaresolverr_timeout(env: Optional[Mapping[str, str]] = None, default: int = 90) -> int:
+    source = os.environ if env is None else env
+    raw = source.get("FLARESOLVERR_TIMEOUT", str(default))
     try:
-        import httpx
+        return max(15, int(raw))
+    except (TypeError, ValueError):
+        return default
 
-        resp = httpx.post(endpoint, json=payload, timeout=timeout + 5)
-    except Exception as exc:
-        return SyncResult(
-            success=False,
-            source="flaresolverr",
-            message=f"FlareSolverr 请求失败: {type(exc).__name__}",
-        )
-    if resp.status_code != 200:
-        return SyncResult(
-            success=False,
-            source="flaresolverr",
-            message=f"FlareSolverr HTTP {resp.status_code}",
-        )
-    try:
-        body = resp.json()
-    except Exception:
-        return SyncResult(
-            success=False,
-            source="flaresolverr",
-            message="FlareSolverr 返回非 JSON",
-        )
-    if str(body.get("status") or "").lower() not in {"ok", "success"}:
-        msg = str(body.get("message") or body.get("status") or "flaresolverr failed")
-        return SyncResult(success=False, source="flaresolverr", message=msg[:300])
 
-    solution = body.get("solution") or {}
+def _flaresolverr_proxy(env: Optional[Mapping[str, str]] = None) -> Optional[str]:
+    source = os.environ if env is None else env
+    proxy = str(source.get("FLARESOLVERR_PROXY") or "").strip()
+    return proxy or None
+
+
+def _flaresolverr_fallback_worker(env: Optional[Mapping[str, str]] = None) -> bool:
+    source = os.environ if env is None else env
+    # Default ON: linux.do currently defeats stock FlareSolverr; Worker is the real solver.
+    raw = source.get("FLARESOLVERR_FALLBACK_WORKER")
+    if raw is None or str(raw).strip() == "":
+        return True
+    return str(raw).lower() in {"1", "true", "yes"}
+
+
+def _parse_flaresolverr_cookies(solution: Mapping[str, Any]) -> dict[str, str]:
     raw_cookies = solution.get("cookies") or []
     flat: dict[str, str] = {}
     if isinstance(raw_cookies, list):
@@ -290,28 +261,210 @@ def export_from_flaresolverr(
         for name, value in raw_cookies.items():
             if value is not None and str(value) != "":
                 flat[str(name)] = str(value)
+    return flat
 
-    if not flat.get(_CF):
+
+def _call_flaresolverr(
+    *,
+    endpoint: str,
+    target_url: str,
+    timeout: int,
+    proxy: Optional[str] = None,
+    cookies: Optional[list[dict[str, str]]] = None,
+) -> tuple[Optional[dict[str, Any]], str]:
+    """Return (body, error_message). body is set only on HTTP-level success with JSON."""
+    payload: dict[str, Any] = {
+        "cmd": "request.get",
+        "url": target_url,
+        "maxTimeout": max(1000, int(timeout) * 1000),
+    }
+    if proxy:
+        payload["proxy"] = {"url": proxy}
+    if cookies:
+        payload["cookies"] = cookies
+    try:
+        import httpx
+
+        resp = httpx.post(endpoint, json=payload, timeout=timeout + 20)
+    except Exception as exc:
+        return None, f"FlareSolverr 请求失败: {type(exc).__name__}"
+    try:
+        body = resp.json()
+    except Exception:
+        return None, f"FlareSolverr HTTP {resp.status_code} 非 JSON"
+    if not isinstance(body, dict):
+        return None, "FlareSolverr 返回无效 JSON"
+    if resp.status_code != 200 or str(body.get("status") or "").lower() not in {
+        "ok",
+        "success",
+    }:
+        msg = str(body.get("message") or body.get("status") or f"HTTP {resp.status_code}")
+        return body, f"FlareSolverr 失败: {msg[:240]}"
+    return body, ""
+
+
+def export_cf_via_worker(
+    api_cookie_path: Path,
+    worker_socket_path: Path,
+    *,
+    deadline_ms: int = 180_000,
+) -> SyncResult:
+    """Use Browser Worker ensure_cf + export as a CF solver for linux.do."""
+    try:
+        from watch_runtime.session_guard import run_cf_recovery
+    except Exception as exc:
+        return SyncResult(
+            success=False,
+            source="worker_cf",
+            message=f"worker CF recovery unavailable: {type(exc).__name__}",
+        )
+
+    async def _run() -> dict[str, Any]:
+        return await run_cf_recovery(
+            worker_socket_path=Path(worker_socket_path),
+            api_cookie_path=Path(api_cookie_path),
+            deadline_ms=deadline_ms,
+        )
+
+    try:
+        try:
+            result = asyncio.run(_run())
+        except RuntimeError:
+            loop = asyncio.new_event_loop()
+            try:
+                result = loop.run_until_complete(_run())
+            finally:
+                loop.close()
+    except Exception as exc:
+        return SyncResult(
+            success=False,
+            source="worker_cf",
+            message=f"worker CF recovery error: {type(exc).__name__}",
+        )
+
+    if not result.get("success"):
+        return SyncResult(
+            success=False,
+            source="worker_cf",
+            message=str(result.get("detail") or result.get("stage") or "worker CF recovery failed"),
+            cookie_names=list(result.get("cookie_names") or []),
+            has_auth=bool(result.get("has_auth")),
+            has_cf=bool(result.get("has_cf")),
+        )
+    cookies = load_flat_cookies(api_cookie_path)
+    return SyncResult(
+        success=True,
+        source="worker_cf",
+        cookie_names=sorted(cookies.keys()),
+        has_auth=has_auth_cookies(cookies),
+        has_cf=bool(cookies.get(_CF)),
+        message="FlareSolverr 未能解开 linux.do 挑战；已用 Browser Worker ensure_cf 导出 cookie",
+    )
+
+
+def export_from_flaresolverr(
+    api_cookie_path: Path,
+    *,
+    base_url: str = "https://linux.do",
+    timeout: Optional[int] = None,
+    env: Optional[Mapping[str, str]] = None,
+    worker_socket_path: Optional[Path] = None,
+) -> SyncResult:
+    """Optional CF clearance helper.
+
+    1. Try stock FlareSolverr (often times out on linux.do).
+    2. Optionally retry with proxy / existing cookies.
+    3. Fall back to Browser Worker ensure_cf (default) which actually works.
+
+    Controlled by FLARESOLVERR_ENABLED. Worker fallback:
+    FLARESOLVERR_FALLBACK_WORKER (default true).
+    """
+    if not _flaresolverr_enabled(env):
         return SyncResult(
             success=False,
             source="flaresolverr",
-            cookie_names=sorted(flat.keys()),
-            has_auth=has_auth_cookies(flat),
-            has_cf=False,
-            message="FlareSolverr 未返回 cf_clearance",
+            message="FlareSolverr disabled",
         )
+    endpoint = _flaresolverr_url(env)
+    timeout = int(timeout if timeout is not None else _flaresolverr_timeout(env))
+    proxy = _flaresolverr_proxy(env)
+    target_urls = [
+        f"{base_url.rstrip('/')}/",
+        f"{base_url.rstrip('/')}/latest.json",
+    ]
 
-    # Merge with existing API cookies so login session is not wiped.
-    merged = dict(load_flat_cookies(api_cookie_path))
-    merged.update(flat)
-    names = atomic_write_cookies(api_cookie_path, merged)
+    existing = load_flat_cookies(api_cookie_path)
+    primed = [
+        {"name": str(k), "value": str(v)}
+        for k, v in existing.items()
+        if v is not None and str(v) != ""
+    ]
+
+    attempts: list[str] = []
+    for target_url in target_urls:
+        for label, extra in (
+            ("plain", {}),
+            ("proxy", {"proxy": proxy} if proxy else None),
+            ("primed_cookies", {"cookies": primed} if primed else None),
+        ):
+            if extra is None:
+                continue
+            body, err = _call_flaresolverr(
+                endpoint=endpoint,
+                target_url=target_url,
+                timeout=timeout,
+                proxy=extra.get("proxy"),
+                cookies=extra.get("cookies"),
+            )
+            if err:
+                attempts.append(f"{label}:{err[:120]}")
+                continue
+            assert body is not None
+            solution = body.get("solution") or {}
+            if not isinstance(solution, dict):
+                attempts.append(f"{label}:missing solution")
+                continue
+            flat = _parse_flaresolverr_cookies(solution)
+            if not flat.get(_CF):
+                attempts.append(f"{label}:no cf_clearance")
+                continue
+            merged = dict(existing)
+            merged.update(flat)
+            names = atomic_write_cookies(api_cookie_path, merged)
+            return SyncResult(
+                success=True,
+                source="flaresolverr",
+                cookie_names=names,
+                has_auth=has_auth_cookies(merged),
+                has_cf=True,
+                message=f"已从 FlareSolverr 合并 cookie（{label}）",
+            )
+
+    # Stock FlareSolverr currently fails on linux.do CF (timeout / unsolved).
+    # Fall back to the project Browser Worker which already clears CF.
+    if _flaresolverr_fallback_worker(env):
+        sock = worker_socket_path
+        if sock is None:
+            sock = Path(
+                os.environ.get(
+                    "WEB_ADMIN_BROWSER_WORKER_SOCKET_PATH",
+                    str(Path.home() / ".local/share/linuxdo-web-admin/browser_worker.sock"),
+                )
+            )
+        if Path(sock).exists():
+            worker_result = export_cf_via_worker(api_cookie_path, Path(sock))
+            if worker_result.success:
+                return worker_result
+            attempts.append(f"worker_cf:{worker_result.message[:120]}")
+
+    summary = attempts[-1] if attempts else "unknown failure"
     return SyncResult(
-        success=True,
+        success=False,
         source="flaresolverr",
-        cookie_names=names,
-        has_auth=has_auth_cookies(merged),
-        has_cf=bool(merged.get(_CF)),
-        message="已从 FlareSolverr 合并 cookie 到 API 路径",
+        message=(
+            "FlareSolverr 无法通过 linux.do Cloudflare 挑战"
+            f"（{summary}）。请依赖 Browser Worker，或为 FS 配置可用代理/host 网络。"
+        )[:400],
     )
 
 
@@ -379,12 +532,17 @@ def sync_cookies(
             return _maybe_verify(result, api_cookie_path, verify_online, base_url)
 
     # Optional CF clearance helper. Does not replace worker as primary scrape path.
+    # On linux.do, stock FlareSolverr often times out; export_from_flaresolverr
+    # falls back to Browser Worker ensure_cf by default.
     if _flaresolverr_enabled():
-        fs_result = export_from_flaresolverr(api_cookie_path, base_url=base_url)
+        fs_result = export_from_flaresolverr(
+            api_cookie_path,
+            base_url=base_url,
+            worker_socket_path=Path(worker_socket_path) if worker_socket_path else None,
+        )
         attempts.append(fs_result)
-        # FlareSolverr may only refresh CF; accept if cf present even without auth,
-        # but online verify may still fail until forum cookies exist.
-        if fs_result.success and fs_result.has_cf:
+        # Accept CF refresh even without forum auth; verify may still fail.
+        if fs_result.success and (fs_result.has_cf or fs_result.has_auth):
             return _maybe_verify(fs_result, api_cookie_path, verify_online, base_url)
 
     cdp_result = export_from_cdp(api_cookie_path, cdp_endpoint=cdp_endpoint, require_auth=True)

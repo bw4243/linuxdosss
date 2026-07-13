@@ -20,8 +20,21 @@
 |------|------|------|
 | `FLARESOLVERR_ENABLED` | 关闭 | `true` / `1` / `yes` 开启 |
 | `FLARESOLVERR_URL` | `http://127.0.0.1:8191/v1` | FlareSolverr HTTP API |
+| `FLARESOLVERR_TIMEOUT` | `90` | 单次求解超时（秒） |
+| `FLARESOLVERR_PROXY` | 空 | 可选，如 `http://172.17.0.1:7890`（容器访问宿主机代理） |
+| `FLARESOLVERR_FALLBACK_WORKER` | `true` | FS 解不开 linux.do 时，自动用 Browser Worker `ensure_cf` 导出 cookie |
 
 写入的 API cookies 路径仍由项目既有配置决定（如 `USER_DATA_DIR_PATH` / `dev_data/user_data/cookies.json`）。
+
+### 关于 linux.do 超时
+
+实测 **FlareSolverr 3.5.0** 对 `https://linux.do/` 常出现：
+
+`Error solving the challenge. Timeout after N seconds`
+
+原因是站点 Cloudflare 策略（含 5 秒盾/Turnstile）对 FS 内置 Chrome 不友好，**不是 Web Admin 没接到 FS**。  
+因此默认启用 **Worker 回退**：FS 失败后用已验证可用的 Browser Worker 过盾并 `export_cookies`。  
+刷新 Cookie 的 `source` 可能是 `worker_cf`，业务上仍算 CF 恢复成功。
 
 ## Docker 启动（推荐 compose）
 
@@ -82,8 +95,9 @@ curl -s -X POST http://127.0.0.1:8191/v1 \
 1. FlareSolverr 解决的是 **浏览器侧 challenge / clearance**，不是论坛登录本身。  
 2. 对 **Turnstile 强交互** 仍可能失败；人工 VNC / 桌面登录仍是兜底。  
 3. `cf_clearance` 会过期；API/`curl_cffi` 仍可能再被盾，**监控以 Worker 为准**。  
-4. 默认 **关闭**；未部署容器时不要设 `FLARESOLVERR_ENABLED=true`，否则刷新会多一次失败尝试。  
-5. 仅监听本机 `127.0.0.1:8191`，勿对公网暴露。
+4. 默认 **关闭**；开启后若 FS 解不开 linux.do，会自动 Worker 回退（可关 `FLARESOLVERR_FALLBACK_WORKER=false`）。  
+5. 仅监听本机 `127.0.0.1:8191`，勿对公网暴露。  
+6. 若坚持让 **纯 FS** 成功：可尝试 `network_mode: host`、给容器可用代理、或换维护活跃的 fork；本仓库不保证 stock FS 一定能过 linux.do。
 
 ## 验证清单
 
