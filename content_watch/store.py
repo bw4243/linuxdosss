@@ -298,7 +298,7 @@ class WatchStore:
               id INTEGER PRIMARY KEY AUTOINCREMENT,
               run_at TEXT NOT NULL,
               source_key TEXT NOT NULL,
-              collector TEXT NOT NULL CHECK (collector IN ('api', 'gui')),
+              collector TEXT NOT NULL CHECK (collector IN ('api', 'gui', 'browser_worker')),
               fetched_count INTEGER NOT NULL DEFAULT 0,
               hit_count INTEGER NOT NULL DEFAULT 0,
               notify_count INTEGER NOT NULL DEFAULT 0,
@@ -508,7 +508,7 @@ class WatchStore:
               run_at TEXT NOT NULL,
               task_key TEXT NOT NULL,
               source_key TEXT NOT NULL,
-              collector TEXT NOT NULL CHECK (collector IN ('api', 'gui')),
+              collector TEXT NOT NULL CHECK (collector IN ('api', 'gui', 'browser_worker')),
               fetched_count INTEGER NOT NULL DEFAULT 0,
               candidate_count INTEGER NOT NULL DEFAULT 0,
               detected_count INTEGER NOT NULL DEFAULT 0,
@@ -1065,7 +1065,7 @@ class WatchStore:
     @staticmethod
     def _row_to_run(row: sqlite3.Row) -> WatchRun:
         collector = row["collector"]
-        if collector not in ("api", "gui"):
+        if collector not in ("api", "gui", "browser_worker"):
             raise WatchStoreError(f"Unexpected collector value: {collector!r}")
         return WatchRun(
             run_at=_parse_iso_required(row["run_at"]),
@@ -1514,7 +1514,7 @@ class WatchStore:
         claimed_count: int,
         error: Optional[str],
     ) -> int:
-        if collector not in {"api", "gui"}:
+        if collector not in {"api", "gui", "browser_worker"}:
             raise WatchStoreError(f"invalid cdkey collector: {collector!r}")
         with self._txn() as conn:
             cursor = conn.execute(

@@ -11,7 +11,6 @@ from fastapi.testclient import TestClient
 from web_admin.app import _push_log_and_message, create_app
 from web_admin.auth.models import Role
 from web_admin.auth.service import create_user
-from web_admin.auth.tokens import decode_message_stream_token
 from web_admin.config import WebAdminConfig
 from web_admin.routers.messages import _authenticate_sse
 from web_admin.services.messages import InAppMessageService, SSEBroadcaster
@@ -23,7 +22,7 @@ from content_watch.notifier import NotifyPayload
 def client(tmp_path):
     config = WebAdminConfig(
         db_path=str(tmp_path / "test.db"),
-        secret_key="test-secret-key-for-messages-32",
+        secret_key="test-secret-key-for-messages-32x",
         dev_mode=True,
         migrations_dir=str(
             os.path.join(os.path.dirname(__file__), "..", "..", "ai_comment_core", "migrations")
@@ -183,20 +182,19 @@ def test_web_admin_runtime_has_system_alert_dispatcher(client):
     assert runtime["system_alert_dispatcher"] is not None
 
 
-def test_stream_token_is_short_lived_and_access_token_query_is_rejected(client):
+def test_login_sets_access_cookie_for_sse_and_access_token_query_is_rejected(client):
     access_token = _login(client, "admin", "admin123")
 
-    resp = client.post("/me/messages/stream-token", headers=_auth(access_token))
-    assert resp.status_code == 200
-    body = resp.json()
-    assert body["expires_in"] == 60
-    payload = decode_message_stream_token(body["token"], client.app.state.config.secret_key)
-    assert payload is not None
-    assert payload["sub"] == "admin"
+    login_response = client.post("/auth/login", json={"username": "admin", "password": "admin123"})
+    assert "access_token=" in login_response.headers["set-cookie"]
+    assert "HttpOnly" in login_response.headers["set-cookie"]
+
+    request = _make_sse_cookie_request(client, access_token)
+    assert _authenticate_sse(request) == "admin"
 
     # EventSource URLs must not carry the normal access token.
-    rejected = client.get(f"/me/messages/stream?token={access_token}")
-    assert rejected.status_code == 401
+    rejected = _make_sse_query_request(client, access_token)
+    assert _authenticate_sse(rejected) is None
 
 
 def test_message_stream_rejects_revoked_authorization_token(client):
@@ -223,6 +221,42 @@ def _make_sse_request(client: TestClient, access_token: str):
             "path": "/me/messages/stream",
             "headers": [(b"authorization", f"Bearer {access_token}".encode("ascii"))],
             "query_string": b"",
+            "app": client.app,
+            "server": ("testserver", 80),
+            "scheme": "http",
+            "client": ("testclient", 50000),
+        }
+    )
+
+
+def _make_sse_cookie_request(client: TestClient, access_token: str):
+    from starlette.requests import Request
+
+    return Request(
+        {
+            "type": "http",
+            "method": "GET",
+            "path": "/me/messages/stream",
+            "headers": [(b"cookie", f"access_token={access_token}".encode("ascii"))],
+            "query_string": b"",
+            "app": client.app,
+            "server": ("testserver", 80),
+            "scheme": "http",
+            "client": ("testclient", 50000),
+        }
+    )
+
+
+def _make_sse_query_request(client: TestClient, access_token: str):
+    from starlette.requests import Request
+
+    return Request(
+        {
+            "type": "http",
+            "method": "GET",
+            "path": "/me/messages/stream",
+            "headers": [],
+            "query_string": f"token={access_token}".encode("ascii"),
             "app": client.app,
             "server": ("testserver", 80),
             "scheme": "http",

@@ -1,0 +1,4 @@
+{"_example": "Fill with {\"file\": \"<path>\", \"reason\": \"<why>\"}. Put spec/research files only — no code paths. Run `python3 .trellis/scripts/get_context.py --mode packages` to list available specs. Delete this line once real entries are added."}
+{"file": "docs/superpowers/specs/2026-07-11-web-admin-browser-worker-design.md", "reason": "Approved architecture and acceptance criteria."}
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "Backend quality requirements."}
+{"file": ".trellis/spec/frontend/auth-token-storage.md", "reason": "Frontend auth-storage requirements."}

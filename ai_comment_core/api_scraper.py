@@ -645,92 +645,13 @@ class LinuxDoAPIClient:
             return has_core_auth
 
     def _get_browser_topic_page(self):
-        """惰性创建浏览器会话，供 API 被 Cloudflare 阻断时回退抓取。"""
-        if self._browser_topic_page is not None:
-            current_thread_id = threading.get_ident()
-            if self._browser_topic_page_thread_id == current_thread_id:
-                return self._browser_topic_page
-            try:
-                self._browser_topic_page.quit()
-            except Exception:
-                pass
-            self._browser_topic_page = None
-            self._browser_topic_page_thread_id = None
-            self._browser_topic_page_cookie_ready = False
-
-        try:
-            from browser_factory import create_browser_page
-        except Exception as e:
-            self._browser_fallback_health = {
-                "available": False,
-                "reason": self._classify_browser_fallback_error(e),
-                "detail": str(e),
-            }
-            log.warning(f"Browser fallback unavailable: {e}")
-            return None
-
-        if cfg.headless:
-            log.info("Cloudflare browser fallback forces headed mode", component="api_scraper")
-
-        try:
-            page = create_browser_page(
-                headless=False,
-                proxy=cfg.proxy_server,
-                user_data_dir=cfg.user_data_dir,
-                locale='zh-CN',
-                challenge_config={
-                    'challenge_wait_time': 4.0,
-                    'challenge_max_retries': 3,
-                },
-            )
-        except Exception as e:
-            self._browser_fallback_health = {
-                "available": False,
-                "reason": self._classify_browser_fallback_error(e),
-                "detail": str(e),
-            }
-            log.error(f"Failed to create browser fallback page: {e}")
-            return None
-
-        cookies_path = Path(cfg.user_data_dir) / "cookies.json"
-        domain = urlparse(self.base_url).netloc or "linux.do"
-        if cookies_path.exists():
-            try:
-                _raw = json.loads(cookies_path.read_text(encoding="utf-8"))
-                if isinstance(_raw, dict):
-                    _cookies = [
-                        {"name": n, "value": v, "domain": domain, "path": "/"}
-                        for n, v in _raw.items()
-                        if v is not None and v != ""
-                    ]
-                elif isinstance(_raw, list):
-                    _cookies = _raw
-                else:
-                    _cookies = []
-                _blocked = {"email", "destination_url", "sso_destination_url"}
-                _cookies = [c for c in _cookies if c.get("name") not in _blocked]
-                if _cookies:
-                    page.get(f"https://{domain}")
-                    time.sleep(2)
-                    page.add_cookies(_cookies)
-                    page.get(f"https://{domain}")
-                    time.sleep(3)
-                    self._browser_topic_page_cookie_ready = True
-                else:
-                    self._browser_topic_page_cookie_ready = False
-            except Exception as e:
-                log.warning(f"Failed to load browser fallback cookies: {e}")
-        else:
-            log.warning(f"Browser fallback cookie file not found: {cookies_path}")
-
-        self._browser_topic_page = page
-        self._browser_topic_page_thread_id = threading.get_ident()
+        """Legacy API-only fallback is retired; Browser Worker owns sessions."""
         self._browser_fallback_health = {
-            "available": True,
-            "reason": None,
-            "detail": None,
+            "available": False,
+            "reason": "worker_required",
+            "detail": "Use the isolated Browser Worker for challenge recovery.",
         }
-        return self._browser_topic_page
+        return None
 
     def browser_fallback_health(self) -> Dict[str, Any]:
         """Return the latest browser fallback availability snapshot."""

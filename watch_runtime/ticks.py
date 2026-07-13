@@ -248,7 +248,11 @@ async def run_scan_tick(
     )
 
     source_intervals = runtime.get("source_intervals") or {}
+    source_state_store = runtime.get("source_state_store")
     for source in sources:
+        if source_state_store is not None and not source_state_store.may_attempt(source.key):
+            logger.info("watch scan: source %s skipped; retry cooldown active", source.key)
+            continue
         if not _source_due(store, source, source_intervals):
             logger.info(
                 "watch scan: source %s skipped; interval not due",
@@ -279,6 +283,8 @@ async def run_scan_tick(
                 runtime.get("consecutive_fail_threshold", _DEFAULT_CONSECUTIVE_FAIL_THRESHOLD)
             )
             category = getattr(scan_result, "error_category", None) or "unknown"
+            if source_state_store is not None:
+                source_state_store.record_failure(source.key, category, scan_result.error, now=run_at)
             state = record_source_failure(
                 source.key,
                 run_at=run_at,
@@ -644,6 +650,8 @@ async def run_scan_tick(
                     hit_count=hit_count,
                     collector=scan_result.collector_kind,
                 )
+                if source_state_store is not None:
+                    source_state_store.record_success(source.key, now=run_at)
                 alert_dispatcher = runtime.get("system_alert_dispatcher")
                 if alert_dispatcher is not None:
                     from .system_alerts import SystemAlertEvent

@@ -460,6 +460,59 @@ class TestCDKeyRuns(_CDKeyStoreCase):
         self.assertEqual(rows[0]["source_key"], "latest")
         self.assertEqual(rows[0]["claimed_count"], 1)
 
+    def test_record_cdkey_run_accepts_browser_worker(self) -> None:
+        run_id = self.store.record_cdkey_run(
+            run_at=_utc(10),
+            task_key="cdkey::latest",
+            source_key="latest",
+            collector="browser_worker",
+            fetched_count=3,
+            candidate_count=1,
+            detected_count=1,
+            pushed_count=0,
+            claimed_count=0,
+            error=None,
+        )
+        self.assertGreater(run_id, 0)
+
+        rows = self.store.list_recent_cdkey_runs(limit=5)
+        self.assertEqual(rows[0]["collector"], "browser_worker")
+        self.assertEqual(rows[0]["fetched_count"], 3)
+
+    def test_record_cdkey_run_rejects_invalid_collector(self) -> None:
+        with self.assertRaises(WatchStoreError) as ctx:
+            self.store.record_cdkey_run(
+                run_at=_utc(10),
+                task_key="cdkey::latest",
+                source_key="latest",
+                collector="rss",
+                fetched_count=0,
+                candidate_count=0,
+                detected_count=0,
+                pushed_count=0,
+                claimed_count=0,
+                error=None,
+            )
+        self.assertIn("invalid cdkey collector", str(ctx.exception))
+
+    def test_record_watch_run_accepts_browser_worker(self) -> None:
+        run_id = self.store.record_run(
+            WatchRun(
+                run_at=_utc(10),
+                source_key="latest",
+                collector="browser_worker",
+                fetched_count=4,
+                hit_count=1,
+                notify_count=0,
+                error=None,
+            )
+        )
+        self.assertGreater(run_id, 0)
+
+        rows = self.store.list_recent_runs(limit=5)
+        self.assertEqual(rows[0].collector, "browser_worker")
+        self.assertEqual(rows[0].fetched_count, 4)
+
 
 class TestCDKeyManualQueue(_CDKeyStoreCase):
     def test_cdkey_settings_include_failure_cooldown(self) -> None:

@@ -14,10 +14,10 @@ def test_choose_impersonate_prefers_env(monkeypatch) -> None:
     assert choose_impersonate("Mozilla/5.0 Chrome/148.0.0.0") == "chrome116"
 
 
-def test_choose_impersonate_derives_chrome_version(monkeypatch) -> None:
+def test_choose_impersonate_caps_to_supported_chrome_version(monkeypatch) -> None:
     monkeypatch.delenv("CURL_IMPERSONATE", raising=False)
 
-    assert choose_impersonate("Mozilla/5.0 Chrome/148.0.0.0") == "chrome148"
+    assert choose_impersonate("Mozilla/5.0 Chrome/148.0.0.0") == "chrome146"
 
 
 def test_choose_impersonate_falls_back_when_ua_missing(monkeypatch) -> None:
