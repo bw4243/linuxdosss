@@ -1,3 +1,0 @@
-{"file": ".trellis/spec/frontend/index.md", "reason": "对照前端约定检查是否引入禁用技术栈"}
-{"file": ".trellis/tasks/07-13-web-admin-ui-polish/prd.md", "reason": "验收标准 R1–R3 与 AC 列表"}
-{"file": ".trellis/tasks/07-13-web-admin-ui-polish/design.md", "reason": "状态机与边界是否被实现遵守"}
