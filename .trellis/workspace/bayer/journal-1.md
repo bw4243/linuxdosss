@@ -556,3 +556,37 @@ Added direct keyword hit feedback actions on KeywordMonitorPage, covered good/ba
 ### Next Steps
 
 - None - task complete
+
+
+## Session 17: Web Admin UI polish: nav groups and responsive shell
+
+**Date**: 2026-07-13
+**Task**: Web Admin UI polish: nav groups and responsive shell
+**Branch**: `main`
+
+### Summary
+
+Planned and shipped web-admin shell polish on worktree-web-admin-ui-polish: five Chinese-labeled nav groups, desktop collapse persistence, mobile drawer/overlay, shell CSS tokens, frontend layout spec notes. typecheck/lint/77 tests green. Feature commit 610fa4c; task meta 49526e9. Archived task to archive/2026-07/.
+
+### Main Changes
+
+(Add details)
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `610fa4c` | (see git log) |
+| `49526e9` | (see git log) |
+
+### Testing
+
+- [OK] (Add test results)
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- None - task complete
