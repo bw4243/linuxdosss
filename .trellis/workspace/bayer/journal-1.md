@@ -590,3 +590,37 @@ Planned and shipped web-admin shell polish on worktree-web-admin-ui-polish: five
 ### Next Steps
 
 - None - task complete
+
+
+## Session 18: Web Admin list pagination and table polish
+
+**Date**: 2026-07-13
+**Task**: Web Admin list pagination and table polish
+**Branch**: `worktree-web-admin-list-table-polish`
+
+### Summary
+
+Shipped Hits/Audit/Messages true pagination with shared Pagination page size, minimal audit offset+total and messages {items,total} APIs, list-state styles and colour polish. FE 85 tests and BE 24 tests green. Feature 3ee5c08; task meta 0699941.
+
+### Main Changes
+
+(Add details)
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `3ee5c08` | (see git log) |
+| `0699941` | (see git log) |
+
+### Testing
+
+- [OK] (Add test results)
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- None - task complete
