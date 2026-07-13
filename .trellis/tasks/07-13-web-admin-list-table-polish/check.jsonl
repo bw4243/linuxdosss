@@ -1,4 +1,0 @@
-{"file": ".trellis/spec/frontend/index.md", "reason": "禁止重 UI 框架；中文 UI"}
-{"file": ".trellis/spec/backend/error-handling.md", "reason": "分页参数校验与错误行为"}
-{"file": ".trellis/tasks/07-13-web-admin-list-table-polish/prd.md", "reason": "验收标准 AC"}
-{"file": ".trellis/tasks/07-13-web-admin-list-table-polish/design.md", "reason": "API 契约与 Messages 响应形状"}

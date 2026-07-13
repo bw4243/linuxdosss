@@ -1,6 +1,0 @@
-{"file": ".trellis/spec/frontend/index.md", "reason": "SPA 约定、layout/plain CSS、中文 UI"}
-{"file": ".trellis/spec/frontend/api-client.md", "reason": "前端 API 客户端错误形状与请求约定"}
-{"file": ".trellis/spec/backend/index.md", "reason": "后端规范索引"}
-{"file": ".trellis/spec/backend/error-handling.md", "reason": "API 校验与错误处理约定"}
-{"file": ".trellis/tasks/07-13-web-admin-list-table-polish/design.md", "reason": "Audit/Messages 分页契约与兼容策略"}
-{"file": ".trellis/tasks/07-13-web-admin-list-table-polish/implement.md", "reason": "实现顺序与验证"}
