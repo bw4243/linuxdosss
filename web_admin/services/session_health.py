@@ -338,11 +338,14 @@ class SessionHealthService:
                 )
             )
             if notif.ok and isinstance((notif.result or {}).get("data"), dict):
+                username, user_id = await self._worker_profile(client)
                 return OnlineHealth(
                     cf_ready=True,
                     forum_auth_ready=True,
                     category="ok",
                     detail="在线会话有效（经 Browser Worker 探针；API/curl 路径仍可能被 CF 拦截）",
+                    username=username,
+                    user_id=user_id,
                     checked_at=checked,
                 )
 
@@ -417,6 +420,10 @@ class SessionHealthService:
         if resp.status_code != 200:
             return None, None
         data = _response_json(resp)
+        return SessionHealthService._extract_profile(data)
+
+    @staticmethod
+    def _extract_profile(data: Optional[dict[str, Any]]) -> tuple[Optional[str], Optional[int]]:
         if not data:
             return None, None
         user_info = data.get("current_user") or data.get("user") or {}
@@ -432,6 +439,30 @@ class SessionHealthService:
             except (TypeError, ValueError):
                 user_id = None
         return username, user_id
+
+    async def _worker_profile(self, client: Any) -> tuple[Optional[str], Optional[int]]:
+        """Best-effort username lookup via Worker (session/current.json)."""
+        import uuid
+
+        from browser_worker.models import WorkerRequest
+
+        try:
+            resp = await client.call(
+                WorkerRequest(
+                    id=str(uuid.uuid4()),
+                    method="fetch_json",
+                    deadline_ms=20_000,
+                    payload={"url": f"{self.base_url}/session/current.json"},
+                )
+            )
+        except Exception:
+            return None, None
+        if not resp.ok:
+            return None, None
+        data = (resp.result or {}).get("data")
+        if not isinstance(data, dict):
+            return None, None
+        return self._extract_profile(data)
 
     def build(self, *, include_online: Optional[bool] = None) -> SessionHealth:
         local = self.build_local()
