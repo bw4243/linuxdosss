@@ -198,7 +198,7 @@ export function CDKeyPage() {
       <div className="page-header">
         <div>
           <h1>CDKey 监控</h1>
-          <p className="page-subtitle">独立监控 cdk.linux.do 领取链接，复用 Watch 采集与推送。</p>
+          <p className="page-subtitle">独立监控 cdk.linux.do 领取链接，复用监控采集与推送。</p>
         </div>
         <button className="btn btn--primary" onClick={save} disabled={!canEdit || saving}>
           {saving ? '保存中...' : '保存配置'}

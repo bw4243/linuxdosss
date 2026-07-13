@@ -5,7 +5,7 @@ export function NotFoundPage() {
     <div className="page not-found-page">
       <h1>404</h1>
       <p>页面不存在。</p>
-      <Link to="/dashboard" className="link">返回 Dashboard</Link>
+      <Link to="/dashboard" className="link">返回总览</Link>
     </div>
   );
 }

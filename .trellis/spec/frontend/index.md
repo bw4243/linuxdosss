@@ -64,8 +64,20 @@ web_admin/frontend/
 When adding a new feature page:
 - Put the page under `src/pages/`
 - Register it in `src/App.tsx` routes
-- If it appears in the sidebar, add it to `src/layout/navigation.ts` with the correct `minRole`
+- If it appears in the sidebar, add it to the correct **group** in `src/layout/navigation.ts` (`navGroups`), with the correct `minRole` and a 中文 `label` (keep proper nouns like CDKey / LLM in English)
+- Prefer `navGroups`; `navItems` is the flat export (`navGroups.flatMap`) for tests/compat — do not hand-maintain a second list
 - Wrap the route in `PermissionGuard` if it needs role enforcement stricter than viewer
+
+---
+
+## Layout shell (AppLayout / Sidebar)
+
+- **Desktop collapse** persists in `localStorage` key `web-admin.sidebar.collapsed` (`'1'` / `'0'`); default expanded.
+- **Narrow viewport** is `max-width: 768px`: drawer is off by default and **not** persisted; open via hamburger; close via overlay, nav link, or Escape.
+- On media-query flip into mobile, force the drawer closed; on flip back to desktop, clear drawer/overlay and keep the stored desktop collapse.
+- Mobile open state uses modifier `sidebar--drawer-open` / `app-layout--drawer-open`. Do **not** reuse `.sidebar--collapsed` as “drawer open” under the mobile media query (that was a layout bug).
+- Sidebar skips empty groups after `hasMinRole` filtering.
+- Shell tokens and layout styles live in `src/styles/global.css` (plain CSS only).
 
 ---
 
