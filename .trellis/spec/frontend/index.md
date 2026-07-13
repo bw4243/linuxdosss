@@ -81,6 +81,18 @@ When adding a new feature page:
 
 ---
 
+## List pagination (Hits / Audit / Messages)
+
+- Prefer shared `src/components/Pagination.tsx` (`total` / `offset` / `limit` / `onChange`; optional `onLimitChange` with page sizes **20 / 50 / 100**, default **50**).
+- Hits deep-links via URL query `offset` and `limit`. Audit/Messages keep offset in component state; **reset offset to 0** when filters change and a new search/load runs.
+- List loading / empty / error UI should use `list-state` / `list-state--loading` / `list-state--empty` / `list-state--error` (see `global.css`).
+- **API shapes** (do not assume bare arrays for messages):
+  - `GET /watch/hits` → paginated hits (`total`/`offset`/`limit` + items field as today)
+  - `GET /admin/audit-log` → `{ entries, total, limit, offset }`
+  - `GET /me/messages` → `{ items, total, limit, offset }` (breaking vs historical array response; SPA-only consumer)
+
+---
+
 ## Role Hierarchy
 
 Roles are a 3-level hierarchy, defined in `src/auth/roles.ts`:

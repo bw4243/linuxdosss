@@ -35,6 +35,9 @@ export interface AuditEntry {
 
 export interface AuditLogResponse {
   entries: AuditEntry[];
+  total: number;
+  limit: number;
+  offset: number;
 }
 
 // --- Notifier ---

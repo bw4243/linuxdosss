@@ -652,6 +652,9 @@ class AuditEntry(BaseModel):
 
 class AuditLogResponse(BaseModel):
     entries: list[AuditEntry]
+    total: int
+    limit: int
+    offset: int
 
 
 @router.get("/audit-log", response_model=AuditLogResponse)
@@ -663,19 +666,36 @@ def get_audit_log(
     action: Optional[str] = None,
     since: Optional[str] = None,
     until: Optional[str] = None,
-    limit: int = 100,
+    limit: int = Query(100, ge=1, le=500),
+    offset: int = Query(0, ge=0),
     user: User = Depends(_admin_dep),
 ) -> AuditLogResponse:
     log = _get_audit_log(request)
+    filter_user = user_filter or legacy_user_filter
+    safe_limit = max(1, min(int(limit), 500))
+    safe_offset = max(0, int(offset))
     rows = log.query(
-        user=user_filter or legacy_user_filter,
+        user=filter_user,
         target_kind=target_kind,
         action=action,
         since=since,
         until=until,
-        limit=limit,
+        limit=safe_limit,
+        offset=safe_offset,
     )
-    return AuditLogResponse(entries=[AuditEntry(**r.__dict__) for r in rows])
+    total = log.count(
+        user=filter_user,
+        target_kind=target_kind,
+        action=action,
+        since=since,
+        until=until,
+    )
+    return AuditLogResponse(
+        entries=[AuditEntry(**r.__dict__) for r in rows],
+        total=total,
+        limit=safe_limit,
+        offset=safe_offset,
+    )
 
 
 # ---------------------------------------------------------------------------

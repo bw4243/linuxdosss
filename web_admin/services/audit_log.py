@@ -99,17 +99,15 @@ class AuditLog:
         except sqlite3.Error as exc:
             logger.warning("AuditLog: insert failed (%s)", exc)
 
-    def query(
-        self,
+    @staticmethod
+    def _build_filters(
         *,
         user: Optional[str] = None,
         target_kind: Optional[str] = None,
         action: Optional[str] = None,
         since: Optional[str] = None,
         until: Optional[str] = None,
-        limit: int = 100,
-    ) -> List[AuditRow]:
-        limit = max(1, min(int(limit), 500))
+    ) -> tuple[str, list]:
         where: List[str] = []
         params: list = []
         if user:
@@ -128,7 +126,28 @@ class AuditLog:
             where.append("timestamp <= ?")
             params.append(until)
         where_clause = ("WHERE " + " AND ".join(where)) if where else ""
-        params.append(limit)
+        return where_clause, params
+
+    def query(
+        self,
+        *,
+        user: Optional[str] = None,
+        target_kind: Optional[str] = None,
+        action: Optional[str] = None,
+        since: Optional[str] = None,
+        until: Optional[str] = None,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> List[AuditRow]:
+        limit = max(1, min(int(limit), 500))
+        offset = max(0, int(offset))
+        where_clause, params = self._build_filters(
+            user=user,
+            target_kind=target_kind,
+            action=action,
+            since=since,
+            until=until,
+        )
         query = f"""
             SELECT id, timestamp, user, role, method, path,
                    target_kind, target_id, action, before, after, status_code,
@@ -136,12 +155,13 @@ class AuditLog:
               FROM web_admin_audit_log
               {where_clause}
           ORDER BY id DESC
-             LIMIT ?
+             LIMIT ? OFFSET ?
         """
+        query_params = list(params) + [limit, offset]
         try:
             conn = sqlite3.connect(self._db_path)
             try:
-                rows = conn.execute(query, params).fetchall()
+                rows = conn.execute(query, query_params).fetchall()
             finally:
                 conn.close()
         except sqlite3.Error as exc:
@@ -166,6 +186,34 @@ class AuditLog:
             )
             for r in rows
         ]
+
+    def count(
+        self,
+        *,
+        user: Optional[str] = None,
+        target_kind: Optional[str] = None,
+        action: Optional[str] = None,
+        since: Optional[str] = None,
+        until: Optional[str] = None,
+    ) -> int:
+        where_clause, params = self._build_filters(
+            user=user,
+            target_kind=target_kind,
+            action=action,
+            since=since,
+            until=until,
+        )
+        query = f"SELECT COUNT(*) FROM web_admin_audit_log {where_clause}"
+        try:
+            conn = sqlite3.connect(self._db_path)
+            try:
+                row = conn.execute(query, params).fetchone()
+            finally:
+                conn.close()
+        except sqlite3.Error as exc:
+            logger.warning("AuditLog: count failed (%s)", exc)
+            return 0
+        return int(row[0]) if row else 0
 
 
 class AuditLogQueue:
@@ -251,6 +299,7 @@ class AuditLogQueue:
         since: Optional[str] = None,
         until: Optional[str] = None,
         limit: int = 100,
+        offset: int = 0,
     ) -> List[AuditRow]:
         self.drain(timeout=2.0)
         return self._sink.query(
@@ -260,6 +309,25 @@ class AuditLogQueue:
             since=since,
             until=until,
             limit=limit,
+            offset=offset,
+        )
+
+    def count(
+        self,
+        *,
+        user: Optional[str] = None,
+        target_kind: Optional[str] = None,
+        action: Optional[str] = None,
+        since: Optional[str] = None,
+        until: Optional[str] = None,
+    ) -> int:
+        self.drain(timeout=2.0)
+        return self._sink.count(
+            user=user,
+            target_kind=target_kind,
+            action=action,
+            since=since,
+            until=until,
         )
 
     def drain(self, *, timeout: Optional[float] = 5.0) -> bool:

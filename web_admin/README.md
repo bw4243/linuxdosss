@@ -123,7 +123,7 @@ venv312\Scripts\python.exe -m web_admin.main
 | POST | `/admin/notifier/{channel}/enable` | 启用 channel | admin |
 | POST | `/admin/notifier/{channel}/disable` | 停用 channel | admin |
 | POST | `/admin/notifier/{channel}/test` | 发送测试推送并写入 push log | admin |
-| GET | `/admin/audit-log` | 查询写操作审计日志（支持 `user/action/target_kind/since/until/limit`） | admin |
+| GET | `/admin/audit-log` | 查询写操作审计日志（支持 `user/action/target_kind/since/until/limit/offset`；响应 `{entries,total,limit,offset}`） | admin |
 
 ## Auth · JWT refresh + sessions
 

@@ -4,13 +4,24 @@ import { api } from '../api/client';
 import { Pagination } from '../components/Pagination';
 import type { PaginatedHits } from '../types/hits';
 
-const PAGE_SIZE = 50;
+const PAGE_SIZE_OPTIONS = [20, 50, 100];
+const DEFAULT_PAGE_SIZE = 50;
 
-function parseOffsetParam(value: string | null): number {
+function parseLimitParam(value: string | null): number {
+  if (!value) return DEFAULT_PAGE_SIZE;
+  const parsed = Number.parseInt(value, 10);
+  if (!Number.isFinite(parsed) || !PAGE_SIZE_OPTIONS.includes(parsed)) {
+    return DEFAULT_PAGE_SIZE;
+  }
+  return parsed;
+}
+
+function parseOffsetParam(value: string | null, limit: number): number {
   if (!value) return 0;
   const parsed = Number.parseInt(value, 10);
   if (!Number.isFinite(parsed) || parsed < 0) return 0;
-  return Math.floor(parsed / PAGE_SIZE) * PAGE_SIZE;
+  const safeLimit = Math.max(1, limit);
+  return Math.floor(parsed / safeLimit) * safeLimit;
 }
 
 function formatTime(dateStr: string | null | undefined): string {
@@ -40,39 +51,49 @@ export function HitsPage() {
   const navigate = useNavigate();
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
-  const offset = parseOffsetParam(searchParams.get('offset'));
+  const limit = parseLimitParam(searchParams.get('limit'));
+  const offset = parseOffsetParam(searchParams.get('offset'), limit);
   const [data, setData] = useState<PaginatedHits | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const requestIdRef = useRef(0);
 
-  const updateOffset = useCallback((newOffset: number, replace = false) => {
+  const updateParams = useCallback((nextOffset: number, nextLimit: number, replace = false) => {
     setSearchParams((prev) => {
       const next = new URLSearchParams(prev);
-      if (newOffset <= 0) {
+      if (nextOffset <= 0) {
         next.delete('offset');
       } else {
-        next.set('offset', String(newOffset));
+        next.set('offset', String(nextOffset));
+      }
+      if (nextLimit === DEFAULT_PAGE_SIZE) {
+        next.delete('limit');
+      } else {
+        next.set('limit', String(nextLimit));
+      }
+      // Avoid redundant history updates that can re-trigger effects.
+      if (next.toString() === prev.toString()) {
+        return prev;
       }
       return next;
     }, { replace });
   }, [setSearchParams]);
 
-  const fetchHits = useCallback(async (currentOffset: number) => {
+  const fetchHits = useCallback(async (currentOffset: number, currentLimit: number) => {
     const requestId = requestIdRef.current + 1;
     requestIdRef.current = requestId;
     setLoading(true);
     setError(null);
     try {
       const result = await api.get<PaginatedHits>(
-        `/watch/hits?limit=${PAGE_SIZE}&offset=${currentOffset}`,
+        `/watch/hits?limit=${currentLimit}&offset=${currentOffset}`,
       );
       if (requestId !== requestIdRef.current) return;
-      const safeLimit = result.limit > 0 ? result.limit : PAGE_SIZE;
+      const safeLimit = result.limit > 0 ? result.limit : currentLimit;
       if (result.total > 0 && result.offset >= result.total) {
         const lastPageOffset = Math.floor((result.total - 1) / safeLimit) * safeLimit;
         if (lastPageOffset !== currentOffset) {
-          updateOffset(lastPageOffset, true);
+          updateParams(lastPageOffset, safeLimit, true);
           return;
         }
       }
@@ -85,24 +106,36 @@ export function HitsPage() {
         setLoading(false);
       }
     }
-  }, [updateOffset]);
+  }, [updateParams]);
 
+  // Normalize invalid deep-link params once when search string changes.
   useEffect(() => {
     const rawOffset = searchParams.get('offset');
-    const normalizedOffset = parseOffsetParam(rawOffset);
+    const rawLimit = searchParams.get('limit');
+    const normalizedLimit = parseLimitParam(rawLimit);
+    const normalizedOffset = parseOffsetParam(rawOffset, normalizedLimit);
     const canonicalOffset = normalizedOffset > 0 ? String(normalizedOffset) : null;
-    if (rawOffset !== canonicalOffset) {
-      updateOffset(normalizedOffset, true);
+    const canonicalLimit = normalizedLimit === DEFAULT_PAGE_SIZE ? null : String(normalizedLimit);
+    if (rawOffset !== canonicalOffset || rawLimit !== canonicalLimit) {
+      updateParams(normalizedOffset, normalizedLimit, true);
     }
-  }, [searchParams, updateOffset]);
+  }, [searchParams, updateParams]);
 
+  // Fetch only when page coordinates change (not when callback identity churns).
   useEffect(() => {
-    void fetchHits(offset);
-  }, [offset, fetchHits]);
+    void fetchHits(offset, limit);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- intentional: key on offset/limit only
+  }, [offset, limit]);
 
   function handlePageChange(newOffset: number) {
     if (newOffset !== offset) {
-      updateOffset(newOffset);
+      updateParams(newOffset, limit);
+    }
+  }
+
+  function handleLimitChange(newLimit: number) {
+    if (newLimit !== limit) {
+      updateParams(0, newLimit);
     }
   }
 
@@ -111,14 +144,18 @@ export function HitsPage() {
       <h1>命中记录</h1>
 
       {loading ? (
-        <div className="card-loading"><div className="loading-spinner" /></div>
+        <div className="list-state list-state--loading">
+          <div className="loading-spinner" />
+        </div>
       ) : error ? (
-        <div className="error-alert">
+        <div className="list-state list-state--error error-alert">
           <p>{error}</p>
-          <button className="btn-retry" onClick={() => fetchHits(offset)}>重试</button>
+          <button type="button" className="btn-retry" onClick={() => fetchHits(offset, limit)}>
+            重试
+          </button>
         </div>
       ) : !data || data.total === 0 ? (
-        <p className="empty-state">暂无数据</p>
+        <p className="list-state list-state--empty empty-state">暂无数据</p>
       ) : (
         <>
           <div className="table-wrapper">
@@ -136,7 +173,7 @@ export function HitsPage() {
               <tbody>
                 {data.items.length === 0 ? (
                   <tr>
-                    <td colSpan={6} className="empty-state">
+                    <td colSpan={6} className="list-state list-state--empty empty-state">
                       当前页暂无数据
                     </td>
                   </tr>
@@ -171,6 +208,8 @@ export function HitsPage() {
             offset={data.offset}
             limit={data.limit}
             onChange={handlePageChange}
+            pageSizeOptions={PAGE_SIZE_OPTIONS}
+            onLimitChange={handleLimitChange}
           />
         </>
       )}

@@ -180,6 +180,37 @@ class TestAuditLogQuery:
         rows = _audit_rows(client, admin_token, limit=2)
         assert len(rows) <= 2
 
+    def test_offset_and_total(self, client, admin_token):
+        for i in range(5):
+            client.put(
+                "/admin/settings/WATCH_DEDUP_COOLDOWN_HOURS",
+                headers=_auth(admin_token),
+                json={"value": 20.0 + i},
+            )
+        resp = client.get(
+            "/admin/audit-log",
+            headers=_auth(admin_token),
+            params={"limit": 2, "offset": 0, "user": "admin"},
+        )
+        assert resp.status_code == 200
+        body = resp.json()
+        assert body["limit"] == 2
+        assert body["offset"] == 0
+        assert body["total"] >= 5
+        assert len(body["entries"]) == 2
+
+        page2 = client.get(
+            "/admin/audit-log",
+            headers=_auth(admin_token),
+            params={"limit": 2, "offset": 2, "user": "admin"},
+        ).json()
+        assert page2["offset"] == 2
+        assert page2["total"] == body["total"]
+        assert len(page2["entries"]) == 2
+        assert {e["id"] for e in body["entries"]}.isdisjoint(
+            {e["id"] for e in page2["entries"]}
+        )
+
 
 class TestAuditLogQueue:
     def test_record_only_enqueues_until_drain(self):

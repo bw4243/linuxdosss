@@ -18,7 +18,13 @@
   --color-border: #e5e7eb;
   --color-error: #dc2626;
   --color-success: #16a34a;
+  --color-info: #2563eb;
   --color-overlay: rgba(0, 0, 0, 0.45);
+  --table-header-bg: #f3f4f6;
+  --table-row-hover: #eef2ff;
+  --pagination-border: #d1d5db;
+  --pagination-btn-active-bg: #0f3460;
+  --list-empty-bg: #f9fafb;
   --nav-group-label-color: rgba(255, 255, 255, 0.45);
   --sidebar-width: 240px;
   --sidebar-collapsed-width: 56px;
@@ -622,12 +628,20 @@ input {
 }
 
 .data-table th {
-  background: #f9fafb;
-  font-weight: 600;
+  background: var(--table-header-bg);
+  font-weight: 700;
   color: var(--color-text-muted);
   font-size: 0.8rem;
   text-transform: uppercase;
   letter-spacing: 0.02em;
+}
+
+.data-table tbody tr {
+  transition: background var(--transition);
+}
+
+.data-table tbody tr:hover {
+  background: var(--table-row-hover);
 }
 
 .data-table tbody tr:last-child td {
@@ -636,11 +650,10 @@ input {
 
 .data-table--clickable tbody tr {
   cursor: pointer;
-  transition: background var(--transition);
 }
 
 .data-table--clickable tbody tr:hover {
-  background: #f3f4f6;
+  background: var(--table-row-hover);
 }
 
 .tr-clickable {
@@ -774,6 +787,33 @@ input {
   color: var(--color-text-muted);
   padding: 2rem 0;
   text-align: center;
+}
+
+.list-state {
+  margin: 1rem 0;
+  border-radius: var(--radius);
+}
+
+.list-state--loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 8rem;
+  color: var(--color-text-muted);
+  background: var(--list-empty-bg);
+  border: 1px dashed var(--color-border);
+}
+
+.list-state--empty {
+  color: var(--color-text-muted);
+  background: var(--list-empty-bg);
+  border: 1px dashed var(--color-border);
+  padding: 2rem 1rem;
+  text-align: center;
+}
+
+.list-state--error {
+  margin: 1rem 0;
 }
 
 .btn-retry {

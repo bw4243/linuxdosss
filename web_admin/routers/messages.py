@@ -36,8 +36,21 @@ def list_messages(
 ):
     """List messages for the current user."""
     svc = request.app.state.messages
-    messages = svc.list_messages(user.username, unread_only=unread_only, limit=limit, offset=offset)
-    return messages
+    safe_limit = max(1, min(int(limit), 200))
+    safe_offset = max(0, int(offset))
+    messages = svc.list_messages(
+        user.username,
+        unread_only=unread_only,
+        limit=safe_limit,
+        offset=safe_offset,
+    )
+    total = svc.count_messages(user.username, unread_only=unread_only)
+    return {
+        "items": messages,
+        "total": total,
+        "limit": safe_limit,
+        "offset": safe_offset,
+    }
 
 
 @router.get("/unread-count")

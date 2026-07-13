@@ -61,8 +61,14 @@ def test_broadcast_messages_have_per_user_read_and_delete_state(client):
 
     assert {"admin", "op1", "op2"}.issubset(created)
 
-    op1_messages = client.get("/me/messages", headers=_auth(token1)).json()
-    op2_messages = client.get("/me/messages", headers=_auth(token2)).json()
+    op1_payload = client.get("/me/messages", headers=_auth(token1)).json()
+    op2_payload = client.get("/me/messages", headers=_auth(token2)).json()
+    assert op1_payload["total"] == 1
+    assert op2_payload["total"] == 1
+    assert op1_payload["limit"] == 50
+    assert op1_payload["offset"] == 0
+    op1_messages = op1_payload["items"]
+    op2_messages = op2_payload["items"]
     assert len(op1_messages) == 1
     assert len(op2_messages) == 1
     assert op1_messages[0]["id"] != op2_messages[0]["id"]
@@ -74,8 +80,9 @@ def test_broadcast_messages_have_per_user_read_and_delete_state(client):
 
     resp = client.delete(f"/me/messages/{op1_messages[0]['id']}", headers=_auth(token1))
     assert resp.status_code == 200
-    assert client.get("/me/messages", headers=_auth(token1)).json() == []
-    assert len(client.get("/me/messages", headers=_auth(token2)).json()) == 1
+    assert client.get("/me/messages", headers=_auth(token1)).json()["items"] == []
+    assert client.get("/me/messages", headers=_auth(token1)).json()["total"] == 0
+    assert len(client.get("/me/messages", headers=_auth(token2)).json()["items"]) == 1
 
 
 def test_legacy_null_user_broadcast_is_materialized_before_mutation(client):
@@ -95,8 +102,8 @@ def test_legacy_null_user_broadcast_is_materialized_before_mutation(client):
     resp = client.post(f"/me/messages/{message_id}/read", headers=_auth(token1))
     assert resp.status_code == 200
 
-    op1_messages = client.get("/me/messages", headers=_auth(token1)).json()
-    op2_messages = client.get("/me/messages", headers=_auth(token2)).json()
+    op1_messages = client.get("/me/messages", headers=_auth(token1)).json()["items"]
+    op2_messages = client.get("/me/messages", headers=_auth(token2)).json()["items"]
     assert op1_messages[0]["is_read"] is True
     assert op2_messages[0]["is_read"] is False
     assert op2_messages[0]["id"] != message_id
@@ -162,6 +169,26 @@ def test_system_alert_hook_creates_broadcast_message(client):
     assert rows[0]["category"] == "system"
     assert rows[0]["title"] == "Watch degraded: latest"
     assert "cloudflare_challenge" in rows[0]["body"]
+
+
+def test_list_messages_returns_paginated_shape(client):
+    create_user(client.app.state.config.db_path, "op1", "pass123", Role.operator)
+    token = _login(client, "op1")
+    svc = client.app.state.messages
+    for i in range(3):
+        svc.create_message(title=f"m{i}", body=f"b{i}", category="info", user="op1")
+
+    page1 = client.get("/me/messages?limit=2&offset=0", headers=_auth(token)).json()
+    page2 = client.get("/me/messages?limit=2&offset=2", headers=_auth(token)).json()
+
+    assert page1["total"] == 3
+    assert page1["limit"] == 2
+    assert page1["offset"] == 0
+    assert len(page1["items"]) == 2
+    assert page2["total"] == 3
+    assert page2["offset"] == 2
+    assert len(page2["items"]) == 1
+    assert page1["items"][0]["id"] != page2["items"][0]["id"]
 
 
 def test_web_admin_runtime_has_inapp_channel_without_external_notifier(client):

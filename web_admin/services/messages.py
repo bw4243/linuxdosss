@@ -137,6 +137,14 @@ class InAppMessageService:
             logger.warning("InAppMessageService: link lookup failed (%s)", exc)
             return False
 
+    @staticmethod
+    def _list_where(user: str, *, unread_only: bool = False) -> tuple[str, list]:
+        where = "(user = ? OR user IS NULL)"
+        params: list = [user]
+        if unread_only:
+            where += " AND is_read = 0"
+        return where, params
+
     def list_messages(
         self,
         user: str,
@@ -149,11 +157,7 @@ class InAppMessageService:
         limit = max(1, min(int(limit), 200))
         offset = max(0, int(offset))
 
-        where = "(user = ? OR user IS NULL)"
-        params: list = [user]
-
-        if unread_only:
-            where += " AND is_read = 0"
+        where, params = self._list_where(user, unread_only=unread_only)
 
         query = f"""
             SELECT id, user, title, body, category, link, is_read, created_at, read_at
@@ -189,6 +193,26 @@ class InAppMessageService:
             }
             for row in rows
         ]
+
+    def count_messages(
+        self,
+        user: str,
+        *,
+        unread_only: bool = False,
+    ) -> int:
+        """Count messages for a user (includes broadcasts where user IS NULL)."""
+        where, params = self._list_where(user, unread_only=unread_only)
+        query = f"SELECT COUNT(*) FROM web_admin_inapp_messages WHERE {where}"
+        try:
+            conn = sqlite3.connect(self._db_path)
+            try:
+                row = conn.execute(query, params).fetchone()
+                return int(row[0]) if row else 0
+            finally:
+                conn.close()
+        except sqlite3.Error as exc:
+            logger.warning("InAppMessageService: count failed (%s)", exc)
+            return 0
 
     def unread_count(self, user: str) -> int:
         """Count unread messages for a user (including broadcasts)."""

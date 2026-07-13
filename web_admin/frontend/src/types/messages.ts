@@ -9,6 +9,13 @@ export interface InAppMessage {
   read_at: string | null;
 }
 
+export interface MessagesListResponse {
+  items: InAppMessage[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
 export interface UnreadCountResponse {
   count: number;
 }

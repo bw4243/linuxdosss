@@ -1,44 +1,106 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../api/client';
+import { Pagination } from '../components/Pagination';
 import { useToast } from '../components/Toast';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { useSSE } from '../hooks/useSSE';
 import { usePolling } from '../hooks/usePolling';
-import type { InAppMessage } from '../types/messages';
+import type { InAppMessage, MessagesListResponse } from '../types/messages';
+
+const PAGE_SIZE_OPTIONS = [20, 50, 100];
+const DEFAULT_LIMIT = 50;
 
 export function MessagesPage() {
   const [messages, setMessages] = useState<InAppMessage[]>([]);
+  const [total, setTotal] = useState(0);
+  const [offset, setOffset] = useState(0);
+  const [limit, setLimit] = useState(DEFAULT_LIMIT);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [unreadOnly, setUnreadOnly] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<number | null>(null);
   const [actionLoading, setActionLoading] = useState(false);
   const { showToast } = useToast();
   const navigate = useNavigate();
+  const requestIdRef = useRef(0);
+  const showToastRef = useRef(showToast);
+  showToastRef.current = showToast;
 
-  const fetchMessages = useCallback(async () => {
+  const buildQuery = useCallback((currentOffset: number, currentLimit: number, onlyUnread: boolean) => {
+    const params = new URLSearchParams();
+    if (onlyUnread) params.set('unread_only', 'true');
+    params.set('limit', String(currentLimit));
+    params.set('offset', String(currentOffset));
+    return params.toString();
+  }, []);
+
+  const fetchMessages = useCallback(async (
+    currentOffset: number,
+    currentLimit: number,
+    onlyUnread: boolean,
+  ) => {
+    const requestId = requestIdRef.current + 1;
+    requestIdRef.current = requestId;
+    setLoading(true);
+    setError(null);
     try {
-      const params = new URLSearchParams();
-      if (unreadOnly) params.set('unread_only', 'true');
-      const data = await api.get<InAppMessage[]>(`/me/messages?${params}`);
-      setMessages(data);
+      const data = await api.get<MessagesListResponse>(
+        `/me/messages?${buildQuery(currentOffset, currentLimit, onlyUnread)}`,
+      );
+      if (requestId !== requestIdRef.current) return;
+
+      const safeLimit = data.limit > 0 ? data.limit : currentLimit;
+      if (data.total > 0 && data.offset >= data.total) {
+        const lastPageOffset = Math.floor((data.total - 1) / safeLimit) * safeLimit;
+        if (lastPageOffset !== currentOffset) {
+          setOffset(lastPageOffset);
+          return;
+        }
+      }
+      setMessages(data.items);
+      setTotal(data.total);
+      setLimit(safeLimit);
+      setOffset(data.offset);
     } catch (err) {
-      showToast('error', err instanceof Error ? err.message : '加载消息失败');
+      if (requestId !== requestIdRef.current) return;
+      const message = err instanceof Error ? err.message : '加载消息失败';
+      setError(message);
+      showToastRef.current('error', message);
     } finally {
-      setLoading(false);
+      if (requestId === requestIdRef.current) {
+        setLoading(false);
+      }
     }
-  }, [unreadOnly, showToast]);
+  }, [buildQuery]);
 
   useEffect(() => {
-    setLoading(true);
-    fetchMessages();
-  }, [fetchMessages]);
+    void fetchMessages(offset, limit, unreadOnly);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- key on page/filter state only
+  }, [offset, limit, unreadOnly]);
 
-  // SSE for real-time updates
+  // SSE for real-time updates (prepend only on first page; do not force page reset).
+  // New messages are always unread, so unread_only filter still receives them.
   const handleSSEMessage = useCallback((data: unknown) => {
     const msg = data as InAppMessage;
-    setMessages((prev) => [{ ...msg, is_read: false, read_at: null, created_at: new Date().toISOString() }, ...prev]);
-  }, []);
+    if (offset !== 0) {
+      setTotal((prev) => prev + 1);
+      return;
+    }
+    setMessages((prev) => {
+      const next = [
+        {
+          ...msg,
+          is_read: false,
+          read_at: null,
+          created_at: msg.created_at || new Date().toISOString(),
+        },
+        ...prev,
+      ];
+      return next.slice(0, limit);
+    });
+    setTotal((prev) => prev + 1);
+  }, [limit, offset]);
 
   const { connected } = useSSE('/me/messages/stream', {
     onMessage: handleSSEMessage,
@@ -46,17 +108,47 @@ export function MessagesPage() {
 
   // Fallback polling when SSE is not connected
   usePolling(
-    () => api.get<InAppMessage[]>(`/me/messages?${unreadOnly ? 'unread_only=true' : ''}`).then((data) => {
-      setMessages(data);
+    () => api.get<MessagesListResponse>(
+      `/me/messages?${buildQuery(offset, limit, unreadOnly)}`,
+    ).then((data) => {
+      setMessages(data.items);
+      setTotal(data.total);
       return data;
     }),
     30000,
     { enabled: !connected },
   );
 
+  const clampOffsetForTotal = (nextTotal: number, currentOffset: number, currentLimit: number) => {
+    if (nextTotal <= 0) return 0;
+    const safeLimit = Math.max(1, currentLimit);
+    if (currentOffset < nextTotal) return currentOffset;
+    return Math.floor((nextTotal - 1) / safeLimit) * safeLimit;
+  };
+
   const handleMarkRead = async (id: number) => {
     try {
       await api.post(`/me/messages/${id}/read`);
+      if (unreadOnly) {
+        const nextTotal = Math.max(0, total - 1);
+        const nextMessages = messages.filter((m) => m.id !== id);
+        const nextOffset = clampOffsetForTotal(nextTotal, offset, limit);
+        setTotal(nextTotal);
+        if (nextMessages.length === 0 && nextTotal > 0) {
+          // Page emptied while more rows exist — re-fetch (and clamp page if needed).
+          if (nextOffset !== offset) {
+            setOffset(nextOffset);
+          } else {
+            void fetchMessages(nextOffset, limit, true);
+          }
+          return;
+        }
+        setMessages(nextMessages);
+        if (nextOffset !== offset) {
+          setOffset(nextOffset);
+        }
+        return;
+      }
       setMessages((prev) =>
         prev.map((m) => (m.id === id ? { ...m, is_read: true, read_at: new Date().toISOString() } : m))
       );
@@ -69,9 +161,15 @@ export function MessagesPage() {
     setActionLoading(true);
     try {
       await api.post('/me/messages/read-all');
-      setMessages((prev) =>
-        prev.map((m) => ({ ...m, is_read: true, read_at: m.read_at || new Date().toISOString() }))
-      );
+      if (unreadOnly) {
+        setMessages([]);
+        setTotal(0);
+        setOffset(0);
+      } else {
+        setMessages((prev) =>
+          prev.map((m) => ({ ...m, is_read: true, read_at: m.read_at || new Date().toISOString() }))
+        );
+      }
       showToast('success', '已全部标记为已读');
     } catch (err) {
       showToast('error', err instanceof Error ? err.message : '操作失败');
@@ -85,7 +183,22 @@ export function MessagesPage() {
     setActionLoading(true);
     try {
       await api.delete(`/me/messages/${deleteTarget}`);
-      setMessages((prev) => prev.filter((m) => m.id !== deleteTarget));
+      const nextTotal = Math.max(0, total - 1);
+      const nextMessages = messages.filter((m) => m.id !== deleteTarget);
+      const nextOffset = clampOffsetForTotal(nextTotal, offset, limit);
+      setTotal(nextTotal);
+      if (nextMessages.length === 0 && nextTotal > 0) {
+        if (nextOffset !== offset) {
+          setOffset(nextOffset);
+        } else {
+          void fetchMessages(nextOffset, limit, unreadOnly);
+        }
+      } else {
+        setMessages(nextMessages);
+        if (nextOffset !== offset) {
+          setOffset(nextOffset);
+        }
+      }
       showToast('success', '消息已删除');
     } catch (err) {
       showToast('error', err instanceof Error ? err.message : '删除失败');
@@ -97,11 +210,28 @@ export function MessagesPage() {
 
   const handleMessageClick = (msg: InAppMessage) => {
     if (!msg.is_read) {
-      handleMarkRead(msg.id);
+      void handleMarkRead(msg.id);
     }
     if (msg.link) {
       navigate(msg.link);
     }
+  };
+
+  const handleUnreadFilterChange = (checked: boolean) => {
+    setUnreadOnly(checked);
+    setOffset(0);
+  };
+
+  const handlePageChange = (newOffset: number) => {
+    if (newOffset !== offset) {
+      setOffset(newOffset);
+    }
+  };
+
+  const handleLimitChange = (newLimit: number) => {
+    if (newLimit === limit) return;
+    setLimit(newLimit);
+    setOffset(0);
   };
 
   const categoryLabel = (cat: string) => {
@@ -149,13 +279,14 @@ export function MessagesPage() {
             <input
               type="checkbox"
               checked={unreadOnly}
-              onChange={(e) => setUnreadOnly(e.target.checked)}
+              onChange={(e) => handleUnreadFilterChange(e.target.checked)}
             />
             仅显示未读
           </label>
           <button
+            type="button"
             className="btn btn--secondary"
-            onClick={handleMarkAllRead}
+            onClick={() => void handleMarkAllRead()}
             disabled={actionLoading}
           >
             全部已读
@@ -167,53 +298,78 @@ export function MessagesPage() {
       </div>
 
       {loading ? (
-        <div className="messages-page__loading">加载中...</div>
+        <div className="list-state list-state--loading messages-page__loading">加载中...</div>
+      ) : error ? (
+        <div className="list-state list-state--error error-alert">
+          <p>{error}</p>
+          <button
+            type="button"
+            className="btn-retry"
+            onClick={() => {
+              void fetchMessages(offset, limit, unreadOnly);
+            }}
+          >
+            重试
+          </button>
+        </div>
       ) : messages.length === 0 ? (
-        <div className="messages-page__empty">暂无消息</div>
+        <div className="list-state list-state--empty messages-page__empty">暂无消息</div>
       ) : (
-        <ul className="messages-list" role="list">
-          {messages.map((msg) => (
-            <li
-              key={msg.id}
-              className={`messages-list__item ${!msg.is_read ? 'messages-list__item--unread' : ''}`}
-            >
-              <div
-                className="messages-list__content"
-                onClick={() => handleMessageClick(msg)}
-                role="button"
-                tabIndex={0}
-                onKeyDown={(e) => { if (e.key === 'Enter') handleMessageClick(msg); }}
+        <>
+          <ul className="messages-list" role="list">
+            {messages.map((msg) => (
+              <li
+                key={msg.id}
+                className={`messages-list__item ${!msg.is_read ? 'messages-list__item--unread' : ''}`}
               >
-                <div className="messages-list__top">
-                  <span className={`messages-list__badge ${categoryClass(msg.category)}`}>
-                    {categoryLabel(msg.category)}
-                  </span>
-                  <span className="messages-list__title">{msg.title}</span>
-                  <span className="messages-list__time">{formatTime(msg.created_at)}</span>
-                </div>
-                <div className="messages-list__body">{msg.body}</div>
-              </div>
-              <div className="messages-list__actions">
-                {!msg.is_read && (
-                  <button
-                    className="btn btn--small btn--secondary"
-                    onClick={(e) => { e.stopPropagation(); handleMarkRead(msg.id); }}
-                    title="标记已读"
-                  >
-                    ✓
-                  </button>
-                )}
-                <button
-                  className="btn btn--small btn--danger"
-                  onClick={(e) => { e.stopPropagation(); setDeleteTarget(msg.id); }}
-                  title="删除"
+                <div
+                  className="messages-list__content"
+                  onClick={() => handleMessageClick(msg)}
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(e) => { if (e.key === 'Enter') handleMessageClick(msg); }}
                 >
-                  ✕
-                </button>
-              </div>
-            </li>
-          ))}
-        </ul>
+                  <div className="messages-list__top">
+                    <span className={`messages-list__badge ${categoryClass(msg.category)}`}>
+                      {categoryLabel(msg.category)}
+                    </span>
+                    <span className="messages-list__title">{msg.title}</span>
+                    <span className="messages-list__time">{formatTime(msg.created_at)}</span>
+                  </div>
+                  <div className="messages-list__body">{msg.body}</div>
+                </div>
+                <div className="messages-list__actions">
+                  {!msg.is_read && (
+                    <button
+                      type="button"
+                      className="btn btn--small btn--secondary"
+                      onClick={(e) => { e.stopPropagation(); void handleMarkRead(msg.id); }}
+                      title="标记已读"
+                    >
+                      ✓
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="btn btn--small btn--danger"
+                    onClick={(e) => { e.stopPropagation(); setDeleteTarget(msg.id); }}
+                    title="删除"
+                  >
+                    ✕
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+          <Pagination
+            total={total}
+            offset={offset}
+            limit={limit}
+            onChange={handlePageChange}
+            pageSizeOptions={PAGE_SIZE_OPTIONS}
+            onLimitChange={handleLimitChange}
+          />
+        </>
       )}
 
       <ConfirmDialog
