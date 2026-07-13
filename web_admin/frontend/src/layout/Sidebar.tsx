@@ -2,7 +2,7 @@ import { NavLink } from 'react-router-dom';
 import { useCallback, useEffect, useState } from 'react';
 import { useAuth } from '../auth/AuthProvider';
 import { hasMinRole } from '../auth/roles';
-import { navItems } from './navigation';
+import { navGroups } from './navigation';
 import { usePolling } from '../hooks/usePolling';
 import { useSSE } from '../hooks/useSSE';
 import { api } from '../api/client';
@@ -11,10 +11,19 @@ import type { InAppMessage, UnreadCountResponse } from '../types/messages';
 
 interface SidebarProps {
   collapsed: boolean;
+  mobileOpen: boolean;
+  isMobile: boolean;
   onToggle: () => void;
+  onNavigate: () => void;
 }
 
-export function Sidebar({ collapsed, onToggle }: SidebarProps) {
+export function Sidebar({
+  collapsed,
+  mobileOpen,
+  isMobile,
+  onToggle,
+  onNavigate,
+}: SidebarProps) {
   const { user, logout } = useAuth();
   const { showToast } = useToast();
   const [unreadCount, setUnreadCount] = useState(0);
@@ -60,64 +69,93 @@ export function Sidebar({ collapsed, onToggle }: SidebarProps) {
 
   if (!user) return null;
 
-  const visibleItems = navItems.filter((item) => hasMinRole(user.role, item.minRole));
+  const visibleGroups = navGroups
+    .map((group) => ({
+      ...group,
+      items: group.items.filter((item) => hasMinRole(user.role, item.minRole)),
+    }))
+    .filter((group) => group.items.length > 0);
+
+  const showLabels = isMobile || !collapsed;
+  const sidebarClass = [
+    'sidebar',
+    !isMobile && collapsed ? 'sidebar--collapsed' : '',
+    isMobile && mobileOpen ? 'sidebar--drawer-open' : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+
+  const toggleAriaLabel = isMobile
+    ? (mobileOpen ? '关闭导航' : '打开导航')
+    : (collapsed ? '展开侧边栏' : '收起侧边栏');
 
   return (
-    <aside className={`sidebar ${collapsed ? 'sidebar--collapsed' : ''}`} data-testid="sidebar">
+    <aside className={sidebarClass} data-testid="sidebar">
       <div className="sidebar__header">
         <button
+          type="button"
           className="sidebar__toggle"
           onClick={onToggle}
-          aria-label={collapsed ? '展开侧边栏' : '收起侧边栏'}
+          aria-label={toggleAriaLabel}
         >
-          {collapsed ? '☰' : '✕'}
+          {isMobile ? '✕' : collapsed ? '☰' : '✕'}
         </button>
-        {!collapsed && <span className="sidebar__brand">Web Admin</span>}
+        {showLabels && <span className="sidebar__brand">Web Admin</span>}
       </div>
 
       <nav className="sidebar__nav" aria-label="主导航">
-        <ul>
-          {visibleItems.map((item) => (
-            <li key={item.key}>
-              <NavLink
-                to={item.path}
-                className={({ isActive }) =>
-                  `sidebar__link ${isActive ? 'sidebar__link--active' : ''}`
-                }
-                title={item.label}
-              >
-                <span className="sidebar__icon">{item.icon}</span>
-                {!collapsed && (
-                  <span className="sidebar__label">
-                    {item.label}
-                    {item.readOnlyForViewer && user.role === 'viewer' && (
-                      <span className="sidebar__readonly" title="只读">🔒</span>
-                    )}
-                    {item.key === 'messages' && unreadCount > 0 && (
-                      <span className="sidebar__badge" aria-label={`${unreadCount} 条未读消息`}>
-                        {unreadCount > 99 ? '99+' : unreadCount}
+        {visibleGroups.map((group) => (
+          <div key={group.key} className="sidebar__group">
+            {showLabels ? (
+              <div className="sidebar__group-label">{group.label}</div>
+            ) : (
+              <div className="sidebar__group-divider" aria-hidden="true" />
+            )}
+            <ul>
+              {group.items.map((item) => (
+                <li key={item.key}>
+                  <NavLink
+                    to={item.path}
+                    className={({ isActive }) =>
+                      `sidebar__link ${isActive ? 'sidebar__link--active' : ''}`
+                    }
+                    title={item.label}
+                    onClick={onNavigate}
+                  >
+                    <span className="sidebar__icon">{item.icon}</span>
+                    {showLabels && (
+                      <span className="sidebar__label">
+                        {item.label}
+                        {item.readOnlyForViewer && user.role === 'viewer' && (
+                          <span className="sidebar__readonly" title="只读">🔒</span>
+                        )}
+                        {item.key === 'messages' && unreadCount > 0 && (
+                          <span className="sidebar__badge" aria-label={`${unreadCount} 条未读消息`}>
+                            {unreadCount > 99 ? '99+' : unreadCount}
+                          </span>
+                        )}
                       </span>
                     )}
-                  </span>
-                )}
-                {collapsed && item.key === 'messages' && unreadCount > 0 && (
-                  <span className="sidebar__badge sidebar__badge--dot" aria-label="有未读消息" />
-                )}
-              </NavLink>
-            </li>
-          ))}
-        </ul>
+                    {!showLabels && item.key === 'messages' && unreadCount > 0 && (
+                      <span className="sidebar__badge sidebar__badge--dot" aria-label="有未读消息" />
+                    )}
+                  </NavLink>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ))}
       </nav>
 
       <div className="sidebar__footer">
-        {!collapsed && (
+        {showLabels && (
           <div className="sidebar__user">
             <span className="sidebar__username">{user.username}</span>
             <span className="sidebar__role">{user.role}</span>
           </div>
         )}
         <button className="sidebar__logout" onClick={logout} title="退出登录" data-testid="logout-button">
-          {collapsed ? '🚪' : '退出登录'}
+          {showLabels ? '退出登录' : '🚪'}
         </button>
       </div>
     </aside>

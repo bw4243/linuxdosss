@@ -6,6 +6,7 @@ export interface SessionStatus {
   cookie_sources: {
     browser: boolean;
     api: boolean;
+    worker_profile?: boolean;
   };
   checked_at: string;
 }

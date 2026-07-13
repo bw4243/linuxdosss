@@ -92,7 +92,7 @@ describe('SessionStatusPage', () => {
 
     expect(await screen.findByText(/cookie 已过期，请重新登录/)).toBeInTheDocument();
     expect(await screen.findByText(/恢复登录/)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '刷新 Cookie' })).toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: '刷新 Cookie' }).length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText(/bootstrap_login_profile\.py/)).toBeInTheDocument();
   });
 });

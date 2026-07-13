@@ -21,7 +21,7 @@ export function useSSE(url: string, options: UseSSEOptions = {}): UseSSEResult {
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const onMessageRef = useRef(onMessage);
   const cancelledRef = useRef(false);
-  const connectRef = useRef<(() => Promise<void>) | null>(null);
+  const connectRef = useRef<(() => void) | null>(null);
   const maxRetries = 10;
 
   onMessageRef.current = onMessage;

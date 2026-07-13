@@ -11,111 +11,150 @@ export interface NavItem {
   readOnlyForViewer?: boolean;
 }
 
-export const navItems: NavItem[] = [
+export interface NavGroup {
+  key: string;
+  label: string;
+  items: NavItem[];
+}
+
+export const navGroups: NavGroup[] = [
   {
-    key: 'dashboard',
-    label: 'Dashboard',
-    path: '/dashboard',
-    icon: '📊',
-    minRole: 'viewer',
+    key: 'overview',
+    label: '概览',
+    items: [
+      {
+        key: 'dashboard',
+        label: '总览',
+        path: '/dashboard',
+        icon: '📊',
+        minRole: 'viewer',
+      },
+    ],
   },
   {
     key: 'watch',
-    label: 'Watch',
-    path: '/watch',
-    icon: '👁️',
-    minRole: 'viewer',
-    readOnlyForViewer: true,
+    label: '监控',
+    items: [
+      {
+        key: 'watch',
+        label: '监控',
+        path: '/watch',
+        icon: '👁️',
+        minRole: 'viewer',
+        readOnlyForViewer: true,
+      },
+      {
+        key: 'sources',
+        label: '数据源',
+        path: '/sources',
+        icon: '📡',
+        minRole: 'viewer',
+        readOnlyForViewer: true,
+      },
+      {
+        key: 'schedule',
+        label: '调度',
+        path: '/schedule',
+        icon: '⏰',
+        minRole: 'viewer',
+        readOnlyForViewer: true,
+      },
+      {
+        key: 'rules',
+        label: '规则',
+        path: '/rules',
+        icon: '📋',
+        minRole: 'viewer',
+        readOnlyForViewer: true,
+      },
+    ],
   },
   {
-    key: 'cdkey',
-    label: 'CDKey',
-    path: '/cdkey',
-    icon: '🔑',
-    minRole: 'viewer',
-    readOnlyForViewer: true,
+    key: 'hits-policy',
+    label: '命中与策略',
+    items: [
+      {
+        key: 'hits',
+        label: '命中',
+        path: '/hits',
+        icon: '🎯',
+        minRole: 'viewer',
+        readOnlyForViewer: true,
+      },
+      {
+        key: 'keyword',
+        label: '关键字',
+        path: '/keyword',
+        icon: '🔎',
+        minRole: 'viewer',
+        readOnlyForViewer: true,
+      },
+      {
+        key: 'cdkey',
+        label: 'CDKey',
+        path: '/cdkey',
+        icon: '🔑',
+        minRole: 'viewer',
+        readOnlyForViewer: true,
+      },
+      {
+        key: 'author-allowlist',
+        label: '关注作者',
+        path: '/author-allowlist',
+        icon: '👤',
+        minRole: 'viewer',
+        readOnlyForViewer: true,
+      },
+    ],
   },
   {
-    key: 'keyword',
-    label: '关键字',
-    path: '/keyword',
-    icon: '🔎',
-    minRole: 'viewer',
-    readOnlyForViewer: true,
+    key: 'session-messages',
+    label: '会话与消息',
+    items: [
+      {
+        key: 'session',
+        label: '登录状态',
+        path: '/session',
+        icon: '🔐',
+        minRole: 'viewer',
+      },
+      {
+        key: 'messages',
+        label: '消息',
+        path: '/messages',
+        icon: '💬',
+        minRole: 'operator',
+      },
+    ],
   },
   {
-    key: 'rules',
-    label: 'Rules',
-    path: '/rules',
-    icon: '📋',
-    minRole: 'viewer',
-    readOnlyForViewer: true,
-  },
-  {
-    key: 'author-allowlist',
-    label: '关注作者',
-    path: '/author-allowlist',
-    icon: '👤',
-    minRole: 'viewer',
-    readOnlyForViewer: true,
-  },
-  {
-    key: 'hits',
-    label: 'Hits',
-    path: '/hits',
-    icon: '🎯',
-    minRole: 'viewer',
-    readOnlyForViewer: true,
-  },
-  {
-    key: 'sources',
-    label: 'Sources',
-    path: '/sources',
-    icon: '📡',
-    minRole: 'viewer',
-    readOnlyForViewer: true,
-  },
-  {
-    key: 'schedule',
-    label: 'Schedule',
-    path: '/schedule',
-    icon: '⏰',
-    minRole: 'viewer',
-    readOnlyForViewer: true,
-  },
-  {
-    key: 'session',
-    label: '登录状态',
-    path: '/session',
-    icon: '🔐',
-    minRole: 'viewer',
-  },
-  {
-    key: 'notifier',
-    label: 'Notifier',
-    path: '/admin/notifier',
-    icon: '🔔',
-    minRole: 'admin',
-  },
-  {
-    key: 'llm',
-    label: 'LLM',
-    path: '/admin/llm',
-    icon: '🤖',
-    minRole: 'admin',
-  },
-  {
-    key: 'admin',
-    label: 'Admin',
-    path: '/admin',
-    icon: '⚙️',
-    minRole: 'admin',
-  },
-  {
-    key: 'messages',
-    label: '消息',
-    path: '/messages',
-    icon: '💬',
-    minRole: 'operator',
+    key: 'system',
+    label: '系统',
+    items: [
+      {
+        key: 'notifier',
+        label: '通知',
+        path: '/admin/notifier',
+        icon: '🔔',
+        minRole: 'admin',
+      },
+      {
+        key: 'llm',
+        label: 'LLM',
+        path: '/admin/llm',
+        icon: '🤖',
+        minRole: 'admin',
+      },
+      {
+        key: 'admin',
+        label: '系统管理',
+        path: '/admin',
+        icon: '⚙️',
+        minRole: 'admin',
+      },
+    ],
   },
 ];
+
+/** Flat list for compatibility with existing tests and full-entry assertions */
+export const navItems: NavItem[] = navGroups.flatMap((group) => group.items);

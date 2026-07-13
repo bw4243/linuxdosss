@@ -151,7 +151,7 @@ export function KeywordMonitorPage() {
       <div className="page-header">
         <div>
           <h1>关键字监控</h1>
-          <p className="page-subtitle">查看 Watch 关键字运行事件、反馈队列和疑似漏报。</p>
+          <p className="page-subtitle">查看监控关键字运行事件、反馈队列和疑似漏报。</p>
         </div>
       </div>
 

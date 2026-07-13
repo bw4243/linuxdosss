@@ -1,0 +1,5 @@
+{"file": ".trellis/spec/frontend/index.md", "reason": "SPA 约定：plain CSS、目录结构、navigation 注册方式、角色层级"}
+{"file": ".trellis/spec/frontend/api-client.md", "reason": "确认本轮不改 API client 契约，仅壳层 UI"}
+{"file": ".trellis/spec/frontend/auth-token-storage.md", "reason": "侧栏依赖 AuthProvider；token 存储不改，避免误触 auth"}
+{"file": ".trellis/tasks/07-13-web-admin-ui-polish/design.md", "reason": "分组模型、布局状态机、CSS/风险"}
+{"file": ".trellis/tasks/07-13-web-admin-ui-polish/implement.md", "reason": "实现顺序与验证命令"}
