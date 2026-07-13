@@ -1,0 +1,30 @@
+{
+  "id": "session-cf-unified-health-and-sync",
+  "name": "session-cf-unified-health-and-sync",
+  "title": "Unify session health and CF cookie recovery",
+  "description": "",
+  "status": "completed",
+  "dev_type": null,
+  "scope": null,
+  "package": null,
+  "priority": "P2",
+  "creator": "bayer",
+  "assignee": "bayer",
+  "createdAt": "2026-07-13",
+  "completedAt": "2026-07-13",
+  "branch": null,
+  "base_branch": "main",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [
+    "07-13-session-health-model-ui",
+    "07-13-session-cookie-sync-bus",
+    "07-13-session-auto-recovery-runtime"
+  ],
+  "parent": null,
+  "relatedFiles": [],
+  "notes": "parent: all 3 children delivered and tested",
+  "meta": {}
+}

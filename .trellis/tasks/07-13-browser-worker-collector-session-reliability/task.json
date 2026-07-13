@@ -1,0 +1,29 @@
+{
+  "id": "browser-worker-collector-session-reliability",
+  "name": "browser-worker-collector-session-reliability",
+  "title": "Fix browser_worker collector and session reliability",
+  "description": "",
+  "status": "completed",
+  "dev_type": null,
+  "scope": null,
+  "package": null,
+  "priority": "P2",
+  "creator": "bayer",
+  "assignee": "bayer",
+  "createdAt": "2026-07-13",
+  "completedAt": "2026-07-13",
+  "branch": null,
+  "base_branch": "main",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [
+    "07-13-browser-worker-collector-enum",
+    "07-13-browser-worker-session-fetch"
+  ],
+  "parent": null,
+  "relatedFiles": [],
+  "notes": "parent: child A enum/migration applied live; child B session fixes; one-shot scan wrote browser_worker runs",
+  "meta": {}
+}

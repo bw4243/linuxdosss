@@ -89,6 +89,7 @@ class WatchRuntimeConfig:
     extra_notify_channels_factory: Optional[Callable[[], list[Any]]] = None
     judge_system_prompt: Optional[str] = None
     judge_user_prompt_template: Optional[str] = None
+    browser_worker_client: Optional[Any] = None
 
 
 class WatchRuntimeAssembly:
@@ -213,6 +214,7 @@ class WatchRuntimeAssembly:
                 push_log_hook=self._config.push_log_hook,
                 audit_hook=self._config.audit_hook,
                 extra_notify_channels=self._extra_notify_channels(),
+                browser_worker_client=self._config.browser_worker_client,
             )
         except Exception as exc:  # noqa: BLE001
             self._last_error = f"内容监控运行时初始化失败：{exc}"
@@ -279,8 +281,96 @@ class WatchRuntimeAssembly:
                 store=store,
             )
 
+        # Single-flight background CF recovery state (process-local).
+        recovery_state = runtime.setdefault(
+            "_session_recovery_state",
+            __import__("watch_runtime.session_guard", fromlist=["BackgroundRecoveryState"]).BackgroundRecoveryState(),
+        )
+
+        async def _session_guard_tick() -> None:
+            """Best-effort session health snapshot; never blocks scan on long warmup."""
+            try:
+                import asyncio
+                from pathlib import Path
+
+                from web_admin.services.session_health import SessionHealthService, default_paths
+                from .session_guard import (
+                    decide_recovery,
+                    schedule_background_cf_recovery,
+                    should_start_background_recovery,
+                )
+
+                root = Path(__file__).resolve().parent.parent
+                paths = default_paths(root)
+                # Prefer project API cookies path when present.
+                api_path = root / "dev_data" / "user_data" / "cookies.json"
+                if not api_path.exists():
+                    api_path = paths["api_cookie_path"]
+                health = SessionHealthService(
+                    api_cookie_path=api_path,
+                    browser_cookie_path=paths["browser_cookie_path"],
+                    worker_socket_path=paths["worker_socket_path"],
+                    worker_profile_path=paths["worker_profile_path"],
+                    include_online_by_default=True,
+                ).build(include_online=True)
+                action = decide_recovery(health)
+                runtime["session_health"] = health.to_dict()
+                runtime["session_recovery_action"] = {
+                    "kind": action.kind,
+                    "category": action.category,
+                    "detail": action.detail,
+                    "background_running": bool(getattr(recovery_state, "running", False)),
+                    "last_recovery_result": getattr(recovery_state, "last_result", "") or "",
+                    "last_recovery_error": getattr(recovery_state, "last_error", "") or "",
+                }
+                if action.kind == "alert_auth":
+                    logger.warning(
+                        "session guard: forum auth not ready (%s): %s",
+                        action.category,
+                        action.detail,
+                    )
+                elif action.kind == "alert_worker":
+                    logger.warning(
+                        "session guard: worker unavailable (%s): %s",
+                        action.category,
+                        action.detail,
+                    )
+                elif action.kind == "enqueue_warmup":
+                    sock = paths["worker_socket_path"]
+                    started = False
+                    if sock.exists() and should_start_background_recovery(action, recovery_state):
+                        try:
+                            loop = asyncio.get_running_loop()
+                            started = schedule_background_cf_recovery(
+                                loop=loop,
+                                state=recovery_state,
+                                worker_socket_path=sock,
+                                api_cookie_path=api_path,
+                            )
+                        except Exception:  # noqa: BLE001
+                            logger.debug("session guard: schedule recovery failed", exc_info=True)
+                    if started:
+                        logger.warning(
+                            "session guard: CF not ready; scheduled background ensure_cf+export (%s): %s",
+                            action.category,
+                            action.detail,
+                        )
+                    else:
+                        logger.warning(
+                            "session guard: CF not ready; recovery not scheduled "
+                            "(running/cooldown/no socket) (%s): %s",
+                            action.category,
+                            action.detail,
+                        )
+            except Exception:  # noqa: BLE001 - guard must never break scans
+                logger.debug("session guard tick failed", exc_info=True)
+
         async def _combined_scan_tick() -> None:
             errors = []
+            try:
+                await _session_guard_tick()
+            except Exception:  # noqa: BLE001
+                logger.debug("session guard wrapper failed", exc_info=True)
             try:
                 await _scan_tick()
             except Exception as exc:  # noqa: BLE001 - keep CDKey task independent

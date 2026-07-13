@@ -1,0 +1,444 @@
+"""Credential-contained browser context request helpers."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Iterable
+
+from .models import FailureCategory
+
+logger = logging.getLogger(__name__)
+
+# Discourse session markers (names only; never log values).
+_FORUM_AUTH_COOKIE_NAMES = frozenset({"_t", "_forum_session"})
+_CF_COOKIE_NAMES = frozenset({"cf_clearance"})
+
+
+def _linuxdo_cookie_names(cookies: Iterable[Any]) -> set[str]:
+    names: set[str] = set()
+    for item in cookies:
+        if isinstance(item, dict):
+            name = item.get("name")
+            domain = str(item.get("domain") or item.get("host_key") or "")
+        else:
+            name = getattr(item, "name", None)
+            domain = str(getattr(item, "domain", "") or "")
+        if not isinstance(name, str) or not name:
+            continue
+        # Playwright cookies always have domain; tolerate missing domain in fakes.
+        if domain and "linux.do" not in domain:
+            continue
+        names.add(name)
+    return names
+
+
+class BrowserSession:
+    @dataclass(frozen=True)
+    class FetchFailure(Exception):
+        category: FailureCategory
+        detail: str
+
+    def __init__(self, context: Any) -> None:
+        self._context = context
+
+    async def cookie_names(self) -> set[str]:
+        try:
+            cookies = await self._context.cookies()
+        except Exception:
+            return set()
+        return _linuxdo_cookie_names(cookies)
+
+    async def assert_session_ready(self, *, require_forum_auth: bool = False) -> set[str]:
+        """Return cookie names or raise a classified readiness failure.
+
+        Public forum JSON endpoints often work with only ``cf_clearance``.
+        Forum auth cookies are optional unless the caller explicitly requires
+        them (or a later 401/403 proves they are needed).
+        """
+        names = await self.cookie_names()
+        if not (names & _CF_COOKIE_NAMES):
+            raise self.FetchFailure(
+                FailureCategory.CHALLENGE_REQUIRED,
+                "browser session missing cf_clearance",
+            )
+        if require_forum_auth and not (names & _FORUM_AUTH_COOKIE_NAMES):
+            raise self.FetchFailure(
+                FailureCategory.AUTH_EXPIRED,
+                "browser session missing forum auth cookies",
+            )
+        return names
+
+    def _classify_http_status(self, status: int, *, cookie_names: set[str] | None = None) -> None:
+        if status in (401, 403):
+            names = cookie_names or set()
+            if not (names & _FORUM_AUTH_COOKIE_NAMES):
+                raise self.FetchFailure(
+                    FailureCategory.AUTH_EXPIRED,
+                    "browser session rejected without forum auth cookies",
+                )
+            raise self.FetchFailure(
+                FailureCategory.CHALLENGE_REQUIRED,
+                "browser session requires verification",
+            )
+        if status == 429:
+            raise self.FetchFailure(
+                FailureCategory.RATE_LIMITED,
+                "upstream rate limited browser session",
+            )
+        if status >= 500:
+            raise self.FetchFailure(
+                FailureCategory.UPSTREAM_UNAVAILABLE,
+                "upstream browser request unavailable",
+            )
+        if status >= 400:
+            raise self.FetchFailure(
+                FailureCategory.AUTH_EXPIRED,
+                "browser session request was rejected",
+            )
+
+    async def fetch_json(self, url: str, *, page: Any | None = None) -> dict[str, Any]:
+        cookie_names = await self.cookie_names()
+        # Prefer same-origin page fetch so cookies/challenge state match the
+        # interactive profile. Fall back to APIRequestContext.
+        if page is not None:
+            try:
+                result = await page.evaluate(
+                    """async (targetUrl) => {
+                        const response = await fetch(targetUrl, {
+                            credentials: 'include',
+                            headers: { 'accept': 'application/json' },
+                        });
+                        let data = null;
+                        try { data = await response.json(); } catch (err) { data = null; }
+                        return { status: response.status, data };
+                    }""",
+                    url,
+                )
+            except Exception as exc:
+                logger.warning("page fetch failed for %s: %s", url, type(exc).__name__)
+            else:
+                if isinstance(result, dict):
+                    status = int(result.get("status") or 0)
+                    self._classify_http_status(status, cookie_names=cookie_names)
+                    payload = result.get("data")
+                    if not isinstance(payload, dict):
+                        raise self.FetchFailure(
+                            FailureCategory.UPSTREAM_UNAVAILABLE,
+                            "browser endpoint returned invalid JSON",
+                        )
+                    return payload
+
+        response = await self._context.request.get(url)
+        self._classify_http_status(response.status, cookie_names=cookie_names)
+        payload = await response.json()
+        if not isinstance(payload, dict):
+            raise self.FetchFailure(
+                FailureCategory.UPSTREAM_UNAVAILABLE,
+                "browser endpoint returned invalid JSON",
+            )
+        return payload
+
+
+class PersistentBrowserSession:
+    """Lazy owner of one persistent CloakBrowser (anti-detect) Chromium context.
+
+    On first use a dedicated page navigates to linux.do to establish a
+    cf_clearance cookie. The page stays open so a human operator can
+    resolve any Turnstile challenge via VNC.  Subsequent calls poll
+    for cookie presence before attempting API requests.
+    """
+
+    _WARMUP_POLL_INTERVAL = 10   # seconds between checking if challenge resolved
+    _WARMUP_MAX_WAIT = 600        # max seconds to wait for human intervention
+
+    def __init__(
+        self,
+        profile_path: Path,
+        *,
+        headless: bool = False,
+    ) -> None:
+        self._profile_path = profile_path
+        self._headless = headless
+        self._context: Any = None
+        self._warmup_page: Any = None
+        self._warmed_up = False
+        self._lock = asyncio.Lock()
+
+    async def _ensure_context(self) -> Any:
+        async with self._lock:
+            if self._context is not None:
+                return self._context
+            self._profile_path.mkdir(parents=True, exist_ok=True)
+            from cloakbrowser import launch_persistent_context_async
+
+            self._context = await launch_persistent_context_async(
+                str(self._profile_path),
+                headless=self._headless,
+                stealth_args=True,
+                humanize=True,
+                locale="zh-CN",
+            )
+            logger.info("CloakBrowser persistent context launched (profile=%s)", self._profile_path)
+            return self._context
+
+    async def _cookie_names(self) -> set[str]:
+        context = await self._ensure_context()
+        return await BrowserSession(context).cookie_names()
+
+    async def _public_json_ok(self) -> bool:
+        """True when public latest.json is reachable with current browser cookies.
+
+        This is the hard CF gate: page title alone is not enough to mark warmup
+        complete after a 5s / JS challenge.
+        """
+        try:
+            context = await self._ensure_context()
+            session = BrowserSession(context)
+            names = await session.cookie_names()
+            if not (names & _CF_COOKIE_NAMES):
+                return False
+            data = await session.fetch_json(
+                "https://linux.do/latest.json",
+                page=self._warmup_page,
+            )
+        except BrowserSession.FetchFailure:
+            return False
+        except Exception as exc:
+            logger.debug("public json probe failed: %s", type(exc).__name__)
+            return False
+        if not isinstance(data, dict):
+            return False
+        # Discourse latest payload shape (tolerant of minor variants).
+        if "topic_list" in data or "users" in data:
+            return True
+        return bool(data)
+
+    async def _warmup(self) -> None:
+        """Open a page to linux.do and wait for CF challenge resolution.
+
+        If Cloudflare serves a Turnstile challenge the page stays open
+        so a human can solve it via VNC.  The method polls until the
+        page loads the real site or times out.
+
+        Success requires cf_clearance **and** a successful public JSON probe.
+        """
+        if self._warmed_up and self._warmup_page is not None:
+            # Re-validate occasionally cheap path: if already warmed, trust until fetch fails.
+            return
+        context = await self._ensure_context()
+        if self._warmup_page is None:
+            self._warmup_page = await context.new_page()
+
+        logger.info("Warmup: navigating to https://linux.do/ ...")
+        try:
+            await self._warmup_page.goto(
+                "https://linux.do/", wait_until="domcontentloaded", timeout=30000
+            )
+        except Exception as exc:
+            logger.warning("Warmup: initial navigation error (non-fatal): %s", type(exc).__name__)
+
+        await asyncio.sleep(5)
+
+        # --- poll for challenge resolution ---
+        started = asyncio.get_event_loop().time()
+        warned = False
+        success = False
+
+        while True:
+            try:
+                title = await self._warmup_page.title()
+            except Exception:
+                title = ""
+
+            page_url = ""
+            try:
+                page_url = self._warmup_page.url
+            except Exception:
+                pass
+
+            cookie_names = await self._cookie_names()
+            has_cf = bool(cookie_names & _CF_COOKIE_NAMES)
+
+            # A Turnstile / challenge page typically has a short generic title
+            # and the URL does not contain "linux.do" after the challenge.
+            is_linuxdo = "linux.do" in page_url
+            is_challenge = not is_linuxdo or "challenge" in page_url.lower()
+
+            if is_linuxdo and not is_challenge and title and title != "linux.do":
+                # Also check for the Turnstile iframe
+                try:
+                    turnstile = await self._warmup_page.locator(
+                        "iframe[src*='challenges.cloudflare.com']"
+                    ).count()
+                except Exception:
+                    turnstile = 0
+
+                if turnstile == 0 and has_cf:
+                    public_ok = await self._public_json_ok()
+                    if public_ok:
+                        logger.info(
+                            "Warmup: CF ready (title=%r, url=%s, cookies=%s, latest.json=ok)",
+                            title,
+                            page_url,
+                            sorted(cookie_names),
+                        )
+                        success = True
+                        break
+                    logger.info(
+                        "Warmup: page looks ready but latest.json probe failed "
+                        "(title=%r, cookies=%s); keep waiting",
+                        title,
+                        sorted(cookie_names),
+                    )
+
+            elapsed = asyncio.get_event_loop().time() - started
+            if not warned:
+                logger.warning(
+                    "Warmup: CF challenge or incomplete session (title=%r, url=%s, cookies=%s). "
+                    "Open VNC (noVNC: http://127.0.0.1:6080) to solve Turnstile / log in. "
+                    "Waiting up to %ds ...",
+                    title,
+                    page_url,
+                    sorted(cookie_names),
+                    self._WARMUP_MAX_WAIT,
+                )
+                warned = True
+            elif int(elapsed) % 30 == 0:
+                logger.info(
+                    "Warmup: still waiting for challenge resolution (%.0fs elapsed) ...",
+                    elapsed,
+                )
+
+            if elapsed > self._WARMUP_MAX_WAIT:
+                logger.error(
+                    "Warmup: timed out after %.0fs waiting for challenge. "
+                    "Will retry on next request.",
+                    elapsed,
+                )
+                break
+
+            await asyncio.sleep(self._WARMUP_POLL_INTERVAL)
+
+        # Only skip future warmup after CF-ready page + public JSON OK.
+        self._warmed_up = success
+
+    async def ensure_cf(self) -> dict[str, Any]:
+        """Warm up until CF-ready and return cookie-name summary (no values)."""
+        await self._warmup()
+        names = sorted(await self._cookie_names())
+        has_cf = "cf_clearance" in names
+        public_ok = await self._public_json_ok()
+        if not (self._warmed_up and has_cf and public_ok):
+            self._warmed_up = False
+            raise BrowserSession.FetchFailure(
+                FailureCategory.CHALLENGE_REQUIRED,
+                "cf not ready after warmup (missing clearance or latest.json probe failed)",
+            )
+        return {
+            "cf_ready": True,
+            "cookie_names": names,
+            "has_cf": has_cf,
+            "has_auth": "_t" in names and "_forum_session" in names,
+        }
+
+    async def fetch_json(self, url: str) -> dict[str, Any]:
+        await self._warmup()
+        context = await self._ensure_context()
+        session = BrowserSession(context)
+        # CF readiness only. Missing forum auth is classified on 401/403.
+        await session.assert_session_ready(require_forum_auth=False)
+        return await session.fetch_json(url, page=self._warmup_page)
+
+    async def export_cookies(self) -> dict[str, str]:
+        """Return linux.do cookies as a flat name->value map for local sync.
+
+        Values leave the worker only over the local unix socket. Callers must
+        not log them.
+        """
+        context = await self._ensure_context()
+        try:
+            cookies = await context.cookies()
+        except Exception as exc:
+            raise BrowserSession.FetchFailure(
+                FailureCategory.INTERNAL,
+                f"export cookies failed: {type(exc).__name__}",
+            ) from exc
+        flat: dict[str, str] = {}
+        for item in cookies or []:
+            if isinstance(item, dict):
+                name = item.get("name")
+                value = item.get("value")
+                domain = str(item.get("domain") or "")
+            else:
+                name = getattr(item, "name", None)
+                value = getattr(item, "value", None)
+                domain = str(getattr(item, "domain", "") or "")
+            if not isinstance(name, str) or not name or value is None:
+                continue
+            if domain and "linux.do" not in domain:
+                continue
+            flat[name] = str(value)
+        return flat
+
+    async def import_cookies(self, cookies: dict[str, str]) -> dict[str, object]:
+        """Import flat name->value cookies into the persistent context.
+
+        Intended for local unix-socket recovery only. Values must not be logged.
+        """
+        if not isinstance(cookies, dict) or not cookies:
+            raise BrowserSession.FetchFailure(
+                FailureCategory.INTERNAL,
+                "import_cookies requires a non-empty cookie map",
+            )
+
+        context = await self._ensure_context()
+        payload = []
+        for name, value in cookies.items():
+            if not name or value is None or str(value) == "":
+                continue
+            payload.append(
+                {
+                    "name": str(name),
+                    "value": str(value),
+                    "domain": ".linux.do",
+                    "path": "/",
+                    "secure": True,
+                    "httpOnly": str(name) in {"_t", "_forum_session", "cf_clearance", "_cfuvid"},
+                }
+            )
+        if not payload:
+            raise BrowserSession.FetchFailure(
+                FailureCategory.INTERNAL,
+                "import_cookies found no usable cookie entries",
+            )
+        try:
+            await context.add_cookies(payload)
+        except Exception as exc:
+            raise BrowserSession.FetchFailure(
+                FailureCategory.INTERNAL,
+                f"import cookies failed: {type(exc).__name__}",
+            ) from exc
+        # Force next fetch to re-check readiness with imported cookies.
+        self._warmed_up = False
+        names = sorted({str(item["name"]) for item in payload})
+        return {
+            "imported_names": names,
+            "has_cf": "cf_clearance" in names,
+            "has_auth": "_t" in names and "_forum_session" in names,
+        }
+
+    async def close(self) -> None:
+        async with self._lock:
+            if self._warmup_page is not None:
+                try:
+                    await self._warmup_page.close()
+                except Exception:
+                    pass
+                self._warmup_page = None
+            if self._context is not None:
+                await self._context.close()
+                self._context = None
+            self._warmed_up = False
