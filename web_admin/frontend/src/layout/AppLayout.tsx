@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Sidebar } from './Sidebar';
 
 const SIDEBAR_COLLAPSED_KEY = 'web-admin.sidebar.collapsed';
@@ -38,6 +38,8 @@ export function AppLayout({ children }: AppLayoutProps) {
   const [collapsed, setCollapsed] = useState<boolean>(() => readCollapsedFromStorage());
   const [isMobile, setIsMobile] = useState<boolean>(() => getIsMobile());
   const [mobileOpen, setMobileOpen] = useState(false);
+  const menuButtonRef = useRef<HTMLButtonElement>(null);
+  const drawerWasOpenRef = useRef(false);
 
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
@@ -69,6 +71,19 @@ export function AppLayout({ children }: AppLayoutProps) {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isMobile, mobileOpen]);
+
+  useEffect(() => {
+    if (isMobile && mobileOpen) {
+      drawerWasOpenRef.current = true;
+      return;
+    }
+    if (drawerWasOpenRef.current) {
+      // Closing an off-canvas drawer must not leave keyboard focus in an
+      // inert/hidden navigation tree.
+      menuButtonRef.current?.focus();
+      drawerWasOpenRef.current = false;
+    }
   }, [isMobile, mobileOpen]);
 
   const handleToggle = useCallback(() => {
@@ -123,7 +138,10 @@ export function AppLayout({ children }: AppLayoutProps) {
               className="app-layout__menu-btn"
               onClick={handleToggle}
               aria-label={mobileOpen ? '关闭导航' : '打开导航'}
+              aria-controls="primary-sidebar"
+              aria-expanded={mobileOpen}
               data-testid="mobile-menu-button"
+              ref={menuButtonRef}
             >
               ☰
             </button>

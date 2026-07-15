@@ -167,6 +167,10 @@ class AuditLog:
         except sqlite3.Error as exc:
             logger.warning("AuditLog: query failed (%s)", exc)
             return []
+        return self._rows_to_audit_rows(rows)
+
+    @staticmethod
+    def _rows_to_audit_rows(rows: list[tuple]) -> List[AuditRow]:
         return [
             AuditRow(
                 id=int(r[0]),
@@ -186,6 +190,61 @@ class AuditLog:
             )
             for r in rows
         ]
+
+    def query_page(
+        self,
+        *,
+        user: Optional[str] = None,
+        target_kind: Optional[str] = None,
+        action: Optional[str] = None,
+        since: Optional[str] = None,
+        until: Optional[str] = None,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> tuple[List[AuditRow], int]:
+        """Return one page and its total from the same SQLite read snapshot."""
+
+        limit = max(1, min(int(limit), 500))
+        offset = max(0, int(offset))
+        where_clause, params = self._build_filters(
+            user=user,
+            target_kind=target_kind,
+            action=action,
+            since=since,
+            until=until,
+        )
+        query = f"""
+            SELECT id, timestamp, user, role, method, path,
+                   target_kind, target_id, action, before, after, status_code,
+                   payload, request_id
+              FROM web_admin_audit_log
+              {where_clause}
+          ORDER BY id DESC
+             LIMIT ? OFFSET ?
+        """
+        count_query = f"SELECT COUNT(*) FROM web_admin_audit_log {where_clause}"
+        try:
+            conn = sqlite3.connect(self._db_path, isolation_level=None)
+            try:
+                conn.execute("BEGIN")
+                rows = conn.execute(query, list(params) + [limit, offset]).fetchall()
+                total_row = conn.execute(count_query, params).fetchone()
+                conn.execute("COMMIT")
+            except Exception:
+                try:
+                    conn.execute("ROLLBACK")
+                except sqlite3.Error:
+                    # The failed statement may already have ended the
+                    # transaction. Preserve the original query error.
+                    pass
+                raise
+            finally:
+                conn.close()
+        except sqlite3.Error as exc:
+            logger.warning("AuditLog: page query failed (%s)", exc)
+            return [], 0
+        total = int(total_row[0]) if total_row else 0
+        return self._rows_to_audit_rows(rows), total
 
     def count(
         self,
@@ -328,6 +387,30 @@ class AuditLogQueue:
             action=action,
             since=since,
             until=until,
+        )
+
+    def query_page(
+        self,
+        *,
+        user: Optional[str] = None,
+        target_kind: Optional[str] = None,
+        action: Optional[str] = None,
+        since: Optional[str] = None,
+        until: Optional[str] = None,
+        limit: int = 100,
+        offset: int = 0,
+    ) -> tuple[List[AuditRow], int]:
+        """Drain once, then delegate the page/total snapshot to the sink."""
+
+        self.drain(timeout=2.0)
+        return self._sink.query_page(
+            user=user,
+            target_kind=target_kind,
+            action=action,
+            since=since,
+            until=until,
+            limit=limit,
+            offset=offset,
         )
 
     def drain(self, *, timeout: Optional[float] = 5.0) -> bool:

@@ -674,7 +674,7 @@ def get_audit_log(
     filter_user = user_filter or legacy_user_filter
     safe_limit = max(1, min(int(limit), 500))
     safe_offset = max(0, int(offset))
-    rows = log.query(
+    rows, total = log.query_page(
         user=filter_user,
         target_kind=target_kind,
         action=action,
@@ -682,13 +682,6 @@ def get_audit_log(
         until=until,
         limit=safe_limit,
         offset=safe_offset,
-    )
-    total = log.count(
-        user=filter_user,
-        target_kind=target_kind,
-        action=action,
-        since=since,
-        until=until,
     )
     return AuditLogResponse(
         entries=[AuditEntry(**r.__dict__) for r in rows],

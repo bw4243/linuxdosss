@@ -3,6 +3,8 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 interface UsePollingOptions {
   enabled?: boolean;
   hiddenIntervalMs?: number;
+  /** Skip the mount fetch when another state owner already performs it. */
+  immediate?: boolean;
 }
 
 interface UsePollingResult<T> {
@@ -31,6 +33,7 @@ export function usePolling<T>(
   fetcherRef.current = fetcher;
 
   const enabled = options?.enabled !== false;
+  const immediate = options?.immediate !== false;
   const hiddenIntervalMs = options?.hiddenIntervalMs ?? Math.max(intervalMs * 6, 60000);
 
   const doFetch = useCallback(async () => {
@@ -73,7 +76,11 @@ export function usePolling<T>(
       return;
     }
 
-    doFetch();
+    if (immediate) {
+      doFetch();
+    } else {
+      setLoading(false);
+    }
     startPolling();
 
     const handleVisibility = () => {
@@ -91,7 +98,7 @@ export function usePolling<T>(
       stopPolling();
       document.removeEventListener('visibilitychange', handleVisibility);
     };
-  }, [enabled, doFetch, startPolling, stopPolling]);
+  }, [enabled, immediate, doFetch, startPolling, stopPolling]);
 
   const refresh = useCallback(() => {
     setLoading(true);

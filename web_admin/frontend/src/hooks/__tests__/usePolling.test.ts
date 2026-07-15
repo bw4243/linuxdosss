@@ -78,6 +78,20 @@ describe('usePolling', () => {
     expect(fetcher).not.toHaveBeenCalled();
   });
 
+  it('can skip the mount request while still polling later', async () => {
+    vi.useFakeTimers();
+    const fetcher = vi.fn().mockResolvedValue('data');
+
+    renderHook(() => usePolling(fetcher, 3000, { immediate: false }));
+    expect(fetcher).not.toHaveBeenCalled();
+
+    await act(async () => {
+      vi.advanceTimersByTime(3000);
+      await Promise.resolve();
+    });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
   it('uses the hidden interval when document is hidden', async () => {
     vi.useFakeTimers();
     const fetcher = vi.fn().mockResolvedValue('data');

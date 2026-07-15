@@ -25,6 +25,7 @@ export function MessagesPage() {
   const navigate = useNavigate();
   const requestIdRef = useRef(0);
   const showToastRef = useRef(showToast);
+  const knownMessageIdsRef = useRef<Set<number>>(new Set());
   showToastRef.current = showToast;
 
   const buildQuery = useCallback((currentOffset: number, currentLimit: number, onlyUnread: boolean) => {
@@ -51,6 +52,10 @@ export function MessagesPage() {
       if (requestId !== requestIdRef.current) return;
 
       const safeLimit = data.limit > 0 ? data.limit : currentLimit;
+      if (data.total === 0 && currentOffset !== 0) {
+        setOffset(0);
+        return;
+      }
       if (data.total > 0 && data.offset >= data.total) {
         const lastPageOffset = Math.floor((data.total - 1) / safeLimit) * safeLimit;
         if (lastPageOffset !== currentOffset) {
@@ -59,6 +64,7 @@ export function MessagesPage() {
         }
       }
       setMessages(data.items);
+      knownMessageIdsRef.current = new Set(data.items.map((item) => item.id));
       setTotal(data.total);
       setLimit(safeLimit);
       setOffset(data.offset);
@@ -83,11 +89,20 @@ export function MessagesPage() {
   // New messages are always unread, so unread_only filter still receives them.
   const handleSSEMessage = useCallback((data: unknown) => {
     const msg = data as InAppMessage;
+    if (knownMessageIdsRef.current.has(msg.id)) return;
+    knownMessageIdsRef.current.add(msg.id);
+    // An SSE event is fresher than any in-flight list response.  Invalidate
+    // it before changing local state so a late polling/initial response cannot
+    // erase the new message or overwrite the updated total.
+    requestIdRef.current += 1;
+    setLoading(false);
+    setError(null);
     if (offset !== 0) {
       setTotal((prev) => prev + 1);
       return;
     }
     setMessages((prev) => {
+      if (prev.some((item) => item.id === msg.id)) return prev;
       const next = [
         {
           ...msg,
@@ -106,17 +121,23 @@ export function MessagesPage() {
     onMessage: handleSSEMessage,
   });
 
+  const previousConnectedRef = useRef(connected);
+  useEffect(() => {
+    // Do not duplicate the mount request, but recover immediately when an
+    // established SSE connection drops instead of waiting a full poll period.
+    if (previousConnectedRef.current && !connected) {
+      void fetchMessages(offset, limit, unreadOnly);
+    }
+    previousConnectedRef.current = connected;
+  }, [connected, fetchMessages, limit, offset, unreadOnly]);
+
   // Fallback polling when SSE is not connected
   usePolling(
-    () => api.get<MessagesListResponse>(
-      `/me/messages?${buildQuery(offset, limit, unreadOnly)}`,
-    ).then((data) => {
-      setMessages(data.items);
-      setTotal(data.total);
-      return data;
-    }),
+    () => fetchMessages(offset, limit, unreadOnly),
     30000,
-    { enabled: !connected },
+    // The page-state effect owns the immediate request and stale-response
+    // guard; polling only asks that same owner to refresh later.
+    { enabled: !connected, immediate: false },
   );
 
   const clampOffsetForTotal = (nextTotal: number, currentOffset: number, currentLimit: number) => {
@@ -131,21 +152,13 @@ export function MessagesPage() {
       await api.post(`/me/messages/${id}/read`);
       if (unreadOnly) {
         const nextTotal = Math.max(0, total - 1);
-        const nextMessages = messages.filter((m) => m.id !== id);
         const nextOffset = clampOffsetForTotal(nextTotal, offset, limit);
         setTotal(nextTotal);
-        if (nextMessages.length === 0 && nextTotal > 0) {
-          // Page emptied while more rows exist — re-fetch (and clamp page if needed).
-          if (nextOffset !== offset) {
-            setOffset(nextOffset);
-          } else {
-            void fetchMessages(nextOffset, limit, true);
-          }
-          return;
-        }
-        setMessages(nextMessages);
         if (nextOffset !== offset) {
           setOffset(nextOffset);
+        } else {
+          // Refill the removed row even when this page still has other rows.
+          void fetchMessages(nextOffset, limit, true);
         }
         return;
       }
@@ -162,9 +175,13 @@ export function MessagesPage() {
     try {
       await api.post('/me/messages/read-all');
       if (unreadOnly) {
-        setMessages([]);
-        setTotal(0);
-        setOffset(0);
+        // Server is canonical: an SSE message can arrive while this mutation
+        // is in flight, so re-query rather than assuming the result is empty.
+        if (offset !== 0) {
+          setOffset(0);
+        } else {
+          void fetchMessages(0, limit, true);
+        }
       } else {
         setMessages((prev) =>
           prev.map((m) => ({ ...m, is_read: true, read_at: m.read_at || new Date().toISOString() }))
@@ -184,20 +201,13 @@ export function MessagesPage() {
     try {
       await api.delete(`/me/messages/${deleteTarget}`);
       const nextTotal = Math.max(0, total - 1);
-      const nextMessages = messages.filter((m) => m.id !== deleteTarget);
       const nextOffset = clampOffsetForTotal(nextTotal, offset, limit);
       setTotal(nextTotal);
-      if (nextMessages.length === 0 && nextTotal > 0) {
-        if (nextOffset !== offset) {
-          setOffset(nextOffset);
-        } else {
-          void fetchMessages(nextOffset, limit, unreadOnly);
-        }
+      if (nextOffset !== offset) {
+        setOffset(nextOffset);
       } else {
-        setMessages(nextMessages);
-        if (nextOffset !== offset) {
-          setOffset(nextOffset);
-        }
+        // Refill a partially emptied page and reconcile any concurrent SSE.
+        void fetchMessages(nextOffset, limit, unreadOnly);
       }
       showToast('success', '消息已删除');
     } catch (err) {
@@ -218,18 +228,21 @@ export function MessagesPage() {
   };
 
   const handleUnreadFilterChange = (checked: boolean) => {
+    knownMessageIdsRef.current.clear();
     setUnreadOnly(checked);
     setOffset(0);
   };
 
   const handlePageChange = (newOffset: number) => {
     if (newOffset !== offset) {
+      knownMessageIdsRef.current.clear();
       setOffset(newOffset);
     }
   };
 
   const handleLimitChange = (newLimit: number) => {
     if (newLimit === limit) return;
+    knownMessageIdsRef.current.clear();
     setLimit(newLimit);
     setOffset(0);
   };

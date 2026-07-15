@@ -111,7 +111,12 @@ class InAppMessageService:
                 conn.execute("COMMIT")
                 return created
             except Exception:
-                conn.execute("ROLLBACK")
+                try:
+                    conn.execute("ROLLBACK")
+                except sqlite3.Error:
+                    # The failed statement may already have ended the
+                    # transaction. Preserve the original query error.
+                    pass
                 raise
             finally:
                 conn.close()
@@ -213,6 +218,70 @@ class InAppMessageService:
         except sqlite3.Error as exc:
             logger.warning("InAppMessageService: count failed (%s)", exc)
             return 0
+
+    def list_page(
+        self,
+        user: str,
+        *,
+        unread_only: bool = False,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> tuple[list[dict], int]:
+        """Return list rows and total from one SQLite read snapshot.
+
+        A concurrent message create/delete between separate ``list`` and
+        ``count`` connections used to yield impossible page contracts (for
+        example an empty page with a total that still claimed a next page).
+        """
+
+        limit = max(1, min(int(limit), 200))
+        offset = max(0, int(offset))
+        where, params = self._list_where(user, unread_only=unread_only)
+        query = f"""
+            SELECT id, user, title, body, category, link, is_read, created_at, read_at
+              FROM web_admin_inapp_messages
+             WHERE {where}
+          ORDER BY created_at DESC
+             LIMIT ? OFFSET ?
+        """
+        count_query = f"SELECT COUNT(*) FROM web_admin_inapp_messages WHERE {where}"
+        try:
+            conn = sqlite3.connect(self._db_path, isolation_level=None)
+            conn.row_factory = sqlite3.Row
+            try:
+                conn.execute("BEGIN")
+                rows = conn.execute(query, list(params) + [limit, offset]).fetchall()
+                total_row = conn.execute(count_query, params).fetchone()
+                conn.execute("COMMIT")
+            except Exception:
+                try:
+                    conn.execute("ROLLBACK")
+                except sqlite3.Error:
+                    # The failed statement may already have ended the
+                    # transaction. Preserve the original query error.
+                    pass
+                raise
+            finally:
+                conn.close()
+        except sqlite3.Error as exc:
+            logger.warning("InAppMessageService: page query failed (%s)", exc)
+            return [], 0
+
+        messages = [
+            {
+                "id": row["id"],
+                "user": row["user"],
+                "title": row["title"],
+                "body": row["body"],
+                "category": row["category"],
+                "link": row["link"],
+                "is_read": bool(row["is_read"]),
+                "created_at": row["created_at"],
+                "read_at": row["read_at"],
+            }
+            for row in rows
+        ]
+        return messages, int(total_row[0]) if total_row else 0
 
     def unread_count(self, user: str) -> int:
         """Count unread messages for a user (including broadcasts)."""

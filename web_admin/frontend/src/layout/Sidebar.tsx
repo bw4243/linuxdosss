@@ -1,5 +1,5 @@
 import { NavLink } from 'react-router-dom';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useAuth } from '../auth/AuthProvider';
 import { hasMinRole } from '../auth/roles';
 import { navGroups } from './navigation';
@@ -27,6 +27,19 @@ export function Sidebar({
   const { user, logout } = useAuth();
   const { showToast } = useToast();
   const [unreadCount, setUnreadCount] = useState(0);
+  const sidebarRef = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    const element = sidebarRef.current;
+    if (!element) return;
+    // CSS transforms do not remove links/buttons from the tab sequence.
+    // Use the native inert contract while the mobile drawer is off-canvas.
+    if (isMobile && !mobileOpen) {
+      element.setAttribute('inert', '');
+    } else {
+      element.removeAttribute('inert');
+    }
+  }, [isMobile, mobileOpen]);
 
   const { data: unreadData } = usePolling<UnreadCountResponse>(
     () => api.get<UnreadCountResponse>('/me/messages/unread-count'),
@@ -90,7 +103,13 @@ export function Sidebar({
     : (collapsed ? '展开侧边栏' : '收起侧边栏');
 
   return (
-    <aside className={sidebarClass} data-testid="sidebar">
+    <aside
+      ref={sidebarRef}
+      id="primary-sidebar"
+      className={sidebarClass}
+      data-testid="sidebar"
+      aria-hidden={isMobile && !mobileOpen ? true : undefined}
+    >
       <div className="sidebar__header">
         <button
           type="button"
