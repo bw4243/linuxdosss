@@ -1,7 +1,7 @@
 {
-  "id": "etfresearch-swing-optional-yescaptcha-solver",
-  "name": "etfresearch-swing-optional-yescaptcha-solver",
-  "title": "etfResearch swing optional YesCaptcha solver",
+  "id": "session-cookie-sync-bus",
+  "name": "session-cookie-sync-bus",
+  "title": "Worker/CDP to API cookie sync bus",
   "description": "",
   "status": "completed",
   "dev_type": null,
@@ -10,8 +10,8 @@
   "priority": "P2",
   "creator": "bayer",
   "assignee": "bayer",
-  "createdAt": "2026-07-14",
-  "completedAt": "2026-07-14",
+  "createdAt": "2026-07-13",
+  "completedAt": "2026-07-13",
   "branch": null,
   "base_branch": "main",
   "worktree_path": null,
@@ -21,6 +21,6 @@
   "children": [],
   "parent": null,
   "relatedFiles": [],
-  "notes": "",
+  "notes": "sync bus worker/cdp/legacy + /session/refresh + worker export_cookies",
   "meta": {}
 }

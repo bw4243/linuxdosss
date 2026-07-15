@@ -92,3 +92,22 @@ Create detailed flow docs when:
 - Multiple teams are involved
 - Data format is complex
 - Feature has caused bugs before
+
+## Worker / Session Boundary Checklist
+
+Use this checklist whenever a local Worker process, a Web Admin API route, and
+the watch runtime share session state:
+
+- [ ] Resolve socket/profile paths once through the shared resolver; do not
+  reconstruct default paths in each consumer.
+- [ ] Trace configuration end-to-end: Worker entrypoint → `WebAdminConfig` →
+  `WatchRuntimeConfig` / collector → `request.app.state.config` Session route.
+- [ ] Treat a socket file as a hint, not a liveness result. Include an RPC
+  failure path and map it to the operator-facing recovery action.
+- [ ] Keep blocking probes off scan-critical async callbacks; use one
+  single-flight background task and test that scan/CDKey work still runs.
+- [ ] For cookies, identify every boundary that can write: Worker export,
+  background recovery, and manual refresh. Verify partial results cannot
+  replace a valid snapshot and logs/responses expose no values.
+- [ ] If a sync helper wraps async RPC, test both a normal synchronous caller
+  and an active-event-loop caller; nested event loops are not a valid fallback.

@@ -239,6 +239,109 @@ if audit_hook is not None:
 
 Runtime hooks (`audit_hook`, `telemetry_hook`, `push_log_hook`) are optional by contract; every consumer guards with `if hook is not None` before calling so GUI / smoke-test entry points do not have to wire them.
 
+## Scenario: Worker-first session health, CF recovery, and cookie snapshots
+
+### 1. Scope / Trigger
+- Trigger: Any change to `browser_worker`, `web_admin.services.session_*`,
+  `watch_runtime.session_guard`, or a Web Admin path that configures the
+  Browser Worker.
+- This is cross-layer infrastructure: the Worker process, Web Admin Session
+  API, Watch collector, health guard, and on-disk API cookie snapshot must all
+  point at the same configured Worker and preserve a recoverable session.
+
+### 2. Signatures
+- `resolve_browser_worker_paths(environ: Mapping[str, str] | None = None) -> BrowserWorkerPaths`
+  returns `data_dir`, `socket_path`, and `profile_path`.
+- `BrowserWorkerConfig.from_environment(...) -> BrowserWorkerConfig` is the
+  Worker entrypoint configuration; `WebAdminConfig.browser_worker_socket_path`
+  and `.browser_worker_profile_path` expose the same resolved paths.
+- `SessionHealthService.build(include_online=...) -> SessionHealth` and
+  `.probe_online() -> OnlineHealth` are synchronous public boundaries.
+- `export_from_worker_async(...)`, `export_cf_via_worker_async(...)`, and
+  `run_cf_recovery(...)` own async Worker RPC. Their synchronous wrappers
+  return a failed `SyncResult` when called inside an active event loop.
+- `atomic_write_cookies(path, cookies) -> list[str]` in
+  `web_admin.services.cookie_store` is the only shared API cookie snapshot
+  writer.
+
+### 3. Contracts
+- Path precedence is: `WEB_ADMIN_BROWSER_WORKER_*`, then
+  `BROWSER_WORKER_*`, then `user_data/{browser_worker.sock,browser_profile}`.
+  Supported explicit fields are data dir, socket path, and profile path.
+- `create_app()` passes the configured socket/profile into
+  `WatchRuntimeConfig`; Session routes obtain the same values from
+  `request.app.state.config`, not import-time fallback globals. `default_paths`
+  must honor `USER_DATA_DIR_PATH` for the API cookie file.
+- A socket inode is only presence metadata. A Worker RPC failure is
+  `online.category="worker_unavailable"`, and the health model/guard must
+  alert the Worker rather than enqueue CF warmup.
+- Watch scan callbacks schedule at most one background Session Health probe;
+  the blocking probe runs via `asyncio.to_thread` and must not delay scan or
+  CDKey callbacks.
+- Cookie values may cross only the local Unix-socket RPC and the private
+  cookie writer. The writer uses unique same-directory temporary files,
+  serializes in-process writers, atomically replaces both snapshot and meta,
+  and enforces mode `0600`. Logs and HTTP results contain names/counts/flags,
+  never values.
+- `run_cf_recovery` writes a new snapshot only when exported cookies include
+  non-empty `cf_clearance`; a partial export preserves the old snapshot.
+  With FlareSolverr explicitly enabled, an available Worker is tried before
+  FlareSolverr unless `FLARESOLVERR_FALLBACK_WORKER=false` requests FS-only.
+
+### 4. Validation & Error Matrix
+
+| Condition | Required result |
+| --- | --- |
+| Worker socket absent | API/curl may be used as secondary probe; no Worker recovery RPC is attempted. |
+| Socket exists but RPC refuses/times out | `worker_unavailable`; `WorkerHealth.socket_ok=False` after full build; guard returns `alert_worker`. |
+| Sync Worker helper called in active event loop | Return `SyncResult(success=False)` with guidance to use the async helper; never create/run a nested loop. |
+| Nested-loop bridge exceeds its total bounded RPC budget | Return `worker_unavailable` without waiting for executor shutdown. |
+| Worker `ensure_cf` succeeds but export lacks `cf_clearance` | Return `challenge_required`, do not overwrite existing cookies. |
+| Multiple in-process refresh writers | Final JSON/meta are parseable and describe the same complete snapshot; both files are `0600`. |
+
+### 5. Good/Base/Bad Cases
+- Good: a systemd Worker with an explicit data dir is used by the collector,
+  `/session/verify`, and the guard; the API cookie location follows
+  `USER_DATA_DIR_PATH`.
+- Base: no Worker socket exists; health falls back to API only and reports the
+  missing socket without corrupting cookie files.
+- Bad: deriving Session Health's socket separately from the Worker entrypoint,
+  treating a stale socket file as healthy, or replacing a valid cookie snapshot
+  with an auth-only/CF-missing export.
+
+### 6. Tests Required
+- Resolver tests: defaults plus explicit data/socket/profile environment paths;
+  Web Admin config and `default_paths` agree.
+- Session tests: app-configured Worker path reaches the Session API; stale
+  socket maps to `worker_unavailable`; active-loop timeout returns promptly.
+- Recovery tests: missing `cf_clearance` leaves a pre-existing snapshot intact;
+  threaded writes keep cookie/meta consistent and `0600`.
+- Assembly tests: a blocked Session Health build does not block scan, CDKey,
+  or claim callbacks, and uses configured Worker paths.
+
+### 7. Wrong vs Correct
+
+#### Wrong
+```python
+# Different fallback roots silently point the Worker and Session API at
+# different profiles/sockets; a predictable .tmp can collide on refresh.
+socket = Path.home() / ".local/share/linuxdo-web-admin/browser_worker.sock"
+path.with_suffix(".tmp").write_text(json.dumps(cookies))
+```
+
+#### Correct
+```python
+worker_paths = resolve_browser_worker_paths()
+session_paths = default_paths(project_root)
+health = SessionHealthService(
+    api_cookie_path=session_paths["api_cookie_path"],
+    browser_cookie_path=session_paths["browser_cookie_path"],
+    worker_socket_path=worker_paths.socket_path,
+    worker_profile_path=worker_paths.profile_path,
+)
+# All durable writes go through cookie_store.atomic_write_cookies(...).
+```
+
 
 ## Scenario: Watch semantic low-signal final-stage guardrails
 

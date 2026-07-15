@@ -1,7 +1,7 @@
 {
-  "id": "session-health-model-ui",
-  "name": "session-health-model-ui",
-  "title": "SessionHealth API and status page semantics",
+  "id": "etfresearch-swing-optional-yescaptcha-solver",
+  "name": "etfresearch-swing-optional-yescaptcha-solver",
+  "title": "etfResearch swing optional YesCaptcha solver",
   "description": "",
   "status": "completed",
   "dev_type": null,
@@ -10,8 +10,8 @@
   "priority": "P2",
   "creator": "bayer",
   "assignee": "bayer",
-  "createdAt": "2026-07-13",
-  "completedAt": "2026-07-13",
+  "createdAt": "2026-07-14",
+  "completedAt": "2026-07-14",
   "branch": null,
   "base_branch": "main",
   "worktree_path": null,
@@ -19,8 +19,8 @@
   "pr_url": null,
   "subtasks": [],
   "children": [],
-  "parent": "07-13-session-cf-unified-health-and-sync",
+  "parent": null,
   "relatedFiles": [],
-  "notes": "SessionHealth API /session/health + status page semantics; pytest green",
+  "notes": "",
   "meta": {}
 }

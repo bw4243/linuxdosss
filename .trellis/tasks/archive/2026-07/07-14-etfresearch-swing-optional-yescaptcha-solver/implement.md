@@ -62,3 +62,12 @@ cd /home/oa/Develop/etfResearch
   - README
 - trellis-check: 55 passed; secret-leak on inject error fixed
 - Real Managed Challenge still may fail (by design / spike)
+
+## Post-merge traceability note (2026-07-15)
+
+This Trellis entry is **documentation-only in linuxdosss**. The implementation
+target is the separate, non-git tree `/home/oa/Develop/etfResearch`, so this
+repository has no commit SHA to attach and did not re-review the external
+implementation for correctness. The exact target paths and reproducible test
+command above remain the evidence for the opt-in DoD; no credentials or solver
+tokens are recorded here.

@@ -19,7 +19,7 @@
   "pr_url": null,
   "subtasks": [],
   "children": [],
-  "parent": "07-13-browser-worker-collector-session-reliability",
+  "parent": null,
   "relatedFiles": [],
   "notes": "session readiness + page fetch + internal error mapping; live fetch_source latest/c36 ok under DISPLAY=:99",
   "meta": {}

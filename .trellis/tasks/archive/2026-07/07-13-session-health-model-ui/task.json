@@ -1,7 +1,7 @@
 {
-  "id": "session-cookie-sync-bus",
-  "name": "session-cookie-sync-bus",
-  "title": "Worker/CDP to API cookie sync bus",
+  "id": "session-health-model-ui",
+  "name": "session-health-model-ui",
+  "title": "SessionHealth API and status page semantics",
   "description": "",
   "status": "completed",
   "dev_type": null,
@@ -19,8 +19,8 @@
   "pr_url": null,
   "subtasks": [],
   "children": [],
-  "parent": "07-13-session-cf-unified-health-and-sync",
+  "parent": null,
   "relatedFiles": [],
-  "notes": "sync bus worker/cdp/legacy + /session/refresh + worker export_cookies",
+  "notes": "SessionHealth API /session/health + status page semantics; pytest green",
   "meta": {}
 }
