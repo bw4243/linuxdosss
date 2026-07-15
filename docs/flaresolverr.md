@@ -22,7 +22,7 @@
 | `FLARESOLVERR_URL` | `http://127.0.0.1:8191/v1` | FlareSolverr HTTP API |
 | `FLARESOLVERR_TIMEOUT` | `90` | 单次求解超时（秒） |
 | `FLARESOLVERR_PROXY` | 空 | 可选，如 `http://172.17.0.1:7890`（容器访问宿主机代理） |
-| `FLARESOLVERR_FALLBACK_WORKER` | `true` | FS 解不开 linux.do 时，自动用 Browser Worker `ensure_cf` 导出 cookie |
+| `FLARESOLVERR_FALLBACK_WORKER` | `true` | 有可用 Worker socket 时优先用 `ensure_cf`；Worker 不可用/失败后才尝试 FS。设为 `false` 强制纯 FS |
 
 写入的 API cookies 路径仍由项目既有配置决定（如 `USER_DATA_DIR_PATH` / `dev_data/user_data/cookies.json`）。
 
@@ -33,7 +33,7 @@
 `Error solving the challenge. Timeout after N seconds`
 
 原因是站点 Cloudflare 策略（含 5 秒盾/Turnstile）对 FS 内置 Chrome 不友好，**不是 Web Admin 没接到 FS**。  
-因此默认启用 **Worker 回退**：FS 失败后用已验证可用的 Browser Worker 过盾并 `export_cookies`。  
+因此默认启用 **Worker 优先恢复**：有已配置的 Browser Worker 时，先用它过盾并 `export_cookies`；Worker 不可用或失败后才尝试 FS。
 刷新 Cookie 的 `source` 可能是 `worker_cf`，业务上仍算 CF 恢复成功。
 
 ## Docker 启动（推荐 compose）
@@ -74,9 +74,10 @@ export FLARESOLVERR_URL=http://127.0.0.1:8191/v1
 同步顺序（开启 FlareSolverr 时）：
 
 1. Browser Worker `export_cookies`（优先，且要求论坛登录 cookie）
-2. **FlareSolverr**（合并 CF；保留已有 `_t` / `_forum_session`）
-3. CDP
-4. legacy `refresh_api_cookies.py`
+2. Browser Worker `ensure_cf` + `export_cookies`（socket 存在且 `FLARESOLVERR_FALLBACK_WORKER=true` 时；最长等待 600 秒）
+3. **FlareSolverr**（仅 Worker 不可用/失败时；合并 CF 并保留已有 `_t` / `_forum_session`）
+4. CDP
+5. legacy `refresh_api_cookies.py`
 
 ## 手动探测 FlareSolverr
 
@@ -95,7 +96,7 @@ curl -s -X POST http://127.0.0.1:8191/v1 \
 1. FlareSolverr 解决的是 **浏览器侧 challenge / clearance**，不是论坛登录本身。  
 2. 对 **Turnstile 强交互** 仍可能失败；人工 VNC / 桌面登录仍是兜底。  
 3. `cf_clearance` 会过期；API/`curl_cffi` 仍可能再被盾，**监控以 Worker 为准**。  
-4. 默认 **关闭**；开启后若 FS 解不开 linux.do，会自动 Worker 回退（可关 `FLARESOLVERR_FALLBACK_WORKER=false`）。  
+4. 默认 **关闭**；开启后有 Worker socket 会优先走 Worker 恢复，Worker 失败才尝试 FS（可设 `FLARESOLVERR_FALLBACK_WORKER=false` 强制纯 FS）。
 5. 仅监听本机 `127.0.0.1:8191`，勿对公网暴露。  
 6. 若坚持让 **纯 FS** 成功：可尝试 `network_mode: host`、给容器可用代理、或换维护活跃的 fork；本仓库不保证 stock FS 一定能过 linux.do。
 
@@ -106,3 +107,5 @@ curl -s -X POST http://127.0.0.1:8191/v1 \
 3. 点「刷新 Cookie」，响应 `source` 可能为 `flaresolverr`（在 Worker 未提供完整登录 cookie 时更常见）  
 4. `cookies.json` 的 meta / names 含 `cf_clearance`（不要打印值）  
 5. 状态页「完整健康检查」以 **Worker 探针** 为准显示是否可用  
+
+Cookie 写入会以同目录原子替换完成，`cookies.json` 和 `cookies.json.meta.json` 均为 owner-only（`0600`）；CF 恢复只有在导出结果实际包含 `cf_clearance` 时才会覆盖现有快照。

@@ -1,7 +1,10 @@
 """Tests for /session/status and /session/verify endpoints."""
 
+import asyncio
 import json
 import os
+import threading
+import time
 from unittest.mock import MagicMock, patch
 
 import httpx
@@ -18,7 +21,7 @@ from web_admin.auth.service import create_user
 def client(tmp_path):
     config = WebAdminConfig(
         db_path=str(tmp_path / "test.db"),
-        secret_key="test-secret",
+        secret_key="test-secret-key-that-is-at-least-32-bytes",
         dev_mode=True,
         migrations_dir=str(
             os.path.join(os.path.dirname(__file__), "..", "..", "ai_comment_core", "migrations")
@@ -161,6 +164,117 @@ def test_verify_success(client, token, tmp_path):
     assert data["username"] == "testuser"
     assert data["user_id"] == 42
     assert data.get("category") == "ok"
+
+
+def test_verify_uses_app_configured_worker_paths(tmp_path):
+    """Session API must not fall back to an import-time/default Worker path."""
+    from web_admin.services.session_health import OnlineHealth
+
+    socket = tmp_path / "run" / "worker.sock"
+    profile = tmp_path / "profile"
+    config = WebAdminConfig(
+        db_path=str(tmp_path / "test.db"),
+        secret_key="test-secret-key-that-is-at-least-32-bytes",
+        dev_mode=True,
+        migrations_dir=str(
+            os.path.join(os.path.dirname(__file__), "..", "..", "ai_comment_core", "migrations")
+        ),
+        browser_worker_socket_path=str(socket),
+        browser_worker_profile_path=str(profile),
+    )
+
+    def probe_from_config(self, **_kwargs):
+        assert self.worker_socket_path == socket
+        assert self.worker_profile_path == profile
+        return OnlineHealth(
+            cf_ready=True,
+            forum_auth_ready=True,
+            category="ok",
+            detail="worker configured",
+        )
+
+    app = create_app(config)
+    with TestClient(app) as configured_client, patch(
+        "web_admin.services.session_health.SessionHealthService._probe_online_via_worker",
+        new=probe_from_config,
+    ):
+        login = configured_client.post(
+            "/auth/login", json={"username": "admin", "password": "admin123"}
+        )
+        response = configured_client.get(
+            "/session/verify",
+            headers=_auth(login.json()["access_token"]),
+        )
+
+    assert response.status_code == 200
+    assert response.json()["valid"] is True
+
+
+def test_health_marks_stale_worker_socket_unavailable(tmp_path):
+    """A stale inode is not reported as a healthy Worker after RPC failure."""
+    from web_admin.services.session_health import OnlineHealth, SessionHealthService
+
+    socket = tmp_path / "worker.sock"
+    socket.write_text("")
+    service = SessionHealthService(
+        api_cookie_path=tmp_path / "api-cookies.json",
+        browser_cookie_path=tmp_path / "browser-cookies.json",
+        worker_socket_path=socket,
+        worker_profile_path=tmp_path / "profile",
+    )
+    unavailable = OnlineHealth(
+        cf_ready=False,
+        forum_auth_ready=False,
+        category="worker_unavailable",
+        detail="connection refused",
+    )
+
+    with patch.object(service, "_probe_online_via_worker", return_value=unavailable):
+        health = service.build(include_online=True)
+
+    assert health.online.category == "worker_unavailable"
+    assert health.worker.socket_ok is False
+    assert health.worker.detail == "connection refused"
+
+
+@pytest.mark.asyncio
+async def test_worker_probe_nested_loop_timeout_returns_without_waiting_for_worker(tmp_path, monkeypatch):
+    """The active-loop bridge must honor its deadline rather than join its thread."""
+    from browser_worker.models import FailureCategory, WorkerError, WorkerResponse
+    from web_admin.services import session_health
+
+    socket = tmp_path / "worker.sock"
+    socket.write_text("")
+    service = session_health.SessionHealthService(
+        api_cookie_path=tmp_path / "api-cookies.json",
+        browser_cookie_path=tmp_path / "browser-cookies.json",
+        worker_socket_path=socket,
+        worker_profile_path=tmp_path / "profile",
+    )
+
+    client_started = threading.Event()
+
+    class SlowClient:
+        async def call(self, request):
+            client_started.set()
+            await asyncio.sleep(0.2)
+            return WorkerResponse(
+                id=request.id,
+                ok=False,
+                error=WorkerError(FailureCategory.WORKER_UNAVAILABLE, "slow"),
+            )
+
+    monkeypatch.setattr(session_health, "WORKER_HEALTH_PROBE_TIMEOUT_SECONDS", 0.01)
+    started = time.monotonic()
+    with patch("browser_worker.client.BrowserWorkerClient", return_value=SlowClient()):
+        result = service._probe_online_via_worker()
+        assert await asyncio.to_thread(client_started.wait, 0.1)
+    elapsed = time.monotonic() - started
+
+    assert result is not None
+    assert result.category == "worker_unavailable"
+    assert result.detail == "Worker 探针超时"
+    assert elapsed < 0.15
 
 
 def test_verify_api_fallback_when_worker_unavailable(client, token):

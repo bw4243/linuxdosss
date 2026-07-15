@@ -14,6 +14,7 @@ def test_default_config():
     assert config.port == 8100
     assert config.secret_key == ""  # No weak default
     assert config.watch_profile_path == "user_data/web_admin_watch_profile.json"
+    assert config.browser_worker_profile_path.endswith("browser_profile")
     assert "ai_comment_core" in config.migrations_dir
 
 

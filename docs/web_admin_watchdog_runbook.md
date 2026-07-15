@@ -165,6 +165,12 @@ starts/restarts the monitoring runtime when configured to do so. Existing
 
 The watch process connects to the isolated Browser Worker over
 `user_data/browser_worker.sock`; it never launches Playwright inside Uvicorn.
+The Worker entrypoint, Web Admin Session API, and Watch guard resolve this from
+the same configuration: `WEB_ADMIN_BROWSER_WORKER_DATA_DIR` (or explicit
+`WEB_ADMIN_BROWSER_WORKER_SOCKET_PATH` / `WEB_ADMIN_BROWSER_WORKER_PROFILE_PATH`).
+Set the same values for the Worker service and Web Admin process. API cookie
+snapshots follow `USER_DATA_DIR_PATH` (default `dev_data/user_data`), not an
+independently guessed path.
 
 ```bash
 sudo cp docs/browser-worker-systemd.service /etc/systemd/system/linuxdo-browser-worker.service

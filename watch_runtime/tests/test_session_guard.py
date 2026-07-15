@@ -1,4 +1,5 @@
 import asyncio
+import json
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -12,6 +13,7 @@ from watch_runtime.session_guard import (
     should_start_background_recovery,
     RecoveryAction,
 )
+from web_admin.services.cookie_store import atomic_write_cookies
 
 
 def test_decide_recovery_worker_down() -> None:
@@ -21,6 +23,23 @@ def test_decide_recovery_worker_down() -> None:
             "worker": {"socket_ok": False},
         }
     )
+    assert action.kind == "alert_worker"
+    assert action.category == "worker_unavailable"
+
+
+def test_decide_recovery_stale_socket_worker_probe_failure_is_alerted() -> None:
+    action = decide_recovery(
+        {
+            "online": {
+                "category": "worker_unavailable",
+                "forum_auth_ready": False,
+                "cf_ready": False,
+                "detail": "connection refused",
+            },
+            "worker": {"socket_ok": True},
+        }
+    )
+
     assert action.kind == "alert_worker"
     assert action.category == "worker_unavailable"
 
@@ -131,6 +150,31 @@ async def test_run_cf_recovery_exports_after_ensure(tmp_path: Path) -> None:
     # values written to file but not returned as raw dump in detail
     assert "cf-value" not in result["detail"]
     assert "cf_clearance" in result["cookie_names"]
+
+
+@pytest.mark.asyncio
+async def test_run_cf_recovery_does_not_replace_existing_cookie_without_clearance(tmp_path: Path) -> None:
+    sock = tmp_path / "w.sock"
+    sock.write_text("")
+    api = tmp_path / "cookies.json"
+    atomic_write_cookies(
+        api,
+        {"cf_clearance": "previous", "_t": "old-t", "_forum_session": "old-s"},
+    )
+
+    ensure_resp = MagicMock(ok=True, error=None)
+    ensure_resp.result = {"cf_ready": True, "cookie_names": ["cf_clearance"]}
+    export_resp = MagicMock(ok=True, error=None)
+    export_resp.result = {"cookies": {"_t": "new-t", "_forum_session": "new-s"}}
+    client = MagicMock()
+    client.call = AsyncMock(side_effect=[ensure_resp, export_resp])
+
+    with patch("browser_worker.client.BrowserWorkerClient", return_value=client):
+        result = await run_cf_recovery(worker_socket_path=sock, api_cookie_path=api)
+
+    assert result["success"] is False
+    assert result["category"] == "challenge_required"
+    assert json.loads(api.read_text())["cf_clearance"] == "previous"
 
 
 def test_schedule_background_cf_recovery_sets_running(tmp_path: Path) -> None:

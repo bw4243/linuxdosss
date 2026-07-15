@@ -118,6 +118,8 @@ def create_app(config: WebAdminConfig | None = None) -> FastAPI:
                 BrowserWorkerClient(Path(config.browser_worker_socket_path))
                 if config.browser_worker_enabled else None
             ),
+            browser_worker_socket_path=Path(config.browser_worker_socket_path),
+            browser_worker_profile_path=Path(config.browser_worker_profile_path),
         )
         assembly = WatchRuntimeAssembly(watch_config)
         app.state.watch_assembly = assembly

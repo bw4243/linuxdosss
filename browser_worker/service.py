@@ -34,11 +34,20 @@ class BrowserWorkerService:
         os.chmod(self._config.socket_path, 0o600)
 
     async def close(self) -> None:
-        if self._server is not None:
-            self._server.close()
-            await self._server.wait_closed()
-            self._server = None
-        self._config.socket_path.unlink(missing_ok=True)
+        try:
+            if self._server is not None:
+                self._server.close()
+                await self._server.wait_closed()
+                self._server = None
+        except Exception as exc:  # noqa: BLE001 - shutdown must continue
+            logger.warning("browser worker server close failed: %s", type(exc).__name__)
+        finally:
+            try:
+                await self._session.close()
+            except Exception as exc:  # noqa: BLE001 - remove stale socket anyway
+                logger.warning("browser worker session close failed: %s", type(exc).__name__)
+            finally:
+                self._config.socket_path.unlink(missing_ok=True)
 
     async def dispatch(self, request: WorkerRequest) -> WorkerResponse:
         async with self._lock:

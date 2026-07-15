@@ -6,6 +6,8 @@ import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from browser_worker.config import resolve_browser_worker_paths
+
 
 def _env(key: str, default: str = "") -> str:
     return os.getenv(f"WEB_ADMIN_{key}", default)
@@ -40,7 +42,10 @@ class WebAdminConfig:
         default_factory=lambda: _env("BROWSER_WORKER_ENABLED", "true").lower() in ("1", "true", "yes")
     )
     browser_worker_socket_path: str = field(
-        default_factory=lambda: _env("BROWSER_WORKER_SOCKET_PATH", "user_data/browser_worker.sock")
+        default_factory=lambda: str(resolve_browser_worker_paths().socket_path)
+    )
+    browser_worker_profile_path: str = field(
+        default_factory=lambda: str(resolve_browser_worker_paths().profile_path)
     )
     dev_mode: bool = field(
         default_factory=lambda: _env("DEV_MODE", "").lower() in ("1", "true", "yes")

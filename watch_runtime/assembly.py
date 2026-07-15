@@ -70,6 +70,10 @@ class WatchRuntimeConfig:
         extra_notify_channels_factory: Optional factory for caller-owned
             notification channels. Web Admin uses this to add an in-app
             channel without making ``content_watch`` depend on Web Admin.
+        browser_worker_socket_path / browser_worker_profile_path: Optional
+            explicit paths for session health and recovery.  Supplying these
+            alongside ``browser_worker_client`` keeps collection, Session
+            Health, and the recovery guard on the same Worker instance.
     """
 
     db_path: str
@@ -90,6 +94,8 @@ class WatchRuntimeConfig:
     judge_system_prompt: Optional[str] = None
     judge_user_prompt_template: Optional[str] = None
     browser_worker_client: Optional[Any] = None
+    browser_worker_socket_path: Optional[Path] = None
+    browser_worker_profile_path: Optional[Path] = None
 
 
 class WatchRuntimeAssembly:
@@ -287,8 +293,8 @@ class WatchRuntimeAssembly:
             __import__("watch_runtime.session_guard", fromlist=["BackgroundRecoveryState"]).BackgroundRecoveryState(),
         )
 
-        async def _session_guard_tick() -> None:
-            """Best-effort session health snapshot; never blocks scan on long warmup."""
+        async def _run_session_guard_probe() -> None:
+            """Build health in a worker thread, then act on the watch loop."""
             try:
                 import asyncio
                 from pathlib import Path
@@ -302,17 +308,31 @@ class WatchRuntimeAssembly:
 
                 root = Path(__file__).resolve().parent.parent
                 paths = default_paths(root)
-                # Prefer project API cookies path when present.
-                api_path = root / "dev_data" / "user_data" / "cookies.json"
-                if not api_path.exists():
-                    api_path = paths["api_cookie_path"]
-                health = SessionHealthService(
-                    api_cookie_path=api_path,
-                    browser_cookie_path=paths["browser_cookie_path"],
-                    worker_socket_path=paths["worker_socket_path"],
-                    worker_profile_path=paths["worker_profile_path"],
-                    include_online_by_default=True,
-                ).build(include_online=True)
+                worker_socket_path = (
+                    Path(self._config.browser_worker_socket_path)
+                    if self._config.browser_worker_socket_path is not None
+                    else paths["worker_socket_path"]
+                )
+                worker_profile_path = (
+                    Path(self._config.browser_worker_profile_path)
+                    if self._config.browser_worker_profile_path is not None
+                    else paths["worker_profile_path"]
+                )
+                # ``default_paths`` honors USER_DATA_DIR_PATH and otherwise
+                # points to this checkout's dev cookie location.
+                api_path = paths["api_cookie_path"]
+                def _build_health():
+                    return SessionHealthService(
+                        api_cookie_path=api_path,
+                        browser_cookie_path=paths["browser_cookie_path"],
+                        worker_socket_path=worker_socket_path,
+                        worker_profile_path=worker_profile_path,
+                        include_online_by_default=True,
+                    ).build(include_online=True)
+
+                # Worker probe / CF checks may wait tens of seconds.  A watch
+                # scan must not be delayed by that diagnostic path.
+                health = await asyncio.to_thread(_build_health)
                 action = decide_recovery(health)
                 runtime["session_health"] = health.to_dict()
                 runtime["session_recovery_action"] = {
@@ -336,7 +356,7 @@ class WatchRuntimeAssembly:
                         action.detail,
                     )
                 elif action.kind == "enqueue_warmup":
-                    sock = paths["worker_socket_path"]
+                    sock = worker_socket_path
                     started = False
                     if sock.exists() and should_start_background_recovery(action, recovery_state):
                         try:
@@ -364,6 +384,23 @@ class WatchRuntimeAssembly:
                         )
             except Exception:  # noqa: BLE001 - guard must never break scans
                 logger.debug("session guard tick failed", exc_info=True)
+
+        async def _session_guard_tick() -> None:
+            """Schedule at most one background health probe and return promptly."""
+            import asyncio
+
+            active = runtime.get("_session_guard_probe_task")
+            if active is not None and not active.done():
+                return
+
+            task = asyncio.create_task(_run_session_guard_probe())
+            runtime["_session_guard_probe_task"] = task
+
+            def _clear_finished(completed: asyncio.Task) -> None:
+                if runtime.get("_session_guard_probe_task") is completed:
+                    runtime.pop("_session_guard_probe_task", None)
+
+            task.add_done_callback(_clear_finished)
 
         async def _combined_scan_tick() -> None:
             errors = []

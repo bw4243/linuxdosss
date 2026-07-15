@@ -38,7 +38,11 @@ class BrowserWorkerCollector:
             WorkerRequest(
                 id=str(uuid.uuid4()),
                 method="fetch_source",
-                deadline_ms=15_000,
+                # Cold persistent profiles can need a full CF warmup before
+                # the first page-context fetch succeeds.  Keep this aligned
+                # with the Worker-first health probe rather than timing out
+                # before recovery has a chance to complete.
+                deadline_ms=45_000,
                 payload={"url": candidate.url},
             )
         )
@@ -58,7 +62,7 @@ class BrowserWorkerCollector:
     async def fetch_topic_content(self, topic_id: int, *, max_replies: int | None = None) -> TopicContent | None:
         response = await self._client.call(
             WorkerRequest(
-                id=str(uuid.uuid4()), method="fetch_topic", deadline_ms=15_000,
+                id=str(uuid.uuid4()), method="fetch_topic", deadline_ms=45_000,
                 payload={"topic_id": topic_id, "max_replies": max_replies or 0},
             )
         )

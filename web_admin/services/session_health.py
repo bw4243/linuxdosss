@@ -5,16 +5,21 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Mapping, Optional
 
 from ai_comment_core.anti_cf_session import AntiCFSession, has_auth_cookies, load_flat_cookies
+from browser_worker.config import resolve_browser_worker_paths
 
 _AUTH_NAMES = frozenset({"_t", "_forum_session"})
 _CF_NAME = "cf_clearance"
 DEFAULT_BASE_URL = "https://linux.do"
+# ``fetch_source`` + notification + optional current-user lookup have bounded
+# Worker deadlines of 45s + 30s + 20s.  Keep the nested-loop bridge above that
+# total so a healthy-but-cold Worker is not incorrectly discarded mid-probe.
+WORKER_HEALTH_PROBE_TIMEOUT_SECONDS = 110
 
 
 def _utc_now() -> str:
@@ -392,10 +397,33 @@ class SessionHealthService:
             # Already inside an event loop (e.g. some ASGI paths): run in a thread.
             import concurrent.futures
 
-            with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
-                return pool.submit(lambda: asyncio.run(_run())).result(timeout=90)
-        except Exception:
-            return None
+            pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+            future = pool.submit(lambda: asyncio.run(_run()))
+            try:
+                return future.result(timeout=WORKER_HEALTH_PROBE_TIMEOUT_SECONDS)
+            except concurrent.futures.TimeoutError:
+                # Do not use the context-manager form here: it waits for the
+                # timed-out thread during __exit__, defeating the deadline.
+                return OnlineHealth(
+                    cf_ready=False,
+                    forum_auth_ready=False,
+                    category="worker_unavailable",
+                    detail="Worker 探针超时",
+                    checked_at=checked,
+                )
+            finally:
+                # An in-flight local socket call has its own request deadline.
+                # We cannot kill that thread safely, but must not block the
+                # synchronous caller while it unwinds.
+                pool.shutdown(wait=False, cancel_futures=True)
+        except Exception as exc:
+            return OnlineHealth(
+                cf_ready=False,
+                forum_auth_ready=False,
+                category="worker_unavailable",
+                detail=f"Worker 探针异常: {type(exc).__name__}",
+                checked_at=checked,
+            )
 
     def _probe_cf_ready(self, anti: AntiCFSession) -> bool:
         try:
@@ -477,6 +505,15 @@ class SessionHealthService:
                 category="unknown",
                 detail="online probe skipped",
             )
+        if worker.socket_ok and online.category == "worker_unavailable":
+            # A leftover Unix-socket inode is not proof the Worker process is
+            # alive.  Reflect a failed Worker RPC in the local health model so
+            # operators are not told that a stale socket is healthy.
+            worker = replace(
+                worker,
+                socket_ok=False,
+                detail=online.detail or "browser worker unavailable",
+            )
         # worker socket failure should surface even if cookies look fine
         if not worker.socket_ok and online.category == "ok":
             # keep online ok but worker detail separate
@@ -495,23 +532,13 @@ class SessionHealthService:
 
 
 def default_paths(project_root: Path) -> dict[str, Path]:
-    data_dir = Path(
-        os.environ.get(
-            "WEB_ADMIN_BROWSER_WORKER_DATA_DIR",
-            str(Path.home() / ".local/share/linuxdo-web-admin"),
-        )
-    )
+    worker_paths = resolve_browser_worker_paths()
     user_data = Path(
         os.environ.get("USER_DATA_DIR_PATH", str(project_root / "dev_data" / "user_data"))
     )
     return {
         "api_cookie_path": user_data / "cookies.json",
         "browser_cookie_path": project_root / "browser_data" / "cookies.json",
-        "worker_socket_path": Path(
-            os.environ.get(
-                "WEB_ADMIN_BROWSER_WORKER_SOCKET_PATH",
-                str(data_dir / "browser_worker.sock"),
-            )
-        ),
-        "worker_profile_path": data_dir / "browser_profile",
+        "worker_socket_path": worker_paths.socket_path,
+        "worker_profile_path": worker_paths.profile_path,
     }

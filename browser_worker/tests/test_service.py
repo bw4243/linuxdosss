@@ -1,4 +1,5 @@
 import pytest
+from unittest.mock import AsyncMock
 
 from browser_worker.config import BrowserWorkerConfig
 from browser_worker.models import WorkerRequest
@@ -27,6 +28,21 @@ class _Session:
 
     async def close(self):
         return None
+
+
+@pytest.mark.asyncio
+async def test_service_close_closes_owned_session_and_unlinks_socket(tmp_path):
+    session = _Session()
+    session.close = AsyncMock()
+    service = BrowserWorkerService(BrowserWorkerConfig.from_root(tmp_path), session=session)
+    await service.start()
+
+    await service.close()
+
+    # One close happens during start to reset stale state and one during
+    # shutdown to release the persistent browser context.
+    assert session.close.await_count == 2
+    assert not (tmp_path / "browser_worker.sock").exists()
 
 
 class _TopicsSession(_Session):

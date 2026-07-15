@@ -14,6 +14,7 @@ logger = logging.getLogger(__name__)
 
 # Default cooldown between background CF recovery attempts.
 DEFAULT_RECOVERY_COOLDOWN_SECONDS = 300
+DEFAULT_CF_RECOVERY_DEADLINE_MS = 600_000
 
 
 @dataclass(frozen=True)
@@ -54,7 +55,7 @@ def decide_recovery(health: Any) -> RecoveryAction:
         forum_auth = bool(getattr(online, "forum_auth_ready", False))
         cf_ready = bool(getattr(online, "cf_ready", False))
 
-    if not socket_ok:
+    if not socket_ok or category == "worker_unavailable":
         return RecoveryAction(
             kind="alert_worker",
             category="worker_unavailable",
@@ -99,7 +100,7 @@ async def run_cf_recovery(
     *,
     worker_socket_path: Path,
     api_cookie_path: Path,
-    deadline_ms: int = 120_000,
+    deadline_ms: int = DEFAULT_CF_RECOVERY_DEADLINE_MS,
 ) -> dict[str, Any]:
     """Call worker ensure_cf then export cookies into API cookies.json.
 
@@ -107,7 +108,7 @@ async def run_cf_recovery(
     """
     from browser_worker.client import BrowserWorkerClient
     from browser_worker.models import WorkerRequest
-    from web_admin.services.session_sync import atomic_write_cookies
+    from web_admin.services.cookie_store import atomic_write_cookies
 
     client = BrowserWorkerClient(Path(worker_socket_path))
     ensure = await client.call(
@@ -158,12 +159,34 @@ async def run_cf_recovery(
             "detail": "export returned empty cookies",
         }
 
+    has_cf = bool(cookies.get("cf_clearance"))
+    has_auth = bool(cookies.get("_t") and cookies.get("_forum_session"))
+    if not has_cf:
+        logger.warning(
+            "cf recovery: Worker export missing cf_clearance count=%s has_auth=%s",
+            len(cookies),
+            has_auth,
+        )
+        return {
+            "success": False,
+            "stage": "export_cookies",
+            "category": "challenge_required",
+            "detail": "worker export missing cf_clearance",
+            "cookie_names": sorted(str(name) for name in cookies),
+            "has_cf": False,
+            "has_auth": has_auth,
+            "ensure": {
+                "cf_ready": bool((ensure.result or {}).get("cf_ready")),
+                "cookie_names": list((ensure.result or {}).get("cookie_names") or []),
+            },
+        }
+
     names = atomic_write_cookies(Path(api_cookie_path), cookies)
     logger.info(
-        "cf recovery: exported cookies names=%s has_cf=%s has_auth=%s",
-        names,
-        bool(cookies.get("cf_clearance")),
-        bool(cookies.get("_t") and cookies.get("_forum_session")),
+        "cf recovery: exported cookies count=%s has_cf=%s has_auth=%s",
+        len(names),
+        has_cf,
+        has_auth,
     )
     return {
         "success": True,
@@ -171,8 +194,8 @@ async def run_cf_recovery(
         "category": "ok",
         "detail": "cf ready and cookies exported",
         "cookie_names": names,
-        "has_cf": bool(cookies.get("cf_clearance")),
-        "has_auth": bool(cookies.get("_t") and cookies.get("_forum_session")),
+        "has_cf": has_cf,
+        "has_auth": has_auth,
         "ensure": {
             "cf_ready": bool((ensure.result or {}).get("cf_ready")),
             "cookie_names": list((ensure.result or {}).get("cookie_names") or []),

@@ -50,10 +50,20 @@ venv312\Scripts\python.exe -m web_admin.main
 | `WEB_ADMIN_WATCH_PROFILE_PATH` | `user_data/web_admin_watch_profile.json` | 调度配置文件（独立于 GUI） |
 | `WEB_ADMIN_WATCH_SOURCES_PATH` | `user_data/web_admin_watch_sources.json` | 监控源持久化文件（PUT /watch/sources 写入此文件） |
 | `WEB_ADMIN_WATCH_SOURCES` | `latest` | 监控源初始默认值；仅在 sources 文件不存在/损坏时生效 |
+| `WEB_ADMIN_BROWSER_WORKER_ENABLED` | `true` | 是否让 Watch 使用持久化 Browser Worker 采集 |
+| `WEB_ADMIN_BROWSER_WORKER_DATA_DIR` | `user_data` | Worker socket/profile 根目录；应在 Worker 与 Web Admin 进程中保持一致 |
+| `WEB_ADMIN_BROWSER_WORKER_SOCKET_PATH` | `<DATA_DIR>/browser_worker.sock` | 可选显式 Unix socket 路径 |
+| `WEB_ADMIN_BROWSER_WORKER_PROFILE_PATH` | `<DATA_DIR>/browser_profile` | 可选显式持久化浏览器 profile 路径 |
+| `USER_DATA_DIR_PATH` | `dev_data/user_data` | API `cookies.json` 路径；Session API 与后台恢复共用 |
 | `WEB_ADMIN_ADMIN_USER` | *(需配置)* | 初始管理员用户名 |
 | `WEB_ADMIN_ADMIN_PASSWORD` | *(需配置)* | 初始管理员密码 |
 | `WEB_ADMIN_TOKEN_EXPIRE_HOURS` | `24` | JWT 令牌过期时间（小时） |
 | `WEB_ADMIN_DEV_MODE` | `false` | 开发模式（允许弱默认凭据） |
+
+Browser Worker 路径由同一个解析器供 Worker 入口、Web Admin Session API 和
+Watch guard 使用，优先级依次为 `WEB_ADMIN_BROWSER_WORKER_*`、兼容的
+`BROWSER_WORKER_*`、默认 `user_data/`。生产部署必须把同一组值提供给两个
+进程；不要只改 Web Admin 的 socket 而遗漏 Worker systemd 环境。
 
 ## API 端点
 

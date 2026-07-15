@@ -8,6 +8,7 @@ import json
 import tempfile
 import unittest
 import asyncio
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -457,6 +458,96 @@ class TestRuntimeSettingsHotUpdate(unittest.TestCase):
 
 
 class TestServiceCallbackWiring(unittest.TestCase):
+    def test_session_guard_probe_runs_off_scan_critical_path(self):
+        configured_socket = Path("/configured/worker.sock")
+        configured_profile = Path("/configured/profile")
+        assembly = WatchRuntimeAssembly(
+            WatchRuntimeConfig(
+                db_path="/tmp/test.db",
+                watch_profile_path=Path("/tmp/profile.json"),
+                browser_worker_socket_path=configured_socket,
+                browser_worker_profile_path=configured_profile,
+            )
+        )
+        runtime: dict = {"fake": True}
+        assembly._runtime = runtime
+        assembly._store = MagicMock()
+        calls: list[str] = []
+        health_init: dict = {}
+        health_started = threading.Event()
+        release_health = threading.Event()
+
+        class FakeWatchService:
+            def __init__(self, *, schedule_provider, enabled_rule_count_provider, scan_callback, push_callback):
+                self.scan_callback = scan_callback
+                self.push_callback = push_callback
+
+        class Health:
+            online = SimpleNamespace(
+                category="ok",
+                detail="ok",
+                forum_auth_ready=True,
+                cf_ready=True,
+            )
+            worker = SimpleNamespace(socket_ok=True)
+
+            @staticmethod
+            def to_dict():
+                return {"online": {"category": "ok"}, "worker": {"socket_ok": True}}
+
+        class SlowHealthService:
+            def __init__(self, **kwargs):
+                health_init.update(kwargs)
+
+            def build(self, **_kwargs):
+                health_started.set()
+                release_health.wait(timeout=1)
+                return Health()
+
+        async def fake_scan_tick(**_kwargs):
+            calls.append("watch_scan")
+
+        async def fake_cdkey_tick(**_kwargs):
+            calls.append("cdkey_scan")
+
+        async def fake_cdkey_claim_tick(**_kwargs):
+            calls.append("cdkey_claim")
+
+        worker_paths = {
+            "api_cookie_path": Path("/tmp/api-cookies.json"),
+            "browser_cookie_path": Path("/tmp/browser-cookies.json"),
+            "worker_socket_path": Path("/tmp/worker.sock"),
+            "worker_profile_path": Path("/tmp/worker-profile"),
+        }
+        with patch("content_watch.service.WatchService", FakeWatchService), patch(
+            "watch_runtime.ticks.run_scan_tick", fake_scan_tick
+        ), patch("watch_runtime.cdkey_tick.run_cdkey_scan_tick", fake_cdkey_tick), patch(
+            "watch_runtime.cdkey_tick.run_cdkey_claim_tick", fake_cdkey_claim_tick
+        ), patch(
+            "web_admin.services.session_health.default_paths", return_value=worker_paths
+        ), patch(
+            "web_admin.services.session_health.SessionHealthService", SlowHealthService
+        ):
+            service = assembly.service()
+
+            async def scenario():
+                # If guard health were awaited here, this call would deadlock
+                # until ``release_health`` is set below.
+                await asyncio.wait_for(service.scan_callback(), timeout=0.2)
+                self.assertEqual(calls, ["watch_scan", "cdkey_scan", "cdkey_claim"])
+                await asyncio.wait_for(asyncio.to_thread(health_started.wait, 0.5), timeout=0.6)
+                self.assertNotIn("session_health", runtime)
+                release_health.set()
+                for _ in range(20):
+                    if "session_health" in runtime:
+                        break
+                    await asyncio.sleep(0.01)
+                self.assertIn("session_health", runtime)
+                self.assertEqual(health_init["worker_socket_path"], configured_socket)
+                self.assertEqual(health_init["worker_profile_path"], configured_profile)
+
+            asyncio.run(scenario())
+
     def test_service_scan_runs_watch_cdkey_claim_and_keeps_push_callback(self):
         assembly = WatchRuntimeAssembly(
             WatchRuntimeConfig(

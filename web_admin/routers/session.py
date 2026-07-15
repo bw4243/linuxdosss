@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Optional
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field
 
 from ai_comment_core.anti_cf_session import AntiCFSession
@@ -27,9 +27,10 @@ _write_dep = require_role(Role.operator, Role.admin)
 _PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 
 _paths = default_paths(_PROJECT_ROOT)
-# Prefer project-local API cookies when present (dev tree layout)
-_default_api = _PROJECT_ROOT / "dev_data" / "user_data" / "cookies.json"
-_API_COOKIES = _default_api if _default_api.parent.exists() else _paths["api_cookie_path"]
+# ``default_paths`` resolves USER_DATA_DIR_PATH and falls back to the same
+# project-local dev path, so an explicit deployment path must not be shadowed
+# merely because this checkout happens to contain ``dev_data/user_data``.
+_API_COOKIES = _paths["api_cookie_path"]
 _BROWSER_COOKIES = _paths["browser_cookie_path"]
 _WORKER_SOCKET = _paths["worker_socket_path"]
 _WORKER_PROFILE = _paths["worker_profile_path"]
@@ -101,12 +102,33 @@ def _has_auth(cookies: Dict[str, Any]) -> bool:
     return bool(cookies.get("_t")) and bool(cookies.get("_forum_session"))
 
 
-def _health_service(*, include_online_by_default: bool = True) -> SessionHealthService:
+def _worker_paths_for_request(request: Request) -> tuple[Path, Path]:
+    """Use the app's configured Worker paths rather than import-time globals.
+
+    ``WebAdminConfig`` can be created programmatically (not only from the
+    environment).  Reading it from ``app.state`` prevents the Session API from
+    probing a different socket than the Watch collector in that deployment.
+    """
+
+    config = getattr(request.app.state, "config", None)
+    socket_value = getattr(config, "browser_worker_socket_path", None)
+    profile_value = getattr(config, "browser_worker_profile_path", None)
+    socket_path = Path(socket_value) if socket_value else _WORKER_SOCKET
+    profile_path = Path(profile_value) if profile_value else _WORKER_PROFILE
+    return socket_path, profile_path
+
+
+def _health_service(
+    *,
+    include_online_by_default: bool = True,
+    worker_socket_path: Path = _WORKER_SOCKET,
+    worker_profile_path: Path = _WORKER_PROFILE,
+) -> SessionHealthService:
     return SessionHealthService(
         api_cookie_path=_API_COOKIES,
         browser_cookie_path=_BROWSER_COOKIES,
-        worker_socket_path=_WORKER_SOCKET,
-        worker_profile_path=_WORKER_PROFILE,
+        worker_socket_path=worker_socket_path,
+        worker_profile_path=worker_profile_path,
         base_url=_BASE_URL,
         include_online_by_default=include_online_by_default,
     )
@@ -164,9 +186,14 @@ def _optional_profile(anti_cf: AntiCFSession) -> tuple[Optional[str], Optional[i
 # ── Endpoints ────────────────────────────────────────────────────
 
 @router.get("/status", response_model=SessionStatus)
-def session_status(user=Depends(_read_dep)) -> SessionStatus:
+def session_status(request: Request, user=Depends(_read_dep)) -> SessionStatus:
     """Local cookie presence + lightweight health snapshot (no mandatory online probe)."""
-    health = _health_service(include_online_by_default=False).build(include_online=False)
+    worker_socket, worker_profile = _worker_paths_for_request(request)
+    health = _health_service(
+        include_online_by_default=False,
+        worker_socket_path=worker_socket,
+        worker_profile_path=worker_profile,
+    ).build(include_online=False)
     browser = _load_cookies(_BROWSER_COOKIES)
     api = _load_cookies(_API_COOKIES)
     merged = {**browser, **api}
@@ -189,17 +216,27 @@ def session_status(user=Depends(_read_dep)) -> SessionStatus:
 
 
 @router.get("/health", response_model=SessionHealthResponse)
-def session_health(user=Depends(_read_dep)) -> SessionHealthResponse:
+def session_health(request: Request, user=Depends(_read_dep)) -> SessionHealthResponse:
     """Full local + online + worker health (includes network probes)."""
-    health = _health_service(include_online_by_default=True).build(include_online=True)
+    worker_socket, worker_profile = _worker_paths_for_request(request)
+    health = _health_service(
+        include_online_by_default=True,
+        worker_socket_path=worker_socket,
+        worker_profile_path=worker_profile,
+    ).build(include_online=True)
     payload = health.to_dict()
     return SessionHealthResponse(**payload)
 
 
 @router.get("/verify", response_model=VerifyResult)
-def session_verify(user=Depends(_read_dep)) -> VerifyResult:
+def session_verify(request: Request, user=Depends(_read_dep)) -> VerifyResult:
     """Verify cookies against the live forum API via notifications probe."""
-    online = _health_service(include_online_by_default=True).probe_online()
+    worker_socket, worker_profile = _worker_paths_for_request(request)
+    online = _health_service(
+        include_online_by_default=True,
+        worker_socket_path=worker_socket,
+        worker_profile_path=worker_profile,
+    ).probe_online()
     if online.forum_auth_ready:
         return VerifyResult(
             valid=True,
@@ -220,11 +257,12 @@ def session_verify(user=Depends(_read_dep)) -> VerifyResult:
 
 
 @router.post("/refresh", response_model=RefreshResult)
-def session_refresh(user=Depends(_write_dep)) -> RefreshResult:
+def session_refresh(request: Request, user=Depends(_write_dep)) -> RefreshResult:
     """Unified cookie sync bus: worker → CDP → legacy script."""
+    worker_socket, _worker_profile = _worker_paths_for_request(request)
     result = sync_cookies(
         api_cookie_path=_API_COOKIES,
-        worker_socket_path=_WORKER_SOCKET if _WORKER_SOCKET.exists() else None,
+        worker_socket_path=worker_socket if worker_socket.exists() else None,
         project_root=_PROJECT_ROOT,
         cdp_endpoint=os.environ.get("CDP_ENDPOINT"),
         verify_online=True,

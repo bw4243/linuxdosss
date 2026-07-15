@@ -3,13 +3,11 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import os
 import subprocess
 import uuid
 from dataclasses import asdict, dataclass, field
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Mapping, Optional
 
@@ -19,15 +17,14 @@ from ai_comment_core.anti_cf_session import (
     load_cookies_from_cdp,
     load_flat_cookies,
 )
+from browser_worker.config import resolve_browser_worker_paths
+
+from .cookie_store import atomic_write_cookies as _atomic_write_cookies
 
 logger = logging.getLogger(__name__)
 
 _AUTH = ("_t", "_forum_session")
 _CF = "cf_clearance"
-
-
-def _utc_now() -> str:
-    return datetime.now(timezone.utc).isoformat()
 
 
 @dataclass(frozen=True)
@@ -44,36 +41,24 @@ class SyncResult:
         return asdict(self)
 
 
-def atomic_write_cookies(path: Path, cookies: Mapping[str, Any]) -> list[str]:
-    """Write flat cookies atomically. Returns sorted cookie names."""
-    clean = {
-        str(k): str(v)
-        for k, v in cookies.items()
-        if v is not None and str(v) != ""
-    }
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    payload = json.dumps(clean, ensure_ascii=False, indent=2)
-    tmp.write_text(payload, encoding="utf-8")
-    tmp.replace(path)
-    # meta without values
-    meta = {
-        "exported_at": _utc_now(),
-        "cookie_names": sorted(clean.keys()),
-        "has_auth": has_auth_cookies(clean),
-        "has_cf": bool(clean.get(_CF)),
-    }
-    meta_path = Path(str(path) + ".meta.json")
-    meta_path.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+def _log_cookie_write(path: Path, names: list[str], cookies: Mapping[str, Any]) -> None:
+    """Log diagnostic metadata only; cookie values never leave memory."""
+
     logger.info(
-        "session_sync: wrote cookies names=%s has_auth=%s has_cf=%s path=%s",
-        sorted(clean.keys()),
-        meta["has_auth"],
-        meta["has_cf"],
+        "session_sync: wrote cookies count=%s has_auth=%s has_cf=%s path=%s",
+        len(names),
+        has_auth_cookies(cookies),
+        bool(cookies.get(_CF)),
         path,
     )
-    return sorted(clean.keys())
+
+
+def atomic_write_cookies(path: Path, cookies: Mapping[str, Any]) -> list[str]:
+    """Compatibility facade for the shared private cookie writer."""
+
+    names = _atomic_write_cookies(path, cookies)
+    _log_cookie_write(Path(path), names, cookies)
+    return names
 
 
 def export_from_cdp(
@@ -190,6 +175,16 @@ def export_from_worker(
     require_auth: bool = True,
 ) -> SyncResult:
     try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        pass
+    else:
+        return SyncResult(
+            success=False,
+            source="worker",
+            message="同步 Worker 导出不能在活动事件循环中执行；请使用 export_from_worker_async",
+        )
+    try:
         return asyncio.run(
             export_from_worker_async(
                 api_cookie_path,
@@ -197,19 +192,12 @@ def export_from_worker(
                 require_auth=require_auth,
             )
         )
-    except RuntimeError:
-        # nested event loop
-        loop = asyncio.new_event_loop()
-        try:
-            return loop.run_until_complete(
-                export_from_worker_async(
-                    api_cookie_path,
-                    worker_socket_path,
-                    require_auth=require_auth,
-                )
-            )
-        finally:
-            loop.close()
+    except Exception as exc:  # noqa: BLE001 - sync boundary must not leak loop errors
+        return SyncResult(
+            success=False,
+            source="worker",
+            message=f"worker export error: {type(exc).__name__}",
+        )
 
 
 def _flaresolverr_enabled(env: Optional[Mapping[str, str]] = None) -> bool:
@@ -303,11 +291,14 @@ def _call_flaresolverr(
     return body, ""
 
 
-def export_cf_via_worker(
+DEFAULT_CF_RECOVERY_DEADLINE_MS = 600_000
+
+
+async def export_cf_via_worker_async(
     api_cookie_path: Path,
     worker_socket_path: Path,
     *,
-    deadline_ms: int = 180_000,
+    deadline_ms: int = DEFAULT_CF_RECOVERY_DEADLINE_MS,
 ) -> SyncResult:
     """Use Browser Worker ensure_cf + export as a CF solver for linux.do."""
     try:
@@ -319,22 +310,12 @@ def export_cf_via_worker(
             message=f"worker CF recovery unavailable: {type(exc).__name__}",
         )
 
-    async def _run() -> dict[str, Any]:
-        return await run_cf_recovery(
+    try:
+        result = await run_cf_recovery(
             worker_socket_path=Path(worker_socket_path),
             api_cookie_path=Path(api_cookie_path),
             deadline_ms=deadline_ms,
         )
-
-    try:
-        try:
-            result = asyncio.run(_run())
-        except RuntimeError:
-            loop = asyncio.new_event_loop()
-            try:
-                result = loop.run_until_complete(_run())
-            finally:
-                loop.close()
     except Exception as exc:
         return SyncResult(
             success=False,
@@ -352,14 +333,57 @@ def export_cf_via_worker(
             has_cf=bool(result.get("has_cf")),
         )
     cookies = load_flat_cookies(api_cookie_path)
+    if not cookies.get(_CF):
+        return SyncResult(
+            success=False,
+            source="worker_cf",
+            cookie_names=sorted(cookies.keys()),
+            has_auth=has_auth_cookies(cookies),
+            has_cf=False,
+            message="Worker CF recovery completed without cf_clearance",
+        )
     return SyncResult(
         success=True,
         source="worker_cf",
         cookie_names=sorted(cookies.keys()),
         has_auth=has_auth_cookies(cookies),
         has_cf=bool(cookies.get(_CF)),
-        message="FlareSolverr 未能解开 linux.do 挑战；已用 Browser Worker ensure_cf 导出 cookie",
+        message="已通过 Browser Worker ensure_cf 导出 cookie",
     )
+
+
+def export_cf_via_worker(
+    api_cookie_path: Path,
+    worker_socket_path: Path,
+    *,
+    deadline_ms: int = DEFAULT_CF_RECOVERY_DEADLINE_MS,
+) -> SyncResult:
+    """Synchronous wrapper for worker CF recovery outside an event loop."""
+
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        pass
+    else:
+        return SyncResult(
+            success=False,
+            source="worker_cf",
+            message="同步 Worker CF 恢复不能在活动事件循环中执行；请使用 export_cf_via_worker_async",
+        )
+    try:
+        return asyncio.run(
+            export_cf_via_worker_async(
+                api_cookie_path,
+                worker_socket_path,
+                deadline_ms=deadline_ms,
+            )
+        )
+    except Exception as exc:  # noqa: BLE001 - sync boundary must not leak loop errors
+        return SyncResult(
+            success=False,
+            source="worker_cf",
+            message=f"worker CF recovery error: {type(exc).__name__}",
+        )
 
 
 def export_from_flaresolverr(
@@ -372,9 +396,9 @@ def export_from_flaresolverr(
 ) -> SyncResult:
     """Optional CF clearance helper.
 
-    1. Try stock FlareSolverr (often times out on linux.do).
-    2. Optionally retry with proxy / existing cookies.
-    3. Fall back to Browser Worker ensure_cf (default) which actually works.
+    1. Prefer Browser Worker ensure_cf when its configured socket is present.
+    2. Try stock FlareSolverr only when Worker recovery is unavailable/fails.
+    3. Retry FlareSolverr with proxy / existing cookies when configured.
 
     Controlled by FLARESOLVERR_ENABLED. Worker fallback:
     FLARESOLVERR_FALLBACK_WORKER (default true).
@@ -385,6 +409,15 @@ def export_from_flaresolverr(
             source="flaresolverr",
             message="FlareSolverr disabled",
         )
+    worker_fallback = _flaresolverr_fallback_worker(env)
+    worker_socket = Path(worker_socket_path) if worker_socket_path else resolve_browser_worker_paths(env).socket_path
+    attempts: list[str] = []
+    if worker_fallback and worker_socket.exists():
+        worker_result = export_cf_via_worker(api_cookie_path, worker_socket)
+        if worker_result.success:
+            return worker_result
+        attempts.append(f"worker_cf:{worker_result.message[:120]}")
+
     endpoint = _flaresolverr_url(env)
     timeout = int(timeout if timeout is not None else _flaresolverr_timeout(env))
     proxy = _flaresolverr_proxy(env)
@@ -400,7 +433,6 @@ def export_from_flaresolverr(
         if v is not None and str(v) != ""
     ]
 
-    attempts: list[str] = []
     for target_url in target_urls:
         for label, extra in (
             ("plain", {}),
@@ -439,23 +471,6 @@ def export_from_flaresolverr(
                 has_cf=True,
                 message=f"已从 FlareSolverr 合并 cookie（{label}）",
             )
-
-    # Stock FlareSolverr currently fails on linux.do CF (timeout / unsolved).
-    # Fall back to the project Browser Worker which already clears CF.
-    if _flaresolverr_fallback_worker(env):
-        sock = worker_socket_path
-        if sock is None:
-            sock = Path(
-                os.environ.get(
-                    "WEB_ADMIN_BROWSER_WORKER_SOCKET_PATH",
-                    str(Path.home() / ".local/share/linuxdo-web-admin/browser_worker.sock"),
-                )
-            )
-        if Path(sock).exists():
-            worker_result = export_cf_via_worker(api_cookie_path, Path(sock))
-            if worker_result.success:
-                return worker_result
-            attempts.append(f"worker_cf:{worker_result.message[:120]}")
 
     summary = attempts[-1] if attempts else "unknown failure"
     return SyncResult(
@@ -529,7 +544,13 @@ def sync_cookies(
         result = export_from_worker(api_cookie_path, Path(worker_socket_path), require_auth=True)
         attempts.append(result)
         if result.success:
-            return _maybe_verify(result, api_cookie_path, verify_online, base_url)
+            return _maybe_verify(
+                result,
+                api_cookie_path,
+                verify_online,
+                base_url,
+                worker_socket_path=Path(worker_socket_path),
+            )
 
     # Optional CF clearance helper. Does not replace worker as primary scrape path.
     # On linux.do, stock FlareSolverr often times out; export_from_flaresolverr
@@ -543,12 +564,24 @@ def sync_cookies(
         attempts.append(fs_result)
         # Accept CF refresh even without forum auth; verify may still fail.
         if fs_result.success and (fs_result.has_cf or fs_result.has_auth):
-            return _maybe_verify(fs_result, api_cookie_path, verify_online, base_url)
+            return _maybe_verify(
+                fs_result,
+                api_cookie_path,
+                verify_online,
+                base_url,
+                worker_socket_path=worker_socket_path,
+            )
 
     cdp_result = export_from_cdp(api_cookie_path, cdp_endpoint=cdp_endpoint, require_auth=True)
     attempts.append(cdp_result)
     if cdp_result.success:
-        return _maybe_verify(cdp_result, api_cookie_path, verify_online, base_url)
+        return _maybe_verify(
+            cdp_result,
+            api_cookie_path,
+            verify_online,
+            base_url,
+            worker_socket_path=worker_socket_path,
+        )
 
     if project_root is not None:
         legacy = export_from_legacy_script(project_root)
@@ -563,7 +596,13 @@ def sync_cookies(
                 has_cf=bool(cookies.get(_CF)),
                 message=legacy.message,
             )
-            return _maybe_verify(legacy, api_cookie_path, verify_online, base_url)
+            return _maybe_verify(
+                legacy,
+                api_cookie_path,
+                verify_online,
+                base_url,
+                worker_socket_path=worker_socket_path,
+            )
 
     # Prefer the most specific failure message
     for item in attempts:
@@ -596,6 +635,8 @@ def _maybe_verify(
     api_cookie_path: Path,
     verify_online: bool,
     base_url: str,
+    *,
+    worker_socket_path: Optional[Path] = None,
 ) -> SyncResult:
     if not verify_online or not result.success:
         return result
@@ -606,11 +647,10 @@ def _maybe_verify(
         online = SessionHealthService(
             api_cookie_path=api_cookie_path,
             browser_cookie_path=Path("/nonexistent/browser_cookies.json"),
-            worker_socket_path=Path(
-                os.environ.get(
-                    "WEB_ADMIN_BROWSER_WORKER_SOCKET_PATH",
-                    str(Path.home() / ".local/share/linuxdo-web-admin/browser_worker.sock"),
-                )
+            worker_socket_path=(
+                Path(worker_socket_path)
+                if worker_socket_path is not None
+                else resolve_browser_worker_paths().socket_path
             ),
             worker_profile_path=None,
             base_url=base_url,
