@@ -1,3 +1,0 @@
-{"file":".trellis/spec/backend/quality-guidelines.md","reason":"Worker/session/CF/cookie storage contract and regression matrix for this cross-layer reliability repair."}
-{"file":".trellis/spec/guides/cross-layer-thinking-guide.md","reason":"Checklist for propagating Worker configuration and validating session boundaries."}
-{"file":".trellis/tasks/07-15-post-merge-reliability-fixes/break-loop.md","reason":"Root-cause and prevention record for the repaired cross-layer drift."}

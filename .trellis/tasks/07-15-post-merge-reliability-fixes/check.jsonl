@@ -1,3 +1,0 @@
-{"file":".trellis/spec/backend/quality-guidelines.md","reason":"Validated Worker failure, cookie persistence, and snapshot pagination contracts against the implementation."}
-{"file":".trellis/spec/frontend/api-client.md","reason":"Confirmed MessagesPage continues to use the shared API client while coordinating polling/SSE state."}
-{"file":".trellis/spec/guides/cross-layer-thinking-guide.md","reason":"Used for the Worker→Web Admin→Watch configuration propagation review."}
