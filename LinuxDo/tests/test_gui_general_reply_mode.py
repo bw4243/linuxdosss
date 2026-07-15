@@ -31,7 +31,8 @@ def test_gui_visible_copy_uses_general_ai_reply():
 
 def test_review_mode_is_available_and_persisted():
     src = _source()
-    assert 'runtime_override in {"off", "dry_run", "review", "live"}' in src
+    assert 'runtime_override in {"off", "dry_run", "review"}' in src
+    assert 'runtime_override in {"off", "dry_run", "review", "live"}' not in src
     assert 'value="review"' in src
     assert '"mode": "review"' in src or '"review"' in src
 
@@ -90,6 +91,9 @@ def test_browser_draft_publish_marks_review_draft_published_after_reply():
     body = match.group(0)
     do_reply_pos = body.index("bot.do_reply(")
     mark_pos = body.index("_mark_draft_published(")
+    gate_pos = body.rfind("if not _live_publish_allowed():", 0, do_reply_pos)
+    assert gate_pos != -1
+    assert gate_pos < do_reply_pos
     assert do_reply_pos < mark_pos
     assert "browser_publish_failed" in body
 

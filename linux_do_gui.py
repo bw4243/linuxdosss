@@ -88,16 +88,25 @@ def _current_ai_reply_mode():
 def _effective_ai_reply_mode(gui_enable_reply=False, runtime_override=None):
     """Return the AI reply mode used by the GUI runtime.
 
-    LinuxDo settings remain authoritative when they are ``dry_run``/``live``.
-    For the legacy GUI checkbox, treat ``off`` + checked as a GUI-local
-    ``live`` override so the existing "AI自动回复" control still works.
+    ``settings.ai_reply.mode`` is the only authority allowed to enable a
+    browser publish.  Runtime controls can make a run *safer* (off/dry-run/
+    review), but can never promote it to ``live``.  The legacy checkbox keeps
+    AI generation useful under an ``off`` setting by selecting a local
+    dry-run, never by selecting a live override.
     """
-    if runtime_override in {"off", "dry_run", "review", "live"}:
+    if runtime_override in {"off", "dry_run", "review"}:
         return runtime_override
     mode = _current_ai_reply_mode()
-    if mode == "off" and gui_enable_reply:
+    if mode == "live":
         return "live"
+    if mode == "off" and gui_enable_reply:
+        return "dry_run"
     return mode
+
+
+def _live_publish_allowed():
+    """Hard safety gate shared by every browser-comment publish path."""
+    return _current_ai_reply_mode() == "live"
 
 
 def _watch_debug_titles_enabled(s):
@@ -3335,7 +3344,7 @@ class Bot:
                     s.scroll_page(quick_mode=True)
                 else:
                     if _current_ai_reply_mode() == "off" and s.ai_mode_override is None:
-                        s.lg("GUI 已启用 AI 自动回复，使用本次运行的 live 覆盖")
+                        s.lg("GUI 已启用 AI 回复；settings=off 时仅生成 dry_run 预览")
                     s._scroll_page_for_ai_context(topic, ai_context_target)
             else:
                 s.scroll_page(quick_mode=True)
@@ -3405,13 +3414,19 @@ class Bot:
                             else:
                                 s._last_browse_should_retry = True
                         elif ai_mode == "live":
-                            s.ai_reply_manager.record_reply_attempt()
-                            if s.do_reply(reply_content):
-                                s.ai_reply_manager.record_reply_success()
-                                s._remember_ai_topic(topic, reply_status="live_replied")
+                            if not _live_publish_allowed():
+                                # Defense in depth: settings may have changed
+                                # after the mode was resolved for this topic.
+                                s.lg("已阻止浏览器发布：settings.ai_reply.mode 不是 live")
                                 s._last_browse_should_retry = False
                             else:
-                                s._last_browse_should_retry = True
+                                s.ai_reply_manager.record_reply_attempt()
+                                if s.do_reply(reply_content):
+                                    s.ai_reply_manager.record_reply_success()
+                                    s._remember_ai_topic(topic, reply_status="live_replied")
+                                    s._last_browse_should_retry = False
+                                else:
+                                    s._last_browse_should_retry = True
                         else:  # dry_run
                             s.lg(
                                 "[dry_run 预览] AI 评论内容（仅本次日志可见，不进入草稿页）:\n"
@@ -5768,6 +5783,12 @@ class GUI:
         """
         if not draft or not str(draft).strip():
             return SimpleNamespace(outcome="failed", reason="empty_draft", error="草稿内容为空")
+        if not _live_publish_allowed():
+            return SimpleNamespace(
+                outcome="blocked",
+                reason="live_mode_required",
+                error="发布草稿要求 settings.ai_reply.mode == 'live'",
+            )
 
         bot_cfg = s.cfg.copy()
         bot_cfg["proxy"] = proxy
@@ -5800,6 +5821,15 @@ class GUI:
             ):
                 return SimpleNamespace(outcome="failed", reason="topic_load_failed", error=target_url)
 
+            # Settings can be changed while the operator is completing login
+            # or while the browser is loading the topic; check again at the
+            # irreversible composer-submit boundary.
+            if not _live_publish_allowed():
+                return SimpleNamespace(
+                    outcome="blocked",
+                    reason="live_mode_required",
+                    error="发布草稿要求 settings.ai_reply.mode == 'live'",
+                )
             if not bot.do_reply(str(draft).strip()):
                 return SimpleNamespace(outcome="failed", reason="browser_publish_failed", error="浏览器页面提交失败")
 
@@ -5936,7 +5966,7 @@ class GUI:
             result = messagebox.askokcancel(
                 "风险提醒",
                 "⚠️ AI 自动回复功能风险提示\n\n"
-                "当前 GUI 已改为 AI 生成评论后自动提交：\n"
+                "仅当 settings.ai_reply.mode=live 时，GUI 才会自动提交评论：\n"
                 "• 评论不再使用固定模板，而是结合帖子内容和现有回复风格生成\n"
                 "• 数据隐私：启用后，当前帖子的标题/正文/已有回复会被上传到\n"
                 "  当前配置的 AI 服务（由 AI_BACKEND / AI_API_KEY / AI_MODEL_NAME 控制）用于生成评论；\n"

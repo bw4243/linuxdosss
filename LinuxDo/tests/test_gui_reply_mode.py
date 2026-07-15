@@ -40,21 +40,54 @@ def test_gui_does_not_define_ai_reply_preview_only_module_global():
     )
 
 
-def test_gui_decision_branches_on_mode_not_preview_flag():
-    """The browse_topic publish branch keys off ``mode == 'live'``."""
+def test_gui_decision_keeps_settings_as_the_only_live_publish_authority():
+    """GUI runtime overrides may reduce risk but must never promote to live."""
     source = _gui_source_path().read_text(encoding="utf-8")
     # Positive: the new helper is called.
     assert "_current_ai_reply_mode()" in source, (
         "linux_do_gui.py must call _current_ai_reply_mode() to resolve mode."
     )
-    # Positive: live branch gates do_reply.
-    assert 'mode == "live"' in source, (
-        "Publish branch must be gated by mode == 'live'."
+    helper_match = re.search(
+        r"def _effective_ai_reply_mode\(.*?(?=\n(?:def |\S))",
+        source,
+        re.DOTALL,
+    )
+    assert helper_match, "_effective_ai_reply_mode() helper is missing"
+    helper = helper_match.group(0)
+    assert 'runtime_override in {"off", "dry_run", "review"}' in helper
+    assert 'runtime_override in {"off", "dry_run", "review", "live"}' not in helper
+    assert 'return "dry_run"' in helper, (
+        "Legacy GUI enablement must fall back to dry_run, never a live override."
+    )
+    assert "def _live_publish_allowed" in source, (
+        "All irreversible browser publish paths need a shared settings gate."
     )
     # Negative: no stray reference to the legacy flag as a decision driver.
     assert "if AI_REPLY_PREVIEW_ONLY" not in source, (
         "Legacy AI_REPLY_PREVIEW_ONLY must not be used as a decision flag."
     )
+
+
+def test_every_browser_reply_call_has_a_live_settings_gate():
+    """Direct composer submissions are the final safety boundary."""
+    source = _gui_source_path().read_text(encoding="utf-8")
+
+    browse_pos = source.index("s.do_reply(reply_content)")
+    browse_gate = source.rfind("if not _live_publish_allowed():", 0, browse_pos)
+    assert browse_gate != -1
+    assert browse_gate < browse_pos
+
+    draft_match = re.search(
+        r"def _publish_draft_via_browser\(s,.*?(?=\n    def )",
+        source,
+        re.DOTALL,
+    )
+    assert draft_match, "_publish_draft_via_browser() helper is missing"
+    draft_body = draft_match.group(0)
+    draft_reply_pos = draft_body.index("bot.do_reply(")
+    draft_gate = draft_body.rfind("if not _live_publish_allowed():", 0, draft_reply_pos)
+    assert draft_gate != -1
+    assert draft_gate < draft_reply_pos
 
 
 def test_gui_helper_falls_back_to_off_when_linuxdo_missing():

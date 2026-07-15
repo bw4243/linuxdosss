@@ -287,7 +287,7 @@ def init_lottery_ai_tab(
     ).pack(side=tk.LEFT, padx=(0, 5))
     tk.Radiobutton(
         row1,
-        text="发布(live)",
+        text="发布(live，需 settings 开启)",
         variable=s.ai_reply_mode_var,
         value="live",
         bg="#1a1a2e",
