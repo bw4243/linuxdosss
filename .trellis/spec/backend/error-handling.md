@@ -65,6 +65,28 @@ Contracts that must not be broken by future changes:
    (`browser_ok`, `consecutive_failures`) — a bare `status: ok` is not
    evidence the service works.
 
+### Watch stall alerting contract (2026-07-26, task 07-26-watch-health)
+
+1. **Lock-free health**: browser worker `health` answers outside the
+   dispatch lock (event-loop-local memory reads only). Never move it back
+   inside the lock — probes must work exactly when warmup holds the lock.
+2. **Stall detection is time-based and store-backed**: the web_admin
+   lifespan task compares the newest error-free `watch_runs` row against
+   `WATCH_STALL_ALERT_MINUTES` (hot-reloadable, 0 disables). It reads the
+   DB, not in-process snapshots, because it must detect the case where the
+   watch service itself is stopped. Cold start (no rows at all) is
+   `unknown` and never alerts.
+3. **External fan-out is opt-in per event**: only events with
+   `SystemAlertEvent.notify_external=True` (watch stall, session
+   worker/auth degradation) go to external notifier channels; per-source
+   failures stay in-app. Delivery failures log only — they must never
+   break in-app delivery.
+4. **Known gap** (candidate `WATCH_AUTOSTART`): the watch scan service
+   starts only via `POST /watch/service/start`; a web_admin restart
+   silently stops scanning until someone clicks start. The stall alert
+   catches this within the threshold, but restarts should be followed by
+   a manual start until autostart exists.
+
 ---
 
 ## API Error Responses
