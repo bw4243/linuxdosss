@@ -39,9 +39,16 @@ def _emit_session_alert(runtime: dict, action: Any) -> None:
     dead worker or expired auth was invisible to users. Events reuse the
     runtime's existing :class:`SystemAlertDispatcher` (site_health threshold
     + cooldown) and are marked ``notify_external`` so they also reach the
-    configured external channels. A per-category streak counter feeds the
-    dispatcher threshold; a healthy probe (category ``ok``) resets streaks
-    and lets the dispatcher emit its recovery events.
+    configured external channels. A per-category streak dict feeds the
+    dispatcher threshold; only a healthy probe (category ``ok``) resets
+    streaks and lets the dispatcher emit its recovery events.
+
+    R2 (task 07-26-watch): streaks are kept per category. The old code
+    stored a single-entry dict, so alternating ``worker_unavailable`` /
+    ``auth_expired`` probes cleared each other's count and the threshold
+    was never reached — a permanently degraded session never alerted.
+    Non-alert, non-ok outcomes (e.g. ``enqueue_warmup``) leave streaks
+    untouched for the same reason.
     """
     dispatcher = runtime.get("system_alert_dispatcher")
     if dispatcher is None:
@@ -51,10 +58,11 @@ def _emit_session_alert(runtime: dict, action: Any) -> None:
     kind = str(getattr(action, "kind", "") or "")
     category = str(getattr(action, "category", "") or "unknown")
     detail = str(getattr(action, "detail", "") or "")
-    streaks: dict = runtime.get("_session_alert_streaks") or {}
+    streaks: dict = dict(runtime.get("_session_alert_streaks") or {})
     if kind in ("alert_worker", "alert_auth"):
         streak = int(streaks.get(category, 0)) + 1
-        runtime["_session_alert_streaks"] = {category: streak}
+        streaks[category] = streak
+        runtime["_session_alert_streaks"] = streaks
         dispatcher.maybe_alert(
             SystemAlertEvent(
                 component="session",
@@ -67,10 +75,10 @@ def _emit_session_alert(runtime: dict, action: Any) -> None:
             )
         )
         return
-    if streaks:
-        runtime["_session_alert_streaks"] = {}
     if category != "ok":
         return
+    if streaks:
+        runtime["_session_alert_streaks"] = {}
     for key in ("worker_unavailable", "auth_expired"):
         dispatcher.maybe_alert(
             SystemAlertEvent(

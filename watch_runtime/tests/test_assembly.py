@@ -733,7 +733,13 @@ class TestSessionGuardAlertWiring(unittest.TestCase):
 
         self.assertEqual(delivered, [])
 
-    def test_category_switch_resets_other_streak(self) -> None:
+    def test_alternating_categories_accumulate_independently(self) -> None:
+        """R2 (task 07-26-watch): streaks are per-category.
+
+        The old single-entry dict meant alternating worker_unavailable /
+        auth_expired probes cleared each other's count, so a permanently
+        degraded session never reached the threshold and never alerted.
+        """
         from watch_runtime.assembly import _emit_session_alert
 
         delivered: list = []
@@ -741,10 +747,49 @@ class TestSessionGuardAlertWiring(unittest.TestCase):
 
         _emit_session_alert(runtime, self._action("alert_worker", "worker_unavailable"))
         _emit_session_alert(runtime, self._action("alert_auth", "auth_expired"))
+        self.assertEqual(delivered, [])
+
+        # Second worker_unavailable reaches the threshold despite the
+        # interleaved auth_expired probe.
+        _emit_session_alert(runtime, self._action("alert_worker", "worker_unavailable"))
+        self.assertEqual([e.key for e in delivered], ["worker_unavailable"])
+
+        # And auth_expired keeps its own count too.
+        _emit_session_alert(runtime, self._action("alert_auth", "auth_expired"))
+        self.assertEqual(
+            [e.key for e in delivered], ["worker_unavailable", "auth_expired"]
+        )
+        self.assertEqual(
+            runtime["_session_alert_streaks"],
+            {"worker_unavailable": 2, "auth_expired": 2},
+        )
+
+    def test_ok_clears_all_category_streaks(self) -> None:
+        from watch_runtime.assembly import _emit_session_alert
+
+        delivered: list = []
+        runtime = self._runtime(delivered, threshold=3)
+
+        _emit_session_alert(runtime, self._action("alert_worker", "worker_unavailable"))
+        _emit_session_alert(runtime, self._action("alert_auth", "auth_expired"))
+        _emit_session_alert(runtime, self._action("none", "ok", "healthy"))
+
+        self.assertEqual(runtime["_session_alert_streaks"], {})
+
+    def test_non_alert_non_ok_kind_keeps_streaks(self) -> None:
+        """enqueue_warmup between alert probes must not reset the count (R2)."""
+        from watch_runtime.assembly import _emit_session_alert
+
+        delivered: list = []
+        runtime = self._runtime(delivered, threshold=2)
+
+        _emit_session_alert(runtime, self._action("alert_worker", "worker_unavailable"))
+        _emit_session_alert(
+            runtime, self._action("enqueue_warmup", "challenge_required")
+        )
         _emit_session_alert(runtime, self._action("alert_worker", "worker_unavailable"))
 
-        # Each category only ever reached streak 1 — below the threshold of 2.
-        self.assertEqual(delivered, [])
+        self.assertEqual([e.key for e in delivered], ["worker_unavailable"])
 
     def test_missing_dispatcher_is_a_noop(self) -> None:
         from watch_runtime.assembly import _emit_session_alert

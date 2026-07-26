@@ -59,6 +59,41 @@ def _linuxdo_cookie_names(cookies: Iterable[Any]) -> set[str]:
     return names
 
 
+def _dedupe_linuxdo_cookies(cookies: list) -> tuple[list, int]:
+    """Return ``(keep, removed_count)`` keeping one linux.do cookie per name.
+
+    R4 (task 07-26-watch): imports write ``.linux.do`` cookies while logins
+    set exact ``linux.do`` ones, so the jar can hold two same-name cookies
+    with divergent values. Preference: exact-domain (``linux.do``) entries
+    win over ``.linux.do`` duplicates; ties resolve to the largest
+    ``expires``. Non-linux.do cookies and non-duplicated names pass through
+    untouched, preserving order-independent behavior for the normal path.
+    """
+    keep: list = []
+    groups: dict[str, list] = {}
+    for item in cookies or []:
+        if not isinstance(item, dict):
+            keep.append(item)
+            continue
+        name = item.get("name")
+        domain = str(item.get("domain") or "")
+        if not isinstance(name, str) or not name or "linux.do" not in domain:
+            keep.append(item)
+            continue
+        groups.setdefault(name, []).append(item)
+    removed = 0
+    for items in groups.values():
+        if len(items) == 1:
+            keep.append(items[0])
+            continue
+        exact = [c for c in items if str(c.get("domain") or "") == "linux.do"]
+        pool = exact or items
+        best = max(pool, key=lambda c: float(c.get("expires") or 0))
+        keep.append(best)
+        removed += len(items) - 1
+    return keep, removed
+
+
 class BrowserSession:
     @dataclass(frozen=True)
     class FetchFailure(Exception):
@@ -95,17 +130,16 @@ class BrowserSession:
             )
         return names
 
-    def _classify_http_status(self, status: int, *, cookie_names: set[str] | None = None) -> None:
+    def _classify_http_status(self, status: int) -> None:
         if status in (401, 403):
-            names = cookie_names or set()
-            if not (names & _FORUM_AUTH_COOKIE_NAMES):
-                raise self.FetchFailure(
-                    FailureCategory.AUTH_EXPIRED,
-                    "browser session rejected without forum auth cookies",
-                )
+            # R1b (task 07-26-watch): a server-side 401/403 on a JSON endpoint
+            # is the authoritative logout signal. Local auth cookies being
+            # present is exactly the ghost-login shape, so their presence must
+            # never downgrade this to CHALLENGE_REQUIRED — CF interception
+            # surfaces as challenge pages / 5xx, not bare 401/403 JSON.
             raise self.FetchFailure(
-                FailureCategory.CHALLENGE_REQUIRED,
-                "browser session requires verification",
+                FailureCategory.AUTH_EXPIRED,
+                f"browser session rejected by upstream (HTTP {status})",
             )
         if status == 429:
             raise self.FetchFailure(
@@ -124,7 +158,6 @@ class BrowserSession:
             )
 
     async def fetch_json(self, url: str, *, page: Any | None = None) -> dict[str, Any]:
-        cookie_names = await self.cookie_names()
         # Prefer same-origin page fetch so cookies/challenge state match the
         # interactive profile. Fall back to APIRequestContext.
         if page is not None:
@@ -146,7 +179,7 @@ class BrowserSession:
             else:
                 if isinstance(result, dict):
                     status = int(result.get("status") or 0)
-                    self._classify_http_status(status, cookie_names=cookie_names)
+                    self._classify_http_status(status)
                     payload = result.get("data")
                     if not isinstance(payload, dict):
                         raise self.FetchFailure(
@@ -156,7 +189,7 @@ class BrowserSession:
                     return payload
 
         response = await self._context.request.get(url)
-        self._classify_http_status(response.status, cookie_names=cookie_names)
+        self._classify_http_status(response.status)
         payload = await response.json()
         if not isinstance(payload, dict):
             raise self.FetchFailure(
@@ -408,6 +441,10 @@ class PersistentBrowserSession:
             await asyncio.sleep(self._WARMUP_POLL_INTERVAL)
 
         # Only skip future warmup after CF-ready page + public JSON OK.
+        if success:
+            # R4: a successful warmup may have re-established cookies that
+            # now shadow imported ".linux.do" duplicates — clean them up.
+            await self._dedupe_cookies()
         self._warmed_up = success
 
     async def ensure_cf(self) -> dict[str, Any]:
@@ -444,6 +481,42 @@ class PersistentBrowserSession:
             # this request along the original path (no in-request retry).
             await self._reset_if_dead(exc)
             raise
+
+    async def probe_auth(self) -> dict[str, Any]:
+        """Check server-side login validity via ``session/current.json`` (R1).
+
+        A logout is data, not an exception: a 401/403 (classified
+        AUTH_EXPIRED by the fetch layer) or a 2xx body without a
+        ``current_user`` id means the server no longer recognises the
+        session and yields ``{"logged_in": False}``. CF/network/timeout
+        failures propagate as their classified :class:`FetchFailure` so
+        callers can never mistake an unreachable forum for a logout
+        (07-26 ghost-login incident, task 07-26-watch).
+        """
+        not_logged_in: dict[str, Any] = {
+            "logged_in": False,
+            "user_id": None,
+            "username": None,
+        }
+        try:
+            data = await self.fetch_json("https://linux.do/session/current.json")
+        except BrowserSession.FetchFailure as exc:
+            if exc.category is FailureCategory.AUTH_EXPIRED:
+                return not_logged_in
+            raise
+        user = data.get("current_user")
+        if not isinstance(user, dict) or user.get("id") is None:
+            return not_logged_in
+        try:
+            user_id = int(user["id"])
+        except (TypeError, ValueError):
+            return not_logged_in
+        username = user.get("username")
+        return {
+            "logged_in": True,
+            "user_id": user_id,
+            "username": username if isinstance(username, str) else None,
+        }
 
     async def export_cookies(self) -> dict[str, str]:
         """Return linux.do cookies as a flat name->value map for local sync.
@@ -514,6 +587,8 @@ class PersistentBrowserSession:
                 FailureCategory.INTERNAL,
                 f"import cookies failed: {type(exc).__name__}",
             ) from exc
+        # R4: importing ".linux.do" cookies can duplicate exact-domain ones.
+        await self._dedupe_cookies()
         # Force next fetch to re-check readiness with imported cookies.
         self._warmed_up = False
         names = sorted({str(item["name"]) for item in payload})
@@ -522,6 +597,33 @@ class PersistentBrowserSession:
             "has_cf": "cf_clearance" in names,
             "has_auth": "_t" in names and "_forum_session" in names,
         }
+
+    async def _dedupe_cookies(self) -> None:
+        """Keep exactly one linux.do cookie per name (R4, task 07-26-watch).
+
+        Only rewrites the cookie jar when a duplicate is actually detected;
+        the normal (duplicate-free) path never touches cookies. The rewrite
+        (``clear_cookies`` + ``add_cookies``) is wrapped so a failure can
+        never take the session down — worst case the duplicates stay and a
+        warning is logged. Never logs cookie values.
+        """
+        try:
+            context = self._context
+            if context is None:
+                return
+            cookies = await context.cookies()
+            keep, removed = _dedupe_linuxdo_cookies(list(cookies or []))
+            if removed <= 0:
+                return
+            await context.clear_cookies()
+            await context.add_cookies(keep)
+            logger.info(
+                "cookie dedupe: removed %d duplicate linux.do cookie(s)", removed
+            )
+        except Exception as exc:  # noqa: BLE001 - hygiene must never break the session
+            logger.warning(
+                "cookie dedupe skipped after error: %s", type(exc).__name__
+            )
 
     async def close(self) -> None:
         async with self._lock:

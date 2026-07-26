@@ -117,6 +117,79 @@ async def test_service_fetch_topic_returns_normalized_content(tmp_path):
     assert response.result["replies"][0]["username"] == "reply"
 
 
+# --- probe_auth dispatch (R1, task 07-26-watch) ------------------------------
+
+
+class _ProbeAuthSession(_Session):
+    def __init__(self, result=None, error=None):
+        self._result = result
+        self._error = error
+
+    async def probe_auth(self):
+        if self._error is not None:
+            raise self._error
+        return self._result
+
+
+@pytest.mark.asyncio
+async def test_service_probe_auth_returns_login_shape(tmp_path):
+    session = _ProbeAuthSession(
+        result={"logged_in": True, "user_id": 7, "username": "tester", "extra": "x"}
+    )
+    service = BrowserWorkerService(BrowserWorkerConfig.from_root(tmp_path), session=session)
+
+    response = await service.dispatch(
+        WorkerRequest(id="req-pa1", method="probe_auth", deadline_ms=100)
+    )
+
+    assert response.ok is True
+    assert response.result == {"logged_in": True, "user_id": 7, "username": "tester"}
+
+
+@pytest.mark.asyncio
+async def test_service_probe_auth_logged_out_is_ok_response(tmp_path):
+    session = _ProbeAuthSession(
+        result={"logged_in": False, "user_id": None, "username": None}
+    )
+    service = BrowserWorkerService(BrowserWorkerConfig.from_root(tmp_path), session=session)
+
+    response = await service.dispatch(
+        WorkerRequest(id="req-pa2", method="probe_auth", deadline_ms=100)
+    )
+
+    assert response.ok is True
+    assert response.result == {"logged_in": False, "user_id": None, "username": None}
+
+
+@pytest.mark.asyncio
+async def test_service_probe_auth_classified_failure_propagates(tmp_path):
+    session = _ProbeAuthSession(
+        error=BrowserSession.FetchFailure(
+            FailureCategory.CHALLENGE_REQUIRED, "cf challenge"
+        )
+    )
+    service = BrowserWorkerService(BrowserWorkerConfig.from_root(tmp_path), session=session)
+
+    response = await service.dispatch(
+        WorkerRequest(id="req-pa3", method="probe_auth", deadline_ms=100)
+    )
+
+    assert response.ok is False
+    assert response.error.category is FailureCategory.CHALLENGE_REQUIRED
+
+
+@pytest.mark.asyncio
+async def test_service_probe_auth_unsupported_session_is_invalid_request(tmp_path):
+    service = BrowserWorkerService(BrowserWorkerConfig.from_root(tmp_path), session=_Session())
+
+    response = await service.dispatch(
+        WorkerRequest(id="req-pa4", method="probe_auth", deadline_ms=100)
+    )
+
+    assert response.ok is False
+    assert response.error.category is FailureCategory.INVALID_REQUEST
+
+
 # --- R2/R3: consecutive-failure fallback and health observability -----------
 
 

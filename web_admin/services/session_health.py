@@ -16,10 +16,11 @@ from browser_worker.config import resolve_browser_worker_paths
 _AUTH_NAMES = frozenset({"_t", "_forum_session"})
 _CF_NAME = "cf_clearance"
 DEFAULT_BASE_URL = "https://linux.do"
-# ``fetch_source`` + notification + optional current-user lookup have bounded
-# Worker deadlines of 45s + 30s + 20s.  Keep the nested-loop bridge above that
-# total so a healthy-but-cold Worker is not incorrectly discarded mid-probe.
-WORKER_HEALTH_PROBE_TIMEOUT_SECONDS = 110
+# ``fetch_source`` + notification + probe_auth + optional current-user lookup
+# have bounded Worker deadlines of 45s + 30s + 20s + 20s.  Keep the
+# nested-loop bridge above that total so a healthy-but-cold Worker is not
+# incorrectly discarded mid-probe.
+WORKER_HEALTH_PROBE_TIMEOUT_SECONDS = 130
 
 
 def _utc_now() -> str:
@@ -256,7 +257,19 @@ class SessionHealthService:
                     detail="API 返回了非 JSON 响应",
                     checked_at=checked,
                 )
-            username, user_id = self._optional_profile(anti)
+            username, user_id, logged_in = self._optional_profile(anti)
+            if logged_in is False:
+                # R1 contract flip (task 07-26-watch): a 200 JSON dict from
+                # session/current.json without a user is the ghost-login
+                # signature — the server logged us out while local cookies
+                # remained. Inconclusive lookups (logged_in None) still pass.
+                return OnlineHealth(
+                    cf_ready=True,
+                    forum_auth_ready=False,
+                    category="auth_expired",
+                    detail="server session expired (no current_user)",
+                    checked_at=checked,
+                )
             return OnlineHealth(
                 cf_ready=True,
                 forum_auth_ready=True,
@@ -343,6 +356,50 @@ class SessionHealthService:
                 )
             )
             if notif.ok and isinstance((notif.result or {}).get("data"), dict):
+                # 07-26 ghost-login incident (task 07-26-watch): a 2xx dict
+                # from notifications.json alone is NOT proof of a live login —
+                # an anonymous CF-passed response has the same shape. Verify
+                # current_user via the worker's probe_auth when available.
+                probe = await self._worker_probe_auth(client)
+                if probe is not None and probe.ok:
+                    result = probe.result or {}
+                    if not result.get("logged_in"):
+                        return OnlineHealth(
+                            cf_ready=True,
+                            forum_auth_ready=False,
+                            category="auth_expired",
+                            detail="server session expired (no current_user)",
+                            checked_at=checked,
+                        )
+                    username = result.get("username")
+                    user_id = result.get("user_id")
+                    return OnlineHealth(
+                        cf_ready=True,
+                        forum_auth_ready=True,
+                        category="ok",
+                        detail="在线会话有效（经 Browser Worker 探针；API/curl 路径仍可能被 CF 拦截）",
+                        username=username if isinstance(username, str) else None,
+                        user_id=user_id if isinstance(user_id, int) else None,
+                        checked_at=checked,
+                    )
+                if (
+                    probe is not None
+                    and probe.error is not None
+                    and probe.error.category.value != "invalid_request"
+                ):
+                    # probe_auth failed with a classified error (CF / network /
+                    # timeout). Keep that category — never misread it as a
+                    # logout.
+                    return OnlineHealth(
+                        cf_ready=True,
+                        forum_auth_ready=False,
+                        category=probe.error.category.value,
+                        detail=f"Worker probe_auth: {probe.error.detail}",
+                        checked_at=checked,
+                    )
+                # Old worker without probe_auth (invalid_request) or transport
+                # hiccup: skip the verification gracefully so web_admin and
+                # worker deploy order does not matter.
                 username, user_id = await self._worker_profile(client)
                 return OnlineHealth(
                     cf_ready=True,
@@ -440,15 +497,29 @@ class SessionHealthService:
         return resp.status_code == 200
 
     @staticmethod
-    def _optional_profile(anti: AntiCFSession) -> tuple[Optional[str], Optional[int]]:
+    def _optional_profile(
+        anti: AntiCFSession,
+    ) -> tuple[Optional[str], Optional[int], Optional[bool]]:
+        """Return ``(username, user_id, logged_in)`` from session/current.json.
+
+        ``logged_in`` is a tri-state (R1, task 07-26-watch ghost login):
+        ``True`` when the response shows a user, ``False`` when a 200 JSON
+        dict explicitly lacks one (server-side logout with local cookies
+        still present), and ``None`` when nothing can be concluded (network
+        error / non-200 / non-JSON) — the inconclusive cases must never be
+        judged as a logout.
+        """
         try:
             resp = anti.get(f"{anti.base_url}/session/current.json", timeout=10)
         except Exception:
-            return None, None
+            return None, None, None
         if resp.status_code != 200:
-            return None, None
+            return None, None, None
         data = _response_json(resp)
-        return SessionHealthService._extract_profile(data)
+        if data is None:
+            return None, None, None
+        username, user_id = SessionHealthService._extract_profile(data)
+        return username, user_id, user_id is not None
 
     @staticmethod
     def _extract_profile(data: Optional[dict[str, Any]]) -> tuple[Optional[str], Optional[int]]:
@@ -467,6 +538,29 @@ class SessionHealthService:
             except (TypeError, ValueError):
                 user_id = None
         return username, user_id
+
+    async def _worker_probe_auth(self, client: Any) -> Optional[Any]:
+        """Call the worker ``probe_auth`` method (R1, task 07-26-watch).
+
+        Returns the raw :class:`WorkerResponse` (ok or classified error) or
+        ``None`` on a transport-level failure, which callers treat like an
+        old worker without the method: skip verification, never guess.
+        """
+        import uuid
+
+        from browser_worker.models import WorkerRequest
+
+        try:
+            return await client.call(
+                WorkerRequest(
+                    id=str(uuid.uuid4()),
+                    method="probe_auth",
+                    deadline_ms=20_000,
+                    payload={},
+                )
+            )
+        except Exception:
+            return None
 
     async def _worker_profile(self, client: Any) -> tuple[Optional[str], Optional[int]]:
         """Best-effort username lookup via Worker (session/current.json)."""

@@ -144,6 +144,13 @@ def create_app(config: WebAdminConfig | None = None) -> FastAPI:
                 assembly=assembly,
             )
         )
+        # Watch autostart (R3, task 07-26-watch): a web_admin restart used to
+        # stop scanning silently until someone hit POST /watch/start.
+        await _autostart_watch_service(
+            settings_service=settings_service,
+            assembly=assembly,
+            audit_log=audit_log,
+        )
         # Watch stall alerting (R1): an independent lifespan task so the
         # check keeps running even when the watch service itself is the
         # thing that stopped. Startup must never fail because of it.
@@ -255,6 +262,61 @@ def _system_alert_message(
     threading.Thread(
         target=_send_external, name="system-alert-external", daemon=True
     ).start()
+
+
+async def _autostart_watch_service(
+    *,
+    settings_service: SettingsService,
+    assembly: WatchRuntimeAssembly,
+    audit_log: AuditLogQueue,
+) -> None:
+    """Start the watch scan service on boot when WATCH_AUTOSTART is on (R3).
+
+    Runs after the assembly is ready and before the app starts serving.
+    Failures never block startup: ``WatchServiceError`` (e.g. no enabled
+    rules) is an expected state and only logged; everything else is logged
+    with a traceback.  ``service()`` builds store + runtime with blocking IO,
+    hence ``asyncio.to_thread``.  The in-process ``start()`` bypasses
+    ``AuditMiddleware`` by design, so a ``user="system"`` audit row is
+    recorded explicitly after a successful start.  ``WatchService.start`` is
+    idempotent, so racing a manual POST /watch/start is harmless.
+    """
+    try:
+        # Both reads hit sqlite (settings DB / rule store build) — keep the
+        # blocking IO off the event loop, same as the start() call below.
+        if not bool(await asyncio.to_thread(settings_service.get, "WATCH_AUTOSTART")):
+            logger.info("watch autostart disabled (WATCH_AUTOSTART=false)")
+            return
+        # Mirror WatchService.start's own no-enabled-rules refusal without
+        # paying for a full runtime build in empty deployments (store-only
+        # check; start() re-validates authoritatively).
+        if int(await asyncio.to_thread(assembly.enabled_rule_count) or 0) <= 0:
+            logger.info("watch autostart skipped: no enabled rules")
+            return
+        from content_watch.service import WatchServiceError
+    except Exception:  # noqa: BLE001 - startup must never fail because of this
+        logger.warning("watch autostart preflight failed", exc_info=True)
+        return
+    try:
+        await asyncio.to_thread(lambda: assembly.service().start())
+    except WatchServiceError as exc:
+        # Expected refusal states (e.g. rules disabled between checks).
+        logger.warning("watch autostart skipped: %s", exc)
+        return
+    except Exception:  # noqa: BLE001 - startup must never fail because of this
+        logger.exception("watch autostart failed; continuing startup")
+        return
+    audit_log.record(
+        user="system",
+        role=None,
+        method="SYSTEM",
+        path="/watch/start",
+        target_kind="watch_service",
+        target_id=None,
+        action="watch.autostart",
+        status_code=200,
+    )
+    logger.info("watch autostart: watch service started")
 
 
 async def _watch_stall_check_loop(

@@ -7,6 +7,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 ## [Unreleased]
 
 ### Added
+- Browser worker `probe_auth` method verifies the forum session against
+  `session/current.json` (`current_user` presence), so a server-side logout
+  with cookies still present ("ghost login") is detected as `auth_expired`
+  and alerted instead of passing health checks
+- `WATCH_AUTOSTART` setting (default on): web_admin starts the watch scan
+  service automatically on startup, with a system audit record; refusal
+  (e.g. no enabled rules) logs and never blocks app startup
+- Browser worker deduplicates linux.do cookies (exact-domain, latest kept)
+  after cookie import and successful warmup, preventing stale duplicate
+  `.linux.do` cookies from masking session state
 - Watch stall alerting: web_admin lifespan task checks every 5 minutes for
   the newest error-free `watch_runs` row; if older than
   `WATCH_STALL_ALERT_MINUTES` (settings-registered, default 60, 0 disables)
@@ -18,6 +28,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 ### Changed
 - Browser worker `health` no longer takes the dispatch lock — probes answer
   instantly even while warmup holds the lock waiting for a human
+- Browser worker classifies HTTP 401/403 as `auth_expired` unconditionally
+  (previously downgraded to `challenge_required` when local auth cookies
+  existed, which mis-routed server-side logouts into CF warmup retries)
+- Session alert streaks count per category, so alternating
+  worker/auth failures no longer reset each other below the alert threshold
 
 ### Fixed
 - Browser worker now self-heals from a dead browser context: dead-context

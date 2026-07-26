@@ -5,6 +5,7 @@ from browser_worker.models import FailureCategory
 from browser_worker.session import (
     BrowserSession,
     PersistentBrowserSession,
+    _dedupe_linuxdo_cookies,
     _is_context_dead_error,
 )
 
@@ -70,7 +71,11 @@ async def test_session_classifies_missing_forum_auth_as_auth_expired():
 
 
 @pytest.mark.asyncio
-async def test_session_classifies_challenge_when_auth_cookies_present():
+async def test_session_403_with_auth_cookies_is_auth_expired():
+    """R1b (task 07-26-watch): a server 403 is authoritative even when local
+    auth cookies exist — that is exactly the ghost-login shape. The old
+    behavior classified this as CHALLENGE_REQUIRED, sending recovery down
+    the warmup path instead of alerting for a re-login."""
     session = BrowserSession(
         _Context(
             _Response(403),
@@ -81,7 +86,7 @@ async def test_session_classifies_challenge_when_auth_cookies_present():
     with pytest.raises(BrowserSession.FetchFailure) as captured:
         await session.fetch_json("https://linux.do/latest.json")
 
-    assert captured.value.category is FailureCategory.CHALLENGE_REQUIRED
+    assert captured.value.category is FailureCategory.AUTH_EXPIRED
 
 
 @pytest.mark.asyncio
@@ -357,6 +362,241 @@ async def test_public_json_ok_dead_context_resets(tmp_path):
         assert await session._public_json_ok() is False
 
     assert session._context is None
+
+
+# --- R1 (task 07-26-watch): probe_auth login verification --------------------
+
+
+def _probe_session(tmp_path, fetch_result=None, fetch_error=None):
+    session = PersistentBrowserSession(tmp_path / "profile")
+    if fetch_error is not None:
+        session.fetch_json = mock.AsyncMock(side_effect=fetch_error)
+    else:
+        session.fetch_json = mock.AsyncMock(return_value=fetch_result)
+    return session
+
+
+@pytest.mark.asyncio
+async def test_probe_auth_logged_in_with_current_user(tmp_path):
+    session = _probe_session(
+        tmp_path, {"current_user": {"id": 42, "username": "tester", "email": "x@y"}}
+    )
+
+    result = await session.probe_auth()
+
+    assert result == {"logged_in": True, "user_id": 42, "username": "tester"}
+    session.fetch_json.assert_awaited_once_with(
+        "https://linux.do/session/current.json"
+    )
+
+
+@pytest.mark.asyncio
+async def test_probe_auth_missing_current_user_means_logged_out(tmp_path):
+    """A 2xx dict without current_user is the ghost-login signature."""
+    session = _probe_session(tmp_path, {"anything": "else"})
+
+    result = await session.probe_auth()
+
+    assert result == {"logged_in": False, "user_id": None, "username": None}
+
+
+@pytest.mark.asyncio
+async def test_probe_auth_auth_expired_is_logged_out_not_error(tmp_path):
+    """401/403 (classified AUTH_EXPIRED) is data — logged_in False, no raise."""
+    session = _probe_session(
+        tmp_path,
+        fetch_error=BrowserSession.FetchFailure(
+            FailureCategory.AUTH_EXPIRED, "rejected (HTTP 403)"
+        ),
+    )
+
+    result = await session.probe_auth()
+
+    assert result == {"logged_in": False, "user_id": None, "username": None}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "category",
+    [
+        FailureCategory.CHALLENGE_REQUIRED,
+        FailureCategory.UPSTREAM_UNAVAILABLE,
+        FailureCategory.RATE_LIMITED,
+    ],
+)
+async def test_probe_auth_classified_errors_propagate(tmp_path, category):
+    """CF/network/timeout classifications must never be misread as a logout."""
+    session = _probe_session(
+        tmp_path,
+        fetch_error=BrowserSession.FetchFailure(category, "not a logout"),
+    )
+
+    with pytest.raises(BrowserSession.FetchFailure) as captured:
+        await session.probe_auth()
+
+    assert captured.value.category is category
+
+
+@pytest.mark.asyncio
+async def test_probe_auth_invalid_user_shape_means_logged_out(tmp_path):
+    session = _probe_session(tmp_path, {"current_user": {"username": "no-id"}})
+
+    result = await session.probe_auth()
+
+    assert result["logged_in"] is False
+
+
+# --- R4 (task 07-26-watch): linux.do cookie dedupe ---------------------------
+
+
+def _jar_cookie(name, domain, expires=0.0, value="v"):
+    return {"name": name, "value": value, "domain": domain, "path": "/", "expires": expires}
+
+
+def test_dedupe_prefers_exact_domain_latest_expiry():
+    cookies = [
+        _jar_cookie("_t", ".linux.do", expires=300),
+        _jar_cookie("_t", "linux.do", expires=100),
+        _jar_cookie("_t", "linux.do", expires=200),
+        _jar_cookie("other", "example.com", expires=999),
+    ]
+
+    keep, removed = _dedupe_linuxdo_cookies(cookies)
+
+    assert removed == 2
+    kept_t = [c for c in keep if c["name"] == "_t"]
+    assert kept_t == [_jar_cookie("_t", "linux.do", expires=200)]
+    # Non-linux.do cookies pass through untouched.
+    assert _jar_cookie("other", "example.com", expires=999) in keep
+
+
+def test_dedupe_all_dot_domain_keeps_latest():
+    cookies = [
+        _jar_cookie("cf_clearance", ".linux.do", expires=100),
+        _jar_cookie("cf_clearance", ".linux.do", expires=500),
+    ]
+
+    keep, removed = _dedupe_linuxdo_cookies(cookies)
+
+    assert removed == 1
+    assert keep == [_jar_cookie("cf_clearance", ".linux.do", expires=500)]
+
+
+def test_dedupe_no_duplicates_is_a_noop():
+    cookies = [
+        _jar_cookie("_t", "linux.do", expires=1),
+        _jar_cookie("_forum_session", ".linux.do", expires=2),
+    ]
+
+    keep, removed = _dedupe_linuxdo_cookies(cookies)
+
+    assert removed == 0
+    assert sorted(c["name"] for c in keep) == ["_forum_session", "_t"]
+
+
+class _DedupeContext(_Context):
+    def __init__(self, response, cookies=None):
+        super().__init__(response, cookies=cookies)
+        self.clear_cookies = mock.AsyncMock()
+        self.add_cookies = mock.AsyncMock()
+
+
+@pytest.mark.asyncio
+async def test_dedupe_cookies_rewrites_only_when_duplicates_exist(tmp_path):
+    context = _DedupeContext(
+        _Response(200),
+        cookies=[
+            _jar_cookie("_t", ".linux.do", expires=10),
+            _jar_cookie("_t", "linux.do", expires=20),
+        ],
+    )
+    session = PersistentBrowserSession(tmp_path / "profile")
+    session._context = context
+
+    await session._dedupe_cookies()
+
+    context.clear_cookies.assert_awaited_once()
+    context.add_cookies.assert_awaited_once()
+    (kept,) = context.add_cookies.await_args.args
+    assert kept == [_jar_cookie("_t", "linux.do", expires=20)]
+
+
+@pytest.mark.asyncio
+async def test_dedupe_cookies_noop_without_duplicates(tmp_path):
+    context = _DedupeContext(
+        _Response(200),
+        cookies=[_jar_cookie("_t", "linux.do"), _jar_cookie("cf_clearance", ".linux.do")],
+    )
+    session = PersistentBrowserSession(tmp_path / "profile")
+    session._context = context
+
+    await session._dedupe_cookies()
+
+    context.clear_cookies.assert_not_awaited()
+    context.add_cookies.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_dedupe_cookies_failure_is_swallowed(tmp_path):
+    context = _DedupeContext(
+        _Response(200),
+        cookies=[
+            _jar_cookie("_t", ".linux.do", expires=10),
+            _jar_cookie("_t", "linux.do", expires=20),
+        ],
+    )
+    context.clear_cookies = mock.AsyncMock(side_effect=RuntimeError("boom"))
+    session = PersistentBrowserSession(tmp_path / "profile")
+    session._context = context
+
+    # Must not raise: hygiene never breaks the session.
+    await session._dedupe_cookies()
+
+    context.add_cookies.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_import_cookies_triggers_dedupe(tmp_path):
+    context = _DedupeContext(_Response(200), cookies=[])
+    context.close = mock.AsyncMock()
+    session = PersistentBrowserSession(tmp_path / "profile")
+    with mock.patch(
+        "cloakbrowser.launch_persistent_context_async",
+        mock.AsyncMock(return_value=context),
+    ), mock.patch.object(session, "_dedupe_cookies", mock.AsyncMock()) as dedupe:
+        result = await session.import_cookies({"_t": "tok", "cf_clearance": "cf"})
+
+    dedupe.assert_awaited_once()
+    assert result["has_cf"] is True
+
+
+@pytest.mark.asyncio
+async def test_warmup_success_triggers_dedupe(tmp_path):
+    page = mock.Mock()
+    page.is_closed = mock.Mock(return_value=False)
+    page.goto = mock.AsyncMock()
+    page.title = mock.AsyncMock(return_value="LINUX DO - Community")
+    page.url = "https://linux.do/"
+    locator = mock.Mock()
+    locator.count = mock.AsyncMock(return_value=0)
+    page.locator = mock.Mock(return_value=locator)
+    context = _Context(_Response(200), cookies=[_cookie("cf_clearance")])
+    context.close = mock.AsyncMock()
+    context.new_page = mock.AsyncMock(return_value=page)
+    session = PersistentBrowserSession(tmp_path / "profile")
+    with (
+        mock.patch(
+            "cloakbrowser.launch_persistent_context_async",
+            mock.AsyncMock(return_value=context),
+        ),
+        mock.patch.object(session, "_public_json_ok", mock.AsyncMock(return_value=True)),
+        mock.patch.object(session, "_dedupe_cookies", mock.AsyncMock()) as dedupe,
+        mock.patch("browser_worker.session.asyncio.sleep", mock.AsyncMock()),
+    ):
+        await session._warmup()
+
+    assert session._warmed_up is True
+    dedupe.assert_awaited_once()
 
 
 def _warmup_page_mock(*, closed: bool = False, goto_error: Exception | None = None):

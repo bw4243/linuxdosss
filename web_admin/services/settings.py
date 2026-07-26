@@ -103,6 +103,11 @@ def _build_registry() -> Dict[str, SettingDescriptor]:
                           "Alert when the newest successful watch scan is older "
                           "than this many minutes (0 = disable stall alerting). "
                           "Hot-reloaded on every check round."),
+        SettingDescriptor("WATCH_AUTOSTART", "bool",
+                          "WATCH_AUTOSTART", True,
+                          "Start the watch scan service automatically when "
+                          "web_admin boots. Changes apply on the next startup "
+                          "only (no runtime start/stop coupling)."),
         # --- Fetch ceilings ---------------------------------------------------
         SettingDescriptor("WATCH_MAX_REPLIES_PER_TOPIC", "int",
                           "WATCH_MAX_REPLIES_PER_TOPIC", 50,

@@ -81,11 +81,15 @@ Contracts that must not be broken by future changes:
    worker/auth degradation) go to external notifier channels; per-source
    failures stay in-app. Delivery failures log only — they must never
    break in-app delivery.
-4. **Known gap** (candidate `WATCH_AUTOSTART`): the watch scan service
-   starts only via `POST /watch/service/start`; a web_admin restart
-   silently stops scanning until someone clicks start. The stall alert
-   catches this within the threshold, but restarts should be followed by
-   a manual start until autostart exists.
+4. **Autostart + stall alert layering** (task 07-26-watch closed the old
+   gap): besides `POST /watch/start`, the web_admin lifespan now starts
+   the watch service on boot when `WATCH_AUTOSTART` is true (default;
+   applies at next startup only). Autostart never blocks startup — a
+   `WatchServiceError` refusal (e.g. no enabled rules) is logged and
+   swallowed, and the in-process start records a `user="system"` audit
+   row explicitly because it bypasses `AuditMiddleware`. The store-backed
+   stall alert (item 2) stays as the safety net for every remaining
+   "not scanning" state, including autostart being disabled or refused.
 
 ---
 

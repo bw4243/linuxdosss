@@ -193,6 +193,36 @@ class BrowserWorkerService:
                         "has_auth": bool(result.get("has_auth")),
                     },
                 )
+            if request.method == "probe_auth":
+                prober = getattr(self._session, "probe_auth", None)
+                if prober is None:
+                    return WorkerResponse(
+                        request.id,
+                        False,
+                        error=WorkerError(FailureCategory.INVALID_REQUEST, "probe_auth unsupported by session"),
+                    )
+                try:
+                    result = await prober()
+                except BrowserSession.FetchFailure as exc:
+                    return WorkerResponse(request.id, False, error=WorkerError(exc.category, exc.detail))
+                if not isinstance(result, dict):
+                    return WorkerResponse(
+                        request.id,
+                        False,
+                        error=WorkerError(FailureCategory.INTERNAL, "probe_auth returned invalid payload"),
+                    )
+                user_id = result.get("user_id")
+                username = result.get("username")
+                # Never include cookie values or full profile payloads here.
+                return WorkerResponse(
+                    request.id,
+                    True,
+                    {
+                        "logged_in": bool(result.get("logged_in")),
+                        "user_id": user_id if isinstance(user_id, int) else None,
+                        "username": username if isinstance(username, str) else None,
+                    },
+                )
             return WorkerResponse(
                 request.id, False,
                 error=WorkerError(FailureCategory.INVALID_REQUEST, f"unsupported worker method: {request.method}"),

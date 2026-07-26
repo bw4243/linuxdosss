@@ -119,9 +119,13 @@ def mock_assembly():
 
 
 @pytest.fixture
-def client(tmp_path, mock_assembly):
+def client(tmp_path, mock_assembly, monkeypatch):
     import os
 
+    # These tests assert exact call counts on the mock assembly's service;
+    # keep the lifespan autostart (WATCH_AUTOSTART, task 07-26-watch) out of
+    # the way. Autostart itself is covered by test_watch_autostart.py.
+    monkeypatch.setenv("WATCH_AUTOSTART", "false")
     config = WebAdminConfig(
         db_path=str(tmp_path / "test.db"),
         secret_key="test-secret-key-with-32-bytes-minimum",

@@ -277,6 +277,138 @@ async def test_worker_probe_nested_loop_timeout_returns_without_waiting_for_work
     assert elapsed < 0.15
 
 
+# ── worker probe_auth wiring (R1, task 07-26-watch) ─────────────
+
+
+def _worker_probe_setup(tmp_path, probe_auth_handler, current_json_data=None):
+    """Build a SessionHealthService plus a scripted fake worker client."""
+    from browser_worker.models import WorkerResponse
+    from web_admin.services.session_health import SessionHealthService
+
+    socket = tmp_path / "worker.sock"
+    socket.write_text("")
+    service = SessionHealthService(
+        api_cookie_path=tmp_path / "api-cookies.json",
+        browser_cookie_path=tmp_path / "browser-cookies.json",
+        worker_socket_path=socket,
+        worker_profile_path=tmp_path / "profile",
+    )
+
+    class FakeClient:
+        def __init__(self):
+            self.calls = []
+
+        async def call(self, request):
+            url = str(request.payload.get("url", ""))
+            self.calls.append((request.method, url))
+            if request.method == "fetch_source":
+                return WorkerResponse(id=request.id, ok=True, result={"topics": []})
+            if request.method == "fetch_json" and "notifications" in url:
+                return WorkerResponse(
+                    id=request.id, ok=True, result={"data": {"notifications": []}}
+                )
+            if request.method == "fetch_json" and "session/current" in url:
+                return WorkerResponse(
+                    id=request.id, ok=True, result={"data": current_json_data or {}}
+                )
+            if request.method == "probe_auth":
+                return probe_auth_handler(request)
+            raise AssertionError(f"unexpected worker call: {request.method} {url}")
+
+    return service, FakeClient()
+
+
+def test_worker_probe_auth_logged_out_is_auth_expired(tmp_path):
+    """Ghost login: notifications 2xx but no current_user -> auth_expired."""
+    from browser_worker.models import WorkerResponse
+
+    service, fake_client = _worker_probe_setup(
+        tmp_path,
+        lambda request: WorkerResponse(
+            id=request.id,
+            ok=True,
+            result={"logged_in": False, "user_id": None, "username": None},
+        ),
+    )
+    with patch("browser_worker.client.BrowserWorkerClient", return_value=fake_client):
+        result = service._probe_online_via_worker()
+
+    assert result is not None
+    assert result.category == "auth_expired"
+    assert result.forum_auth_ready is False
+    assert result.cf_ready is True
+    assert "current_user" in result.detail
+
+
+def test_worker_probe_auth_logged_in_returns_ok_with_profile(tmp_path):
+    from browser_worker.models import WorkerResponse
+
+    service, fake_client = _worker_probe_setup(
+        tmp_path,
+        lambda request: WorkerResponse(
+            id=request.id,
+            ok=True,
+            result={"logged_in": True, "user_id": 42, "username": "tester"},
+        ),
+    )
+    with patch("browser_worker.client.BrowserWorkerClient", return_value=fake_client):
+        result = service._probe_online_via_worker()
+
+    assert result is not None
+    assert result.category == "ok"
+    assert result.forum_auth_ready is True
+    assert result.username == "tester"
+    assert result.user_id == 42
+    # Profile came from probe_auth; no separate current.json fetch happened.
+    assert ("fetch_json", "https://linux.do/session/current.json") not in fake_client.calls
+
+
+def test_worker_probe_auth_classified_error_is_not_a_logout(tmp_path):
+    """CF/network classifications from probe_auth keep their own category."""
+    from browser_worker.models import FailureCategory, WorkerError, WorkerResponse
+
+    service, fake_client = _worker_probe_setup(
+        tmp_path,
+        lambda request: WorkerResponse(
+            id=request.id,
+            ok=False,
+            error=WorkerError(FailureCategory.CHALLENGE_REQUIRED, "cf challenge"),
+        ),
+    )
+    with patch("browser_worker.client.BrowserWorkerClient", return_value=fake_client):
+        result = service._probe_online_via_worker()
+
+    assert result is not None
+    assert result.category == "challenge_required"
+    assert result.forum_auth_ready is False
+    assert "probe_auth" in result.detail
+
+
+def test_worker_probe_auth_unsupported_worker_skips_verification(tmp_path):
+    """Old worker without probe_auth: graceful skip keeps pre-R1 behavior so
+    web_admin and worker deploy order does not matter."""
+    from browser_worker.models import FailureCategory, WorkerError, WorkerResponse
+
+    service, fake_client = _worker_probe_setup(
+        tmp_path,
+        lambda request: WorkerResponse(
+            id=request.id,
+            ok=False,
+            error=WorkerError(
+                FailureCategory.INVALID_REQUEST, "unsupported worker method: probe_auth"
+            ),
+        ),
+        current_json_data={"current_user": {"id": 7, "username": "olduser"}},
+    )
+    with patch("browser_worker.client.BrowserWorkerClient", return_value=fake_client):
+        result = service._probe_online_via_worker()
+
+    assert result is not None
+    assert result.category == "ok"
+    assert result.forum_auth_ready is True
+    assert result.username == "olduser"
+
+
 def test_verify_api_fallback_when_worker_unavailable(client, token):
     """When worker probe is None, fall back to AntiCFSession API path."""
     notif_resp = MagicMock()
@@ -337,7 +469,17 @@ def test_verify_expired_cookies(client, token):
 
 
 def test_verify_does_not_treat_session_current_404_as_expiry(client, token):
-    """Missing session/current.json must not alone mark cookies expired."""
+    """Inconclusive current.json lookups (non-2xx / non-JSON) never mark expiry.
+
+    Contract updated by task 07-26-watch (ghost-login incident): the old
+    contract here was "missing current.json is never expiry", which also
+    covered the case of an explicit anonymous 200 response and thereby
+    codified the ghost login. The flipped contract is split in two:
+    * 200 JSON dict WITHOUT current_user  -> auth_expired (see
+      test_verify_marks_anonymous_current_json_as_expired below);
+    * network error / non-2xx / non-JSON  -> inconclusive, NOT expiry
+      (this test), so transient failures cannot cause false re-login alerts.
+    """
     notif_resp = MagicMock()
     notif_resp.status_code = 200
     notif_resp.json.return_value = {"notifications": []}
@@ -356,6 +498,31 @@ def test_verify_does_not_treat_session_current_404_as_expiry(client, token):
     data = resp.json()
     assert data["valid"] is True
     assert data.get("username") in (None, "")
+
+
+def test_verify_marks_anonymous_current_json_as_expired(client, token):
+    """R1 flipped contract (task 07-26-watch): an explicit 200 JSON dict from
+    session/current.json without a current_user is the ghost-login signature
+    — server-side logout while local cookies still exist — and must be
+    reported as auth_expired instead of a valid session."""
+    notif_resp = MagicMock()
+    notif_resp.status_code = 200
+    notif_resp.json.return_value = {"notifications": []}
+    current_resp = MagicMock()
+    current_resp.status_code = 200
+    current_resp.json.return_value = {"some": "anonymous-shape"}
+    anti_cf = MagicMock()
+    anti_cf.load_cookies.return_value = {"_t": "tok", "_forum_session": "sess"}
+    anti_cf.get.side_effect = [notif_resp, current_resp]
+
+    with patch(
+        "web_admin.services.session_health.SessionHealthService._probe_online_via_worker",
+        return_value=None,
+    ), patch("web_admin.services.session_health.AntiCFSession", return_value=anti_cf):
+        resp = client.get("/session/verify", headers=_auth(token))
+    data = resp.json()
+    assert data["valid"] is False
+    assert data.get("category") == "auth_expired"
 
 
 def test_verify_no_local_cookies(client, token):
