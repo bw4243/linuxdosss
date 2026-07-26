@@ -1,0 +1,4 @@
+{"file": ".trellis/tasks/07-26-watch/prd.md", "reason": "对照验收 A1-A7 检查"}
+{"file": ".trellis/tasks/07-26-watch/design.md", "reason": "检查偏离:403 翻转是否误伤真 CF 场景、cookie 去重安全性、autostart 不阻塞启动"}
+{"file": ".trellis/spec/backend/error-handling.md", "reason": "自愈/停摆告警契约符合性 + R5 更正落实"}
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "后端质量规范符合性"}

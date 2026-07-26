@@ -1,0 +1,5 @@
+{"file": ".trellis/tasks/07-26-watch/prd.md", "reason": "需求 R1-R5、调研确认事实(幽灵登录判定链、streak bug、autostart 坑清单)与验收 A1-A7"}
+{"file": ".trellis/tasks/07-26-watch/design.md", "reason": "技术设计:probe_auth 语义、403 分类翻转论证、cookie 去重安全约束、lifespan autostart 写法"}
+{"file": ".trellis/tasks/07-26-watch/implement.md", "reason": "按序执行清单、验证命令与部署步骤"}
+{"file": ".trellis/spec/backend/error-handling.md", "reason": "既有自愈与停摆告警契约(改动不得破坏;R5 需更正其中 /watch/service/start 笔误)"}
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "后端质量规范"}
