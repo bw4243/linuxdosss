@@ -1,0 +1,5 @@
+{"file": "docs/superpowers/specs/2026-07-05-gui-ai-reply-approval-mode-design.md", "reason": "Acceptance criteria for review mode, title/category display, deduplication, and no-auto-publish safety."}
+{"file": ".trellis/spec/backend/index.md", "reason": "Backend review entry point for storage, migration, error handling, logging, and quality guidance."}
+{"file": ".trellis/spec/backend/database-guidelines.md", "reason": "Review database schema and migration changes against project guidance."}
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "Review tests and implementation quality against project guidance."}
+{"file": ".trellis/spec/guides/cross-layer-thinking-guide.md", "reason": "Review end-to-end data flow from GUI topic metadata to persisted draft display."}
