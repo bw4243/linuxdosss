@@ -1,5 +1,0 @@
-{"file": ".trellis/spec/frontend/index.md", "reason": "Frontend review criteria for route/page/type changes"}
-{"file": ".trellis/spec/guides/index.md", "reason": "Cross-layer review criteria for shared backend and independent pages"}
-{"file": "docs/superpowers/plans/2026-06-09-web-monitor-current-state-next-backlog.md", "reason": "Acceptance criteria and TDD verification baseline"}
-{"file": "docs/superpowers/specs/2026-06-09-web-monitor-long-term-optimization-design.md", "reason": "Scope and safety boundary review"}
-{"file": "docs/cdkey_claim_protocol.md", "reason": "No-go auto-claim boundary review"}

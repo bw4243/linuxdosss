@@ -1,3 +1,0 @@
-{"file": ".trellis/spec/backend/index.md", "reason": "Backend review entry point."}
-{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "Quality checks and regression-test expectations."}
-{"file": ".trellis/tasks/06-30-unify-cloudflare-session/prd.md", "reason": "Task acceptance criteria for verification."}

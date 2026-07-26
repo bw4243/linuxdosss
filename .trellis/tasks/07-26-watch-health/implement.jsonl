@@ -1,0 +1,5 @@
+{"file": ".trellis/tasks/07-26-watch-health/prd.md", "reason": "需求 R1-R3、确认事实(通知链路调研结论)与验收标准 A1-A5"}
+{"file": ".trellis/tasks/07-26-watch-health/design.md", "reason": "技术设计:停摆判定/限流投递/无锁 health/告警接线与取舍"}
+{"file": ".trellis/tasks/07-26-watch-health/implement.md", "reason": "按序执行清单、验证命令与部署步骤"}
+{"file": ".trellis/spec/backend/error-handling.md", "reason": "上一任务沉淀的 browser worker 自愈契约(R2 改动不得破坏计数口径)"}
+{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "后端质量规范"}

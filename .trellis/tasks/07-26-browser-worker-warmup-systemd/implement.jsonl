@@ -1,4 +1,0 @@
-{"file": ".trellis/tasks/07-26-browser-worker-warmup-systemd/prd.md", "reason": "需求、确认事实(故障链证据)与验收标准"}
-{"file": ".trellis/tasks/07-26-browser-worker-warmup-systemd/design.md", "reason": "R1/R2/R3 技术设计:死 context 判定、失败计数口径、退出机制与取舍"}
-{"file": ".trellis/tasks/07-26-browser-worker-warmup-systemd/implement.md", "reason": "按序执行清单、验证命令与部署步骤"}
-{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "后端质量规范(唯一已填写的 spec 文件)"}

@@ -1,6 +1,0 @@
-{"file": ".trellis/spec/frontend/index.md", "reason": "Frontend implementation guidance for route/page/type changes"}
-{"file": ".trellis/spec/guides/index.md", "reason": "Cross-layer scope guidance for keeping backend shared and pages independent"}
-{"file": "docs/superpowers/plans/2026-06-09-web-monitor-current-state-next-backlog.md", "reason": "Approved backlog task and exact TDD steps for the page split"}
-{"file": "docs/superpowers/specs/2026-06-09-web-monitor-long-term-optimization-design.md", "reason": "Long-term Web Monitor scope and auto-claim safety boundary"}
-{"file": "docs/superpowers/reports/2026-06-09-web-monitor-observation-and-optimization.md", "reason": "Evidence baseline for completed Web Monitor follow-up tasks"}
-{"file": "docs/cdkey_claim_protocol.md", "reason": "CDKey auto-claim gate and no-go safety context"}

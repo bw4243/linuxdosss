@@ -1,6 +1,0 @@
-{"file": ".trellis/spec/frontend/index.md", "reason": "Frontend review criteria for KeywordMonitorPage changes"}
-{"file": ".trellis/spec/frontend/api-client.md", "reason": "API client review criteria for feedback POST calls"}
-{"file": ".trellis/spec/guides/index.md", "reason": "Cross-layer review criteria and scope control"}
-{"file": "docs/superpowers/plans/2026-06-09-web-monitor-current-state-next-backlog.md", "reason": "Task 2 acceptance criteria and verification baseline"}
-{"file": "docs/superpowers/specs/2026-06-09-web-monitor-long-term-optimization-design.md", "reason": "Web Monitor scope and safety review"}
-{"file": "docs/cdkey_claim_protocol.md", "reason": "CDKey no-go safety boundary review"}

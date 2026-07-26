@@ -1,8 +1,0 @@
-{"file": ".trellis/spec/backend/index.md", "reason": "Backend quality and persistence guidance for future Web Monitor implementation tasks"}
-{"file": ".trellis/spec/frontend/index.md", "reason": "Frontend quality guidance for future CDKey/keyword operator UI tasks"}
-{"file": ".trellis/spec/guides/index.md", "reason": "Cross-layer thinking guidance for ordered backlog design"}
-{"file": "docs/superpowers/specs/2026-06-09-web-monitor-long-term-optimization-design.md", "reason": "Approved long-term Web Monitor optimization design and scope boundaries"}
-{"file": "docs/superpowers/reports/2026-06-09-web-monitor-observation-and-optimization.md", "reason": "Current observation findings and six completed follow-up task results"}
-{"file": "docs/superpowers/plans/2026-06-09-web-monitor-next-tasks.md", "reason": "Completed six-task follow-up plan used as baseline for remaining backlog"}
-{"file": "docs/superpowers/plans/2026-06-09-web-monitor-cdkey-auto-claim-evidence-gate.md", "reason": "Auto-claim evidence-gate plan and no-go constraints"}
-{"file": "docs/cdkey_claim_protocol.md", "reason": "CDKey claim protocol, blocker codes, and safety boundary"}

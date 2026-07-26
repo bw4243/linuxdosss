@@ -1,3 +1,0 @@
-{"file": ".trellis/spec/backend/index.md", "reason": "Backend spec entry point for CLI/helper code"}
-{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "Testing and quality expectations for backend changes"}
-{"file": ".trellis/spec/backend/error-handling.md", "reason": "Error handling conventions for CLI refusal and HTTP failures"}

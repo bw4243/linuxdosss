@@ -1,8 +1,0 @@
-{"file": ".trellis/spec/backend/index.md", "reason": "Backend quality checks for future implementation reviews"}
-{"file": ".trellis/spec/frontend/index.md", "reason": "Frontend quality checks for future UI implementation reviews"}
-{"file": ".trellis/spec/guides/index.md", "reason": "Cross-layer review criteria for backlog coherence"}
-{"file": "docs/superpowers/specs/2026-06-09-web-monitor-long-term-optimization-design.md", "reason": "Review scope boundaries and acceptance criteria"}
-{"file": "docs/superpowers/reports/2026-06-09-web-monitor-observation-and-optimization.md", "reason": "Evidence baseline and completed follow-up work"}
-{"file": "docs/superpowers/plans/2026-06-09-web-monitor-next-tasks.md", "reason": "Completed task baseline for gap review"}
-{"file": "docs/superpowers/plans/2026-06-09-web-monitor-cdkey-auto-claim-evidence-gate.md", "reason": "No-go gate and safety verification baseline"}
-{"file": "docs/cdkey_claim_protocol.md", "reason": "Protocol blocker and risk gate review criteria"}

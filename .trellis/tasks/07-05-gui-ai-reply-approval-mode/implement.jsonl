@@ -1,5 +1,0 @@
-{"file": "docs/superpowers/specs/2026-07-05-gui-ai-reply-approval-mode-design.md", "reason": "Approved design for GUI AI reply review mode, draft queue fields, storage facade contracts, and tests."}
-{"file": ".trellis/spec/backend/index.md", "reason": "Backend entry point for storage, migration, error handling, logging, and quality guidance."}
-{"file": ".trellis/spec/backend/database-guidelines.md", "reason": "Database/migration guidance for posts table and AI reply draft metadata changes."}
-{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "Project quality and testing guidance relevant to backend storage and cross-layer runtime behavior."}
-{"file": ".trellis/spec/guides/cross-layer-thinking-guide.md", "reason": "Feature spans GUI runtime, storage facade, database schema, and draft display; use cross-layer data-flow checklist."}

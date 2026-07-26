@@ -1,3 +1,0 @@
-{"file": ".trellis/tasks/07-26-browser-worker-warmup-systemd/prd.md", "reason": "对照验收标准 A1-A5 检查"}
-{"file": ".trellis/tasks/07-26-browser-worker-warmup-systemd/design.md", "reason": "检查实现是否偏离设计(计数口径、判定收窄、协议兼容)"}
-{"file": ".trellis/spec/backend/quality-guidelines.md", "reason": "后端质量规范符合性检查"}
