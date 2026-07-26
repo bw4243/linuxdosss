@@ -16,6 +16,30 @@ logger = logging.getLogger(__name__)
 _FORUM_AUTH_COOKIE_NAMES = frozenset({"_t", "_forum_session"})
 _CF_COOKIE_NAMES = frozenset({"cf_clearance"})
 
+# Narrow dead-browser markers. Ordinary network errors (e.g. socket hang up on
+# a fetch) are classified as FetchFailure at the fetch layer and must NOT
+# trigger a context relaunch.
+_DEAD_CONTEXT_MESSAGE_MARKERS = (
+    "target page, context or browser has been closed",
+    "connection closed",
+    "browser has been closed",
+)
+
+
+def _is_context_dead_error(exc: BaseException) -> bool:
+    """True when an exception indicates the browser context/connection died.
+
+    Matches by type name and message instead of importing playwright internals
+    because the cloakbrowser wrapper may re-export different error classes.
+    """
+
+    if isinstance(exc, BrowserSession.FetchFailure):
+        return False
+    if "TargetClosedError" in type(exc).__name__:
+        return True
+    message = str(exc).lower()
+    return any(marker in message for marker in _DEAD_CONTEXT_MESSAGE_MARKERS)
+
 
 def _linuxdo_cookie_names(cookies: Iterable[Any]) -> set[str]:
     names: set[str] = set()
@@ -184,9 +208,53 @@ class PersistentBrowserSession:
             logger.info("CloakBrowser persistent context launched (profile=%s)", self._profile_path)
             return self._context
 
+    async def _reset_context(self) -> None:
+        """Drop a dead browser context so the next request relaunches it.
+
+        Best-effort closes the warmup page and the context, then clears all
+        cached handles. Runs under ``self._lock`` so it cannot race with
+        ``_ensure_context``. Callers must not hold the lock when calling.
+        """
+
+        async with self._lock:
+            page, context = self._warmup_page, self._context
+            self._warmup_page = None
+            self._context = None
+            self._warmed_up = False
+            if page is not None:
+                try:
+                    await page.close()
+                except Exception:
+                    pass
+            if context is not None:
+                try:
+                    await context.close()
+                except Exception:
+                    pass
+        logger.warning(
+            "Browser context reset after dead-context error; "
+            "will relaunch on next request"
+        )
+
+    async def _reset_if_dead(self, exc: BaseException) -> bool:
+        """Reset cached context when *exc* indicates the browser died."""
+
+        if not _is_context_dead_error(exc):
+            return False
+        logger.warning(
+            "Detected dead browser context (%s); resetting", type(exc).__name__
+        )
+        await self._reset_context()
+        return True
+
     async def _cookie_names(self) -> set[str]:
         context = await self._ensure_context()
-        return await BrowserSession(context).cookie_names()
+        try:
+            cookies = await context.cookies()
+        except Exception as exc:
+            await self._reset_if_dead(exc)
+            return set()
+        return _linuxdo_cookie_names(cookies)
 
     async def _public_json_ok(self) -> bool:
         """True when public latest.json is reachable with current browser cookies.
@@ -208,6 +276,7 @@ class PersistentBrowserSession:
             return False
         except Exception as exc:
             logger.debug("public json probe failed: %s", type(exc).__name__)
+            await self._reset_if_dead(exc)
             return False
         if not isinstance(data, dict):
             return False
@@ -229,6 +298,14 @@ class PersistentBrowserSession:
             # Re-validate occasionally cheap path: if already warmed, trust until fetch fails.
             return
         context = await self._ensure_context()
+        if self._warmup_page is not None:
+            try:
+                page_closed = bool(self._warmup_page.is_closed())
+            except Exception:
+                page_closed = True
+            if page_closed:
+                logger.info("Warmup: previous warmup page is closed; reopening")
+                self._warmup_page = None
         if self._warmup_page is None:
             self._warmup_page = await context.new_page()
 
@@ -238,6 +315,10 @@ class PersistentBrowserSession:
                 "https://linux.do/", wait_until="domcontentloaded", timeout=30000
             )
         except Exception as exc:
+            if await self._reset_if_dead(exc):
+                # Browser is gone; do not poll a dead page. The next request
+                # relaunches the context and retries warmup.
+                return
             logger.warning("Warmup: initial navigation error (non-fatal): %s", type(exc).__name__)
 
         await asyncio.sleep(5)
@@ -250,7 +331,9 @@ class PersistentBrowserSession:
         while True:
             try:
                 title = await self._warmup_page.title()
-            except Exception:
+            except Exception as exc:
+                if await self._reset_if_dead(exc):
+                    return
                 title = ""
 
             page_url = ""
@@ -273,7 +356,9 @@ class PersistentBrowserSession:
                     turnstile = await self._warmup_page.locator(
                         "iframe[src*='challenges.cloudflare.com']"
                     ).count()
-                except Exception:
+                except Exception as exc:
+                    if await self._reset_if_dead(exc):
+                        return
                     turnstile = 0
 
                 if turnstile == 0 and has_cf:
@@ -350,7 +435,15 @@ class PersistentBrowserSession:
         session = BrowserSession(context)
         # CF readiness only. Missing forum auth is classified on 401/403.
         await session.assert_session_ready(require_forum_auth=False)
-        return await session.fetch_json(url, page=self._warmup_page)
+        try:
+            return await session.fetch_json(url, page=self._warmup_page)
+        except BrowserSession.FetchFailure:
+            raise
+        except Exception as exc:
+            # Dead browser: reset so the next request relaunches, then fail
+            # this request along the original path (no in-request retry).
+            await self._reset_if_dead(exc)
+            raise
 
     async def export_cookies(self) -> dict[str, str]:
         """Return linux.do cookies as a flat name->value map for local sync.

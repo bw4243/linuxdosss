@@ -6,7 +6,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ## [Unreleased]
 
-(Next release pending items will be tracked here.)
+### Fixed
+- Browser worker now self-heals from a dead browser context: dead-context
+  errors (TargetClosedError / connection closed) reset the persistent context
+  so the next request relaunches the browser, instead of polling a dead
+  handle in the CF warmup loop forever
+- Browser worker exits with code 1 after N consecutive browser-type dispatch
+  failures (default 5, `WEB_ADMIN_BROWSER_WORKER_MAX_CONSECUTIVE_FAILURES`,
+  0 disables) so systemd `Restart=on-failure` can relaunch it; `health`
+  responses no longer mask the failure streak
+
+### Added
+- Browser worker `health` response reports `browser_ok` and
+  `consecutive_failures` for observability
 
 ## [v8.5.0] - 2026-05-01
 

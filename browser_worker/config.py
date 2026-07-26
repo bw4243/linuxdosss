@@ -72,12 +72,35 @@ def resolve_browser_worker_paths(
     )
 
 
+DEFAULT_MAX_CONSECUTIVE_FAILURES = 5
+
+
+def _resolve_max_consecutive_failures(environ: Mapping[str, str]) -> int:
+    """Parse the consecutive-failure exit threshold (0 disables the fallback).
+
+    Invalid values fall back to the default so a bad unit file cannot silently
+    disable the systemd restart safety net.
+    """
+
+    raw = _first_env(environ, "WEB_ADMIN_BROWSER_WORKER_MAX_CONSECUTIVE_FAILURES")
+    if raw is None:
+        return DEFAULT_MAX_CONSECUTIVE_FAILURES
+    try:
+        value = int(raw)
+    except ValueError:
+        return DEFAULT_MAX_CONSECUTIVE_FAILURES
+    if value < 0:
+        return DEFAULT_MAX_CONSECUTIVE_FAILURES
+    return value
+
+
 @dataclass(frozen=True)
 class BrowserWorkerConfig:
     socket_path: Path
     profile_path: Path
     request_timeout_ms: int = 15_000
     headless: bool = False
+    max_consecutive_failures: int = DEFAULT_MAX_CONSECUTIVE_FAILURES
 
     @classmethod
     def from_root(cls, root: Path) -> "BrowserWorkerConfig":
@@ -92,9 +115,11 @@ class BrowserWorkerConfig:
     ) -> "BrowserWorkerConfig":
         """Build a config using :func:`resolve_browser_worker_paths`."""
 
-        paths = resolve_browser_worker_paths(environ)
+        env = os.environ if environ is None else environ
+        paths = resolve_browser_worker_paths(env)
         return cls(
             socket_path=paths.socket_path,
             profile_path=paths.profile_path,
             headless=headless,
+            max_consecutive_failures=_resolve_max_consecutive_failures(env),
         )

@@ -16,9 +16,15 @@ async def run() -> None:
     )
     await service.start()
     try:
-        await asyncio.Event().wait()
+        # Blocks until the failure fallback fires. Normal stop remains a
+        # signal-driven process kill (systemd SIGTERM), which never reaches
+        # the SystemExit below.
+        await service.shutdown_event.wait()
     finally:
         await service.close()
+    # Reaching here means consecutive browser failures requested a restart:
+    # exit non-zero so systemd Restart=on-failure relaunches the worker.
+    raise SystemExit(1)
 
 
 def main() -> None:

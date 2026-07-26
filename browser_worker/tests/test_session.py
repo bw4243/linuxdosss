@@ -2,7 +2,15 @@ import pytest
 from unittest import mock
 
 from browser_worker.models import FailureCategory
-from browser_worker.session import BrowserSession, PersistentBrowserSession
+from browser_worker.session import (
+    BrowserSession,
+    PersistentBrowserSession,
+    _is_context_dead_error,
+)
+
+
+class TargetClosedError(Exception):
+    """Stand-in for playwright's TargetClosedError (matched by type name)."""
 
 
 class _Response:
@@ -244,3 +252,154 @@ async def test_ensure_cf_success_returns_names_only(tmp_path):
     assert result["has_auth"] is True
     # no cookie values in result
     assert all(not isinstance(v, dict) for v in result.values())
+
+
+def test_is_context_dead_error_matches_type_name_and_messages():
+    assert _is_context_dead_error(TargetClosedError("boom")) is True
+    assert _is_context_dead_error(
+        RuntimeError("Target page, context or browser has been closed")
+    ) is True
+    assert _is_context_dead_error(RuntimeError("Connection closed")) is True
+    assert _is_context_dead_error(RuntimeError("browser has been closed")) is True
+
+
+def test_is_context_dead_error_ignores_ordinary_errors():
+    assert _is_context_dead_error(ValueError("socket hang up")) is False
+    assert _is_context_dead_error(TimeoutError("navigation timeout")) is False
+    assert _is_context_dead_error(
+        BrowserSession.FetchFailure(FailureCategory.INTERNAL, "internal")
+    ) is False
+
+
+class _DeadRequest:
+    async def get(self, _path):
+        raise TargetClosedError("Target page, context or browser has been closed")
+
+
+@pytest.mark.asyncio
+async def test_fetch_json_dead_context_resets_then_relaunches(tmp_path):
+    """A1: dead context is reset; the next fetch_json relaunches and succeeds."""
+
+    dead_context = _Context(_Response(200), cookies=[_cookie("cf_clearance")])
+    dead_context.request = _DeadRequest()
+    dead_context.close = mock.AsyncMock(side_effect=TargetClosedError("already closed"))
+
+    good_context = _Context(_Response(200), cookies=[_cookie("cf_clearance")])
+    good_context.close = mock.AsyncMock()
+
+    session = PersistentBrowserSession(tmp_path / "profile")
+    with (
+        mock.patch(
+            "cloakbrowser.launch_persistent_context_async",
+            mock.AsyncMock(side_effect=[dead_context, good_context]),
+        ) as mock_launch,
+        mock.patch.object(session, "_warmup", mock.AsyncMock()),
+    ):
+        with pytest.raises(TargetClosedError):
+            await session.fetch_json("https://linux.do/latest.json")
+
+        # Dead context was dropped so a relaunch happens on the next request.
+        assert session._context is None
+        assert session._warmup_page is None
+        assert session._warmed_up is False
+
+        result = await session.fetch_json("https://linux.do/latest.json")
+
+    assert result == {"ok": True}
+    assert mock_launch.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_fetch_json_fetch_failure_does_not_reset_context(tmp_path):
+    context = _Context(_Response(403), cookies=[_cookie("cf_clearance"), _cookie("_t")])
+    context.close = mock.AsyncMock()
+    session = PersistentBrowserSession(tmp_path / "profile")
+    with (
+        mock.patch(
+            "cloakbrowser.launch_persistent_context_async",
+            mock.AsyncMock(return_value=context),
+        ),
+        mock.patch.object(session, "_warmup", mock.AsyncMock()),
+    ):
+        with pytest.raises(BrowserSession.FetchFailure):
+            await session.fetch_json("https://linux.do/latest.json")
+
+    assert session._context is context
+
+
+@pytest.mark.asyncio
+async def test_cookie_names_dead_context_resets(tmp_path):
+    context = _Context(_Response(200), cookies=[_cookie("cf_clearance")])
+    context.cookies = mock.AsyncMock(side_effect=TargetClosedError("closed"))
+    context.close = mock.AsyncMock()
+    session = PersistentBrowserSession(tmp_path / "profile")
+    with mock.patch(
+        "cloakbrowser.launch_persistent_context_async",
+        mock.AsyncMock(return_value=context),
+    ):
+        names = await session._cookie_names()
+
+    assert names == set()
+    assert session._context is None
+    assert session._warmed_up is False
+
+
+@pytest.mark.asyncio
+async def test_public_json_ok_dead_context_resets(tmp_path):
+    context = _Context(_Response(200), cookies=[_cookie("cf_clearance")])
+    context.request = _DeadRequest()
+    context.close = mock.AsyncMock()
+    session = PersistentBrowserSession(tmp_path / "profile")
+    with mock.patch(
+        "cloakbrowser.launch_persistent_context_async",
+        mock.AsyncMock(return_value=context),
+    ):
+        assert await session._public_json_ok() is False
+
+    assert session._context is None
+
+
+def _warmup_page_mock(*, closed: bool = False, goto_error: Exception | None = None):
+    page = mock.Mock()
+    page.is_closed = mock.Mock(return_value=closed)
+    page.goto = mock.AsyncMock(side_effect=goto_error)
+    page.close = mock.AsyncMock()
+    return page
+
+
+@pytest.mark.asyncio
+async def test_warmup_dead_goto_resets_context_without_polling(tmp_path):
+    dead_error = TargetClosedError("Target page, context or browser has been closed")
+    page = _warmup_page_mock(goto_error=dead_error)
+    context = _Context(_Response(200), cookies=[])
+    context.close = mock.AsyncMock()
+    context.new_page = mock.AsyncMock(return_value=page)
+    session = PersistentBrowserSession(tmp_path / "profile")
+    with mock.patch(
+        "cloakbrowser.launch_persistent_context_async",
+        mock.AsyncMock(return_value=context),
+    ):
+        await session._warmup()
+
+    assert session._context is None
+    assert session._warmup_page is None
+    assert session._warmed_up is False
+
+
+@pytest.mark.asyncio
+async def test_warmup_reopens_page_when_previous_page_is_closed(tmp_path):
+    dead_error = TargetClosedError("browser has been closed")
+    fresh_page = _warmup_page_mock(goto_error=dead_error)
+    context = _Context(_Response(200), cookies=[])
+    context.close = mock.AsyncMock()
+    context.new_page = mock.AsyncMock(return_value=fresh_page)
+    session = PersistentBrowserSession(tmp_path / "profile")
+    session._warmup_page = _warmup_page_mock(closed=True)
+    with mock.patch(
+        "cloakbrowser.launch_persistent_context_async",
+        mock.AsyncMock(return_value=context),
+    ):
+        await session._warmup()
+
+    # Closed page was replaced before navigation.
+    assert context.new_page.await_count == 1

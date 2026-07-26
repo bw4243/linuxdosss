@@ -25,6 +25,10 @@ class BrowserWorkerService:
         self._lock = asyncio.Lock()
         self._session_revision = uuid.uuid4().hex
         self._session = session or PersistentBrowserSession(config.profile_path, headless=config.headless)
+        self._consecutive_failures = 0
+        # Set when consecutive browser-type failures reach the configured
+        # threshold; main.run() exits non-zero so systemd restarts the worker.
+        self.shutdown_event = asyncio.Event()
 
     async def start(self) -> None:
         self._config.socket_path.parent.mkdir(parents=True, exist_ok=True)
@@ -52,7 +56,16 @@ class BrowserWorkerService:
     async def dispatch(self, request: WorkerRequest) -> WorkerResponse:
         async with self._lock:
             if request.method == "health":
-                return WorkerResponse(request.id, True, {"status": "ok", "session_revision": self._session_revision})
+                return WorkerResponse(
+                    request.id,
+                    True,
+                    {
+                        "status": "ok",
+                        "session_revision": self._session_revision,
+                        "browser_ok": bool(getattr(self._session, "_warmed_up", False)),
+                        "consecutive_failures": self._consecutive_failures,
+                    },
+                )
             if request.method == "fetch_json":
                 url = str(request.payload.get("url", ""))
                 if not url.startswith("https://linux.do/"):
@@ -180,13 +193,54 @@ class BrowserWorkerService:
                 error=WorkerError(FailureCategory.INVALID_REQUEST, f"unsupported worker method: {request.method}"),
             )
 
+    def _record_dispatch_outcome(
+        self, response: WorkerResponse, *, timed_out: bool, method: str | None = None
+    ) -> None:
+        """Track consecutive browser-type failures for the systemd exit fallback.
+
+        Counted: dispatch timeouts and INTERNAL failures (browser unusable even
+        after in-process recovery). Not counted: classified business states
+        (CHALLENGE_REQUIRED / AUTH_EXPIRED / RATE_LIMITED / INVALID_REQUEST /
+        UPSTREAM_UNAVAILABLE) which persist while a human resolves CF via VNC.
+
+        Only successes of browser-touching methods reset the counter. ``health``
+        never touches the browser and keeps succeeding while browser requests
+        fail (dispatch lock idle between them), so its ``ok`` responses neither
+        reset nor increment the streak -- otherwise periodic health probes from
+        web_admin would keep the R2 fallback from ever firing.
+        """
+
+        if response.ok:
+            if method != "health":
+                self._consecutive_failures = 0
+            return
+        category = response.error.category if response.error else None
+        if not timed_out and category is not FailureCategory.INTERNAL:
+            return
+        self._consecutive_failures += 1
+        limit = self._config.max_consecutive_failures
+        if limit <= 0 or self._consecutive_failures < limit or self.shutdown_event.is_set():
+            return
+        detail = response.error.detail if response.error else "unknown error"
+        logger.error(
+            "browser worker hit %d consecutive browser failures (last: %s); "
+            "requesting process exit so systemd restarts the worker",
+            self._consecutive_failures,
+            detail,
+        )
+        self.shutdown_event.set()
+
     async def _handle_connection(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         request_id = "unknown"
+        method: str | None = None
+        timed_out = False
         try:
             request = WorkerRequest.from_dict(decode_message(await reader.readline()))
             request_id = request.id
+            method = request.method
             response = await asyncio.wait_for(self.dispatch(request), request.deadline_ms / 1000)
         except asyncio.TimeoutError:
+            timed_out = True
             logger.exception("browser worker request timed out")
             response = WorkerResponse(
                 request_id,
@@ -210,6 +264,7 @@ class BrowserWorkerService:
                     f"browser worker internal error: {type(exc).__name__}",
                 ),
             )
+        self._record_dispatch_outcome(response, timed_out=timed_out, method=method)
         if response.ok:
             payload = {"id": response.id, "ok": True, "result": dict(response.result or {})}
         else:

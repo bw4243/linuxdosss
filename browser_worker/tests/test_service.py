@@ -1,9 +1,13 @@
+import asyncio
+
 import pytest
 from unittest.mock import AsyncMock
 
 from browser_worker.config import BrowserWorkerConfig
-from browser_worker.models import WorkerRequest
+from browser_worker.models import FailureCategory, WorkerRequest
+from browser_worker.protocol import decode_message, encode_message
 from browser_worker.service import BrowserWorkerService
+from browser_worker.session import BrowserSession
 
 
 @pytest.mark.asyncio
@@ -111,3 +115,225 @@ async def test_service_fetch_topic_returns_normalized_content(tmp_path):
     assert response.result["topic_id"] == 42
     assert response.result["content"] == "Main body"
     assert response.result["replies"][0]["username"] == "reply"
+
+
+# --- R2/R3: consecutive-failure fallback and health observability -----------
+
+
+class _CrashSession(_Session):
+    """Raises an unclassified error so the worker responds INTERNAL."""
+
+    async def fetch_json(self, url):
+        raise RuntimeError("browser gone")
+
+
+class _ChallengeSession(_Session):
+    async def fetch_json(self, url):
+        raise BrowserSession.FetchFailure(
+            FailureCategory.CHALLENGE_REQUIRED, "browser session requires verification"
+        )
+
+
+class _SlowSession(_Session):
+    async def fetch_json(self, url):
+        await asyncio.sleep(5)
+        return {"ok": True}
+
+
+class _ScriptedSession(_Session):
+    """Serves each request according to a script of "fail" / "ok" steps."""
+
+    def __init__(self, script) -> None:
+        self._script = list(script)
+
+    async def fetch_json(self, url):
+        step = self._script.pop(0) if self._script else "ok"
+        if step == "fail":
+            raise RuntimeError("browser gone")
+        return {"topic_list": {"topics": []}}
+
+
+async def _health_counter(service: BrowserWorkerService) -> int:
+    """Read the failure counter via the public health response.
+
+    health responses never touch the counter (neither reset nor increment),
+    so probing is side-effect free whether it goes through the socket or,
+    as here, through direct dispatch.
+    """
+
+    response = await service.dispatch(
+        WorkerRequest(id="req-health-probe", method="health", deadline_ms=100)
+    )
+    assert response.ok is True
+    return response.result["consecutive_failures"]
+
+
+def _config(tmp_path, limit: int) -> BrowserWorkerConfig:
+    return BrowserWorkerConfig(
+        socket_path=tmp_path / "browser_worker.sock",
+        profile_path=tmp_path / "browser_profile",
+        max_consecutive_failures=limit,
+    )
+
+
+def _fetch_request(request_id: str, *, deadline_ms: int = 1_000) -> WorkerRequest:
+    return WorkerRequest(
+        id=request_id,
+        method="fetch_json",
+        deadline_ms=deadline_ms,
+        payload={"url": "https://linux.do/latest.json"},
+    )
+
+
+async def _roundtrip(socket_path, request: WorkerRequest) -> dict:
+    reader, writer = await asyncio.open_unix_connection(str(socket_path))
+    try:
+        writer.write(encode_message(request.to_dict()))
+        await writer.drain()
+        return decode_message(await reader.readline())
+    finally:
+        writer.close()
+        await writer.wait_closed()
+
+
+@pytest.mark.asyncio
+async def test_consecutive_internal_failures_set_shutdown_event(tmp_path):
+    socket_path = tmp_path / "browser_worker.sock"
+    service = BrowserWorkerService(_config(tmp_path, limit=2), session=_CrashSession())
+    await service.start()
+    try:
+        first = await _roundtrip(socket_path, _fetch_request("req-f1"))
+        assert first["ok"] is False
+        assert first["error"]["category"] == "internal"
+        assert service.shutdown_event.is_set() is False
+
+        second = await _roundtrip(socket_path, _fetch_request("req-f2"))
+        assert second["ok"] is False
+        # Threshold reached: the current request is still answered normally.
+        assert service.shutdown_event.is_set() is True
+    finally:
+        await service.close()
+
+
+@pytest.mark.asyncio
+async def test_success_resets_consecutive_failure_counter(tmp_path):
+    socket_path = tmp_path / "browser_worker.sock"
+    service = BrowserWorkerService(
+        _config(tmp_path, limit=2),
+        session=_ScriptedSession(["fail", "ok", "fail"]),
+    )
+    await service.start()
+    try:
+        failed = await _roundtrip(socket_path, _fetch_request("req-r1"))
+        assert failed["ok"] is False
+        assert await _health_counter(service) == 1
+
+        ok = await _roundtrip(socket_path, _fetch_request("req-r2"))
+        assert ok["ok"] is True
+        assert await _health_counter(service) == 0
+
+        # After the reset, one later failure stays below the limit of 2.
+        again = await _roundtrip(socket_path, _fetch_request("req-r3"))
+        assert again["ok"] is False
+        assert await _health_counter(service) == 1
+        assert service.shutdown_event.is_set() is False
+    finally:
+        await service.close()
+
+
+@pytest.mark.asyncio
+async def test_health_success_does_not_reset_failure_counter(tmp_path):
+    """Interleaved health probes (which keep succeeding while the browser is
+    dead) must not clear the failure streak, or periodic web_admin health
+    checks would keep the systemd exit fallback from ever firing."""
+
+    socket_path = tmp_path / "browser_worker.sock"
+    service = BrowserWorkerService(_config(tmp_path, limit=3), session=_CrashSession())
+    await service.start()
+    try:
+        for index in range(3):
+            failed = await _roundtrip(socket_path, _fetch_request(f"req-hf{index}"))
+            assert failed["ok"] is False
+            # Health goes through the socket so connection-level bookkeeping
+            # runs for it -- it must neither reset nor increment the counter.
+            health = await _roundtrip(
+                socket_path,
+                WorkerRequest(id=f"req-hh{index}", method="health", deadline_ms=1_000),
+            )
+            assert health["ok"] is True
+            assert health["result"]["consecutive_failures"] == index + 1
+        assert service.shutdown_event.is_set() is True
+    finally:
+        await service.close()
+
+
+@pytest.mark.asyncio
+async def test_classified_challenge_failures_do_not_count(tmp_path):
+    socket_path = tmp_path / "browser_worker.sock"
+    service = BrowserWorkerService(_config(tmp_path, limit=2), session=_ChallengeSession())
+    await service.start()
+    try:
+        for index in range(4):
+            response = await _roundtrip(socket_path, _fetch_request(f"req-c{index}"))
+            assert response["ok"] is False
+            assert response["error"]["category"] == "challenge_required"
+        assert await _health_counter(service) == 0
+        assert service.shutdown_event.is_set() is False
+    finally:
+        await service.close()
+
+
+@pytest.mark.asyncio
+async def test_dispatch_timeouts_count_toward_shutdown(tmp_path):
+    socket_path = tmp_path / "browser_worker.sock"
+    service = BrowserWorkerService(_config(tmp_path, limit=2), session=_SlowSession())
+    await service.start()
+    try:
+        for request_id in ("req-t1", "req-t2"):
+            response = await _roundtrip(socket_path, _fetch_request(request_id, deadline_ms=50))
+            assert response["ok"] is False
+            assert response["error"]["category"] == "worker_unavailable"
+        assert service.shutdown_event.is_set() is True
+    finally:
+        await service.close()
+
+
+@pytest.mark.asyncio
+async def test_zero_threshold_disables_shutdown_fallback(tmp_path):
+    socket_path = tmp_path / "browser_worker.sock"
+    service = BrowserWorkerService(_config(tmp_path, limit=0), session=_CrashSession())
+    await service.start()
+    try:
+        for index in range(6):
+            response = await _roundtrip(socket_path, _fetch_request(f"req-z{index}"))
+            assert response["ok"] is False
+        assert await _health_counter(service) == 6
+        assert service.shutdown_event.is_set() is False
+    finally:
+        await service.close()
+
+
+@pytest.mark.asyncio
+async def test_health_reports_browser_state_fields(tmp_path):
+    class _WarmedSession(_Session):
+        _warmed_up = True
+
+    service = BrowserWorkerService(_config(tmp_path, limit=5), session=_WarmedSession())
+
+    response = await service.dispatch(WorkerRequest(id="req-h1", method="health", deadline_ms=100))
+
+    assert response.ok is True
+    assert response.result["status"] == "ok"
+    assert response.result["browser_ok"] is True
+    assert response.result["consecutive_failures"] == 0
+
+
+@pytest.mark.asyncio
+async def test_health_browser_ok_defaults_false_without_warmup_state(tmp_path):
+    service = BrowserWorkerService(_config(tmp_path, limit=5), session=_Session())
+
+    response = await service.dispatch(WorkerRequest(id="req-h2", method="health", deadline_ms=100))
+
+    assert response.ok is True
+    assert response.result["browser_ok"] is False
+    assert response.result["consecutive_failures"] == 0
