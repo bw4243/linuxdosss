@@ -54,18 +54,23 @@ class BrowserWorkerService:
                 self._config.socket_path.unlink(missing_ok=True)
 
     async def dispatch(self, request: WorkerRequest) -> WorkerResponse:
+        if request.method == "health":
+            # health never touches the browser: everything below is an
+            # event-loop-local in-memory field, so it must NOT wait on the
+            # global dispatch lock. Otherwise a long warmup/fetch holding
+            # the lock (up to hundreds of seconds) makes every health probe
+            # time out exactly when observability matters most.
+            return WorkerResponse(
+                request.id,
+                True,
+                {
+                    "status": "ok",
+                    "session_revision": self._session_revision,
+                    "browser_ok": bool(getattr(self._session, "_warmed_up", False)),
+                    "consecutive_failures": self._consecutive_failures,
+                },
+            )
         async with self._lock:
-            if request.method == "health":
-                return WorkerResponse(
-                    request.id,
-                    True,
-                    {
-                        "status": "ok",
-                        "session_revision": self._session_revision,
-                        "browser_ok": bool(getattr(self._session, "_warmed_up", False)),
-                        "consecutive_failures": self._consecutive_failures,
-                    },
-                )
             if request.method == "fetch_json":
                 url = str(request.payload.get("url", ""))
                 if not url.startswith("https://linux.do/"):
@@ -207,7 +212,10 @@ class BrowserWorkerService:
         never touches the browser and keeps succeeding while browser requests
         fail (dispatch lock idle between them), so its ``ok`` responses neither
         reset nor increment the streak -- otherwise periodic health probes from
-        web_admin would keep the R2 fallback from ever firing.
+        web_admin would keep the R2 fallback from ever firing. ``health`` is
+        also served without the dispatch lock, so it can no longer time out;
+        the method exclusion below stays as defense to keep that contract
+        explicit.
         """
 
         if response.ok:

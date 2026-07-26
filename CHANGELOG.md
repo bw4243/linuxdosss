@@ -6,6 +6,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ## [Unreleased]
 
+### Added
+- Watch stall alerting: web_admin lifespan task checks every 5 minutes for
+  the newest error-free `watch_runs` row; if older than
+  `WATCH_STALL_ALERT_MINUTES` (settings-registered, default 60, 0 disables)
+  a throttled system alert goes to in-app messages **and** configured
+  external notifier channels, with a recovery notice when scans resume
+- Session guard `alert_worker` / `alert_auth` degradations now emit system
+  alerts (previously logger-only), same external fan-out
+
+### Changed
+- Browser worker `health` no longer takes the dispatch lock — probes answer
+  instantly even while warmup holds the lock waiting for a human
+
 ### Fixed
 - Browser worker now self-heals from a dead browser context: dead-context
   errors (TargetClosedError / connection closed) reset the persistent context

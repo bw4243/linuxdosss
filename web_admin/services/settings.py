@@ -98,6 +98,11 @@ def _build_registry() -> Dict[str, SettingDescriptor]:
         SettingDescriptor("WATCH_BATCH_PUSH_INTERVAL_MINUTES", "int",
                           "WATCH_BATCH_PUSH_INTERVAL_MINUTES", 30,
                           "Batch push cadence (minutes)."),
+        SettingDescriptor("WATCH_STALL_ALERT_MINUTES", "int",
+                          "WATCH_STALL_ALERT_MINUTES", 60,
+                          "Alert when the newest successful watch scan is older "
+                          "than this many minutes (0 = disable stall alerting). "
+                          "Hot-reloaded on every check round."),
         # --- Fetch ceilings ---------------------------------------------------
         SettingDescriptor("WATCH_MAX_REPLIES_PER_TOPIC", "int",
                           "WATCH_MAX_REPLIES_PER_TOPIC", 50,

@@ -15,6 +15,11 @@ class SystemAlertEvent:
     category: Optional[str]
     detail: str
     consecutive_failures: int = 0
+    notify_external: bool = False
+    """When True the deliver hook should also fan out to configured
+    external notify channels (webhook / wecom / email / ...). Reserved
+    for stall- and session-level alerts; per-source failures stay
+    in-app only so external channels are not turned into a log stream."""
 
     @property
     def dedup_key(self) -> str:

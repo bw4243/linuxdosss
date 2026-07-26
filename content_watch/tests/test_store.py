@@ -480,6 +480,42 @@ class TestStoreRuns(_StoreCase):
         per_source = self.store.list_recent_runs(source_key="latest")
         self.assertTrue(all(r.source_key == "latest" for r in per_source))
 
+    def test_latest_ok_watch_run_at_empty_table_returns_none(self) -> None:
+        self.assertIsNone(self.store.latest_ok_watch_run_at())
+
+    def test_latest_ok_watch_run_at_skips_error_runs(self) -> None:
+        self.store.record_run(
+            WatchRun(
+                run_at=_utc(2026, 7, 26, 10, 0),
+                source_key="latest",
+                collector="api",
+            )
+        )
+        self.store.record_run(
+            WatchRun(
+                run_at=_utc(2026, 7, 26, 11, 0),
+                source_key="latest",
+                collector="api",
+                error="boom",
+            )
+        )
+
+        self.assertEqual(
+            self.store.latest_ok_watch_run_at(), _utc(2026, 7, 26, 10, 0)
+        )
+
+    def test_latest_ok_watch_run_at_all_errors_returns_none(self) -> None:
+        self.store.record_run(
+            WatchRun(
+                run_at=_utc(2026, 7, 26, 10, 0),
+                source_key="latest",
+                collector="api",
+                error="boom",
+            )
+        )
+
+        self.assertIsNone(self.store.latest_ok_watch_run_at())
+
 
 class TestStoreItems(_StoreCase):
     def test_upsert_inserts(self) -> None:

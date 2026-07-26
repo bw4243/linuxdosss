@@ -1045,6 +1045,28 @@ class WatchStore:
             )
         return int(cursor.lastrowid)
 
+    def latest_ok_watch_run_at(self) -> Optional[datetime]:
+        """Return ``run_at`` of the most recent error-free run, if any.
+
+        Read-only feed for the Web Admin stall alert (07-26): a stall is
+        "the newest successful scan is older than the alert threshold".
+        Returns ``None`` when no successful run has ever been recorded so
+        cold starts do not raise false alarms.
+        """
+        with self._lock:
+            row = self._conn.execute(
+                """
+                SELECT run_at
+                  FROM watch_runs
+                 WHERE error IS NULL OR error = ''
+              ORDER BY run_at DESC
+                 LIMIT 1
+                """
+            ).fetchone()
+        if row is None:
+            return None
+        return _parse_iso_required(row["run_at"])
+
     def list_recent_runs(
         self,
         *,

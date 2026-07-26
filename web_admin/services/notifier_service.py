@@ -168,6 +168,54 @@ class NotifierService:
             )
         raise ValueError(f"unknown channel: {name!r}")
 
+    # ----- system alerts ----------------------------------------------
+
+    def send_system_alert(
+        self,
+        *,
+        title: str,
+        body: str,
+        channels: Optional[List[Any]] = None,
+    ) -> NotifyResult:
+        """Send a system-level alert through configured external channels.
+
+        Used by the watch stall / session guard alert path (events with
+        ``notify_external=True``). Channels are rebuilt from the current
+        settings snapshot on every call so credential updates apply
+        without restart; unavailable channels are skipped. Failures are
+        reflected in the returned :class:`NotifyResult` and recorded in
+        the push log — this method never raises for delivery errors.
+
+        ``channels`` exists so tests can inject fakes and never send
+        real notifications.
+        """
+        if channels is None:
+            from content_watch.notifier import build_channels_from_settings
+
+            from .runtime_settings import build_runtime_settings
+
+            publisher = build_runtime_settings(self._settings).publisher
+            channels = build_channels_from_settings(publisher)
+        available = [c for c in channels if c.is_available()]
+        if not available:
+            logger.debug(
+                "system alert %r: no external channels configured; in-app only",
+                title,
+            )
+            return NotifyResult()
+        payload = NotifyPayload(title=title, body=body)
+        notifier = Notifier(available, max_attempts=1, base_backoff_seconds=0.0)
+        result = notifier.notify(payload)
+        for outcome in result.outcomes:
+            self._push_log.record(
+                channel=outcome.name,
+                status="delivered" if outcome.delivered else "failed",
+                attempts=outcome.attempts,
+                error=outcome.error,
+                payload_title=title,
+            )
+        return result
+
     # ----- test push --------------------------------------------------
 
     def test_push(

@@ -32,6 +32,59 @@ from ai_comment_core.config import cfg
 logger = logging.getLogger(__name__)
 
 
+def _emit_session_alert(runtime: dict, action: Any) -> None:
+    """Route session guard outcomes through the system alert dispatcher (R3).
+
+    ``alert_worker`` / ``alert_auth`` used to be logger.warning-only, so a
+    dead worker or expired auth was invisible to users. Events reuse the
+    runtime's existing :class:`SystemAlertDispatcher` (site_health threshold
+    + cooldown) and are marked ``notify_external`` so they also reach the
+    configured external channels. A per-category streak counter feeds the
+    dispatcher threshold; a healthy probe (category ``ok``) resets streaks
+    and lets the dispatcher emit its recovery events.
+    """
+    dispatcher = runtime.get("system_alert_dispatcher")
+    if dispatcher is None:
+        return
+    from .system_alerts import SystemAlertEvent
+
+    kind = str(getattr(action, "kind", "") or "")
+    category = str(getattr(action, "category", "") or "unknown")
+    detail = str(getattr(action, "detail", "") or "")
+    streaks: dict = runtime.get("_session_alert_streaks") or {}
+    if kind in ("alert_worker", "alert_auth"):
+        streak = int(streaks.get(category, 0)) + 1
+        runtime["_session_alert_streaks"] = {category: streak}
+        dispatcher.maybe_alert(
+            SystemAlertEvent(
+                component="session",
+                key=category,
+                status="degraded",
+                category=category,
+                detail=detail,
+                consecutive_failures=streak,
+                notify_external=True,
+            )
+        )
+        return
+    if streaks:
+        runtime["_session_alert_streaks"] = {}
+    if category != "ok":
+        return
+    for key in ("worker_unavailable", "auth_expired"):
+        dispatcher.maybe_alert(
+            SystemAlertEvent(
+                component="session",
+                key=key,
+                status="ok",
+                category="ok",
+                detail="session healthy",
+                consecutive_failures=0,
+                notify_external=True,
+            )
+        )
+
+
 class WatchRuntimeError(RuntimeError):
     """Raised when the runtime fails to initialize.
 
@@ -343,6 +396,10 @@ class WatchRuntimeAssembly:
                     "last_recovery_result": getattr(recovery_state, "last_result", "") or "",
                     "last_recovery_error": getattr(recovery_state, "last_error", "") or "",
                 }
+                try:
+                    _emit_session_alert(runtime, action)
+                except Exception:  # noqa: BLE001 - alerting must not break the probe
+                    logger.debug("session guard: alert emission failed", exc_info=True)
                 if action.kind == "alert_auth":
                     logger.warning(
                         "session guard: forum auth not ready (%s): %s",

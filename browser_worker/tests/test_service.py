@@ -314,6 +314,38 @@ async def test_zero_threshold_disables_shutdown_fallback(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_health_returns_immediately_while_dispatch_lock_is_held(tmp_path):
+    """R2 (07-26): health is served without the global dispatch lock.
+
+    While a slow browser request (stand-in for a long warmup/fetch) holds
+    the lock, a health probe must return immediately with the state fields
+    instead of timing out — before this change, a 600s warmup made every
+    health probe report worker_unavailable exactly when it mattered.
+    """
+
+    service = BrowserWorkerService(_config(tmp_path, limit=5), session=_SlowSession())
+    slow = asyncio.create_task(
+        service.dispatch(_fetch_request("req-slow", deadline_ms=10_000))
+    )
+    # Let the slow fetch enter dispatch and acquire the lock.
+    await asyncio.sleep(0.05)
+
+    response = await asyncio.wait_for(
+        service.dispatch(WorkerRequest(id="req-lockfree", method="health", deadline_ms=100)),
+        timeout=0.5,
+    )
+
+    assert response.ok is True
+    assert response.result["status"] == "ok"
+    assert response.result["browser_ok"] is False
+    assert response.result["consecutive_failures"] == 0
+
+    slow.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await slow
+
+
+@pytest.mark.asyncio
 async def test_health_reports_browser_state_fields(tmp_path):
     class _WarmedSession(_Session):
         _warmed_up = True

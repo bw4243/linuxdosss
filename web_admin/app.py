@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
-from contextlib import asynccontextmanager
+import asyncio
+import logging
+import threading
+from contextlib import asynccontextmanager, suppress
 from dataclasses import replace
 from pathlib import Path
 
@@ -34,6 +37,13 @@ from .services.notifier_service import NotifierService
 from .services.push_log import PushLog
 from .services.runtime_settings import build_runtime_settings
 from .services.settings import SettingsService
+
+logger = logging.getLogger(__name__)
+
+# Cadence of the watch stall check task (R1, 07-26 incident follow-up).
+# The alert threshold itself is the hot-reloadable WATCH_STALL_ALERT_MINUTES
+# setting; this constant only controls how often it is evaluated.
+_STALL_CHECK_INTERVAL_SECONDS = 300
 
 
 class InAppNotifyChannel:
@@ -79,7 +89,8 @@ def create_app(config: WebAdminConfig | None = None) -> FastAPI:
         # updated without process restart.
         push_log = PushLog(db_path=config.db_path)
         app.state.push_log = push_log
-        app.state.notifier_service = NotifierService(settings_service, push_log)
+        notifier_service = NotifierService(settings_service, push_log)
+        app.state.notifier_service = notifier_service
         # Audit log surface — middleware enqueues here for every
         # non-readonly request to /admin/* or /watch/*.
         app.state.audit_log = audit_log
@@ -106,7 +117,10 @@ def create_app(config: WebAdminConfig | None = None) -> FastAPI:
                 push_log, messages_service, sse_broadcaster, **kw
             ),
             system_alert_hook=lambda event: _system_alert_message(
-                messages_service, sse_broadcaster, event
+                messages_service,
+                sse_broadcaster,
+                event,
+                notifier_service=notifier_service,
             ),
             extra_notify_channels_factory=lambda: [InAppNotifyChannel()],
             audit_hook=lambda **kw: audit_log.record(
@@ -130,9 +144,33 @@ def create_app(config: WebAdminConfig | None = None) -> FastAPI:
                 assembly=assembly,
             )
         )
+        # Watch stall alerting (R1): an independent lifespan task so the
+        # check keeps running even when the watch service itself is the
+        # thing that stopped. Startup must never fail because of it.
+        stall_task = None
+        try:
+            stall_task = asyncio.create_task(
+                _watch_stall_check_loop(
+                    settings_service=settings_service,
+                    assembly=assembly,
+                    deliver=lambda event: _system_alert_message(
+                        messages_service,
+                        sse_broadcaster,
+                        event,
+                        notifier_service=notifier_service,
+                    ),
+                ),
+                name="watch-stall-check",
+            )
+        except Exception:  # noqa: BLE001 - alerting must not break startup
+            logger.warning("watch stall check task failed to start", exc_info=True)
         try:
             yield
         finally:
+            if stall_task is not None:
+                stall_task.cancel()
+                with suppress(asyncio.CancelledError, Exception):
+                    await stall_task
             audit_log.shutdown()
             assembly.close()
 
@@ -187,6 +225,7 @@ def _system_alert_message(
     messages_service: "InAppMessageService",
     sse_broadcaster: "SSEBroadcaster",
     event,
+    notifier_service: "NotifierService | None" = None,
 ) -> None:
     created = messages_service.create_broadcast_messages(
         title=event.title,
@@ -196,6 +235,77 @@ def _system_alert_message(
     )
     for username, data in created.items():
         sse_broadcaster.publish(username, data)
+    # Stall/session-level events additionally fan out to configured external
+    # channels. Delivery runs on a daemon thread so the caller (event loop or
+    # watch tick) is never blocked; failures are logged and never affect the
+    # in-app delivery above.
+    if notifier_service is None or not getattr(event, "notify_external", False):
+        return
+
+    def _send_external() -> None:
+        try:
+            notifier_service.send_system_alert(title=event.title, body=event.body)
+        except Exception:  # noqa: BLE001 - external notify is best-effort
+            logger.warning(
+                "system alert external notify failed (title=%r)",
+                event.title,
+                exc_info=True,
+            )
+
+    threading.Thread(
+        target=_send_external, name="system-alert-external", daemon=True
+    ).start()
+
+
+async def _watch_stall_check_loop(
+    *,
+    settings_service: SettingsService,
+    assembly: WatchRuntimeAssembly,
+    deliver,
+) -> None:
+    """Periodically evaluate watch freshness and raise stall alerts (R1).
+
+    Runs for the whole app lifetime; every round re-reads
+    ``WATCH_STALL_ALERT_MINUTES`` so threshold changes (including the
+    ``0`` = disable kill switch) apply without restart. The dispatcher
+    below owns dedup + cooldown; threshold=1 because the time-based
+    stall evaluation is already the threshold.
+    """
+    try:
+        from ai_comment_core.config import cfg
+        from watch_runtime.stall_watch import run_stall_check
+        from watch_runtime.system_alerts import SystemAlertDispatcher
+
+        dispatcher = SystemAlertDispatcher(
+            threshold=1,
+            cooldown_seconds=cfg.site_health_alert_cooldown_seconds,
+            deliver=deliver,
+        )
+    except Exception:  # noqa: BLE001 - a dead checker must be loud, not silent
+        # Without this guard a prologue failure would kill the task with only
+        # a GC-time "exception was never retrieved" note — the exact silent
+        # failure mode this checker exists to prevent.
+        logger.warning(
+            "watch stall check disabled: initialization failed", exc_info=True
+        )
+        return
+    while True:
+        try:
+            threshold_minutes = int(settings_service.get("WATCH_STALL_ALERT_MINUTES"))
+            # First store() call opens SQLite and runs migrations under a
+            # threading lock — keep all of that off the event loop.
+            store = await asyncio.to_thread(assembly.store)
+            await asyncio.to_thread(
+                run_stall_check,
+                store=store,
+                dispatcher=dispatcher,
+                threshold_minutes=threshold_minutes,
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001 - the loop must survive bad rounds
+            logger.warning("watch stall check round failed; retrying", exc_info=True)
+        await asyncio.sleep(_STALL_CHECK_INTERVAL_SECONDS)
 
 
 # Paths that are handled by backend routers and must NOT be served as SPA.

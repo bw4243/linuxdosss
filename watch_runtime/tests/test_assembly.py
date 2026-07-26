@@ -641,6 +641,119 @@ class TestServiceCallbackWiring(unittest.TestCase):
         self.assertEqual(calls, ["watch_scan", "cdkey_scan", "cdkey_claim"])
 
 
+class TestSessionGuardAlertWiring(unittest.TestCase):
+    """R3 (07-26): alert_worker / alert_auth reach the system alert dispatcher."""
+
+    @staticmethod
+    def _runtime(delivered: list, *, threshold: int = 3, clock=None) -> dict:
+        from datetime import datetime, timezone
+
+        from watch_runtime.system_alerts import SystemAlertDispatcher
+
+        dispatcher = SystemAlertDispatcher(
+            threshold=threshold,
+            cooldown_seconds=3600,
+            deliver=delivered.append,
+            clock=clock or (lambda: datetime(2026, 7, 26, 12, tzinfo=timezone.utc)),
+        )
+        return {"system_alert_dispatcher": dispatcher}
+
+    @staticmethod
+    def _action(kind: str, category: str, detail: str = "detail"):
+        return SimpleNamespace(kind=kind, category=category, detail=detail)
+
+    def test_alert_worker_emits_session_event_after_threshold(self) -> None:
+        from watch_runtime.assembly import _emit_session_alert
+
+        delivered: list = []
+        runtime = self._runtime(delivered, threshold=3)
+        action = self._action("alert_worker", "worker_unavailable", "socket refused")
+
+        _emit_session_alert(runtime, action)
+        _emit_session_alert(runtime, action)
+        self.assertEqual(delivered, [])
+        _emit_session_alert(runtime, action)
+
+        self.assertEqual(len(delivered), 1)
+        event = delivered[0]
+        self.assertEqual(event.component, "session")
+        self.assertEqual(event.key, "worker_unavailable")
+        self.assertEqual(event.status, "degraded")
+        self.assertEqual(event.detail, "socket refused")
+        self.assertTrue(event.notify_external)
+
+    def test_alert_auth_emits_session_event(self) -> None:
+        from watch_runtime.assembly import _emit_session_alert
+
+        delivered: list = []
+        runtime = self._runtime(delivered, threshold=1)
+
+        _emit_session_alert(runtime, self._action("alert_auth", "auth_expired"))
+
+        self.assertEqual(len(delivered), 1)
+        self.assertEqual(delivered[0].key, "auth_expired")
+        self.assertEqual(delivered[0].category, "auth_expired")
+        self.assertTrue(delivered[0].notify_external)
+
+    def test_recovery_emits_ok_event_and_resets_streak(self) -> None:
+        from datetime import datetime, timedelta, timezone
+
+        from watch_runtime.assembly import _emit_session_alert
+
+        now = datetime(2026, 7, 26, 12, tzinfo=timezone.utc)
+        current = {"value": now}
+        delivered: list = []
+        runtime = self._runtime(
+            delivered, threshold=2, clock=lambda: current["value"]
+        )
+        degraded = self._action("alert_worker", "worker_unavailable")
+
+        _emit_session_alert(runtime, degraded)
+        _emit_session_alert(runtime, degraded)
+        self.assertEqual(len(delivered), 1)
+
+        _emit_session_alert(runtime, self._action("none", "ok", "healthy"))
+
+        self.assertEqual([e.status for e in delivered], ["degraded", "ok"])
+        self.assertTrue(delivered[-1].notify_external)
+        # Streak was reset: past the cooldown it takes threshold rounds again.
+        current["value"] = now + timedelta(seconds=3601)
+        _emit_session_alert(runtime, degraded)
+        self.assertEqual(len(delivered), 2)
+        _emit_session_alert(runtime, degraded)
+        self.assertEqual(len(delivered), 3)
+
+    def test_healthy_without_open_alert_stays_silent(self) -> None:
+        from watch_runtime.assembly import _emit_session_alert
+
+        delivered: list = []
+        runtime = self._runtime(delivered, threshold=1)
+
+        _emit_session_alert(runtime, self._action("none", "ok", "healthy"))
+
+        self.assertEqual(delivered, [])
+
+    def test_category_switch_resets_other_streak(self) -> None:
+        from watch_runtime.assembly import _emit_session_alert
+
+        delivered: list = []
+        runtime = self._runtime(delivered, threshold=2)
+
+        _emit_session_alert(runtime, self._action("alert_worker", "worker_unavailable"))
+        _emit_session_alert(runtime, self._action("alert_auth", "auth_expired"))
+        _emit_session_alert(runtime, self._action("alert_worker", "worker_unavailable"))
+
+        # Each category only ever reached streak 1 — below the threshold of 2.
+        self.assertEqual(delivered, [])
+
+    def test_missing_dispatcher_is_a_noop(self) -> None:
+        from watch_runtime.assembly import _emit_session_alert
+
+        runtime: dict = {}
+        _emit_session_alert(runtime, self._action("alert_worker", "worker_unavailable"))
+        self.assertIsNone(runtime.get("_session_alert_streaks"))
+
+
 class TestCDKeyOnlyStartup(unittest.TestCase):
     def test_enabled_rule_count_includes_enabled_cdkey_monitor(self):
         assembly = WatchRuntimeAssembly(
