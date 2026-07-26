@@ -8,8 +8,8 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-1.md`
-- **Total Sessions**: 19
-- **Last Active**: 2026-07-15
+- **Total Sessions**: 20
+- **Last Active**: 2026-07-26
 <!-- @@@/auto:current-status -->
 
 ---
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-1.md` | ~662 | Active |
+| `journal-1.md` | ~697 | Active |
 <!-- @@@/auto:active-documents -->
 
 ---
@@ -29,6 +29,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 20 | 2026-07-26 | Browser worker warmup self-heal: dead-context reset + systemd exit fallback | `65a635d`, `66df7e1`, `ec597b9` | `main` |
 | 19 | 2026-07-15 | 修复合并后可靠性问题 | `ac0812b`, `0a16fb7`, `171fea0`, `a2183ac` | `main` |
 | 18 | 2026-07-13 | Web Admin list pagination and table polish | `3ee5c08`, `0699941` | `worktree-web-admin-list-table-polish` |
 | 17 | 2026-07-13 | Web Admin UI polish: nav groups and responsive shell | `610fa4c`, `49526e9` | `main` |

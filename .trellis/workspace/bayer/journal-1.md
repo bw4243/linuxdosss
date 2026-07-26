@@ -660,3 +660,38 @@ Shipped Hits/Audit/Messages true pagination with shared Pagination page size, mi
 ### Next Steps
 
 - None - task complete
+
+
+## Session 20: Browser worker warmup self-heal: dead-context reset + systemd exit fallback
+
+**Date**: 2026-07-26
+**Task**: Browser worker warmup self-heal: dead-context reset + systemd exit fallback
+**Branch**: `main`
+
+### Summary
+
+Diagnosed 10-day watch outage: worker Chrome died 07-16, cached dead context looped in CF warmup holding dispatch lock, process never exited so systemd never restarted. Fixed with two layers: dead-context detection resets PersistentBrowserSession so next request relaunches; 5 consecutive timeout/INTERNAL failures exit(1) for Restart=on-failure (health responses neither count nor clear). Health now reports browser_ok/consecutive_failures. Deployed to production worktree, R2 exit verified live in journal, user re-logged-in via noVNC after clearing duplicate stale cookies, watch_runs clean at 12:28Z (latest fetched=30 hits=5). Contracts recorded in spec/backend/error-handling.md.
+
+### Main Changes
+
+(Add details)
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `65a635d` | (see git log) |
+| `66df7e1` | (see git log) |
+| `ec597b9` | (see git log) |
+
+### Testing
+
+- [OK] (Add test results)
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- None - task complete
