@@ -695,3 +695,37 @@ Diagnosed 10-day watch outage: worker Chrome died 07-16, cached dead context loo
 ### Next Steps
 
 - None - task complete
+
+
+## Session 21: Watch stall alerting, lock-free worker health, ops cleanup
+
+**Date**: 2026-07-26
+**Task**: Watch stall alerting, lock-free worker health, ops cleanup
+**Branch**: `web-admin-alert-rule-optimization`
+
+### Summary
+
+Items 1-3-5 of the post-outage optimization list. Stall alerting: web_admin lifespan task checks newest error-free watch_runs row vs WATCH_STALL_ALERT_MINUTES (default 60, hot-reloadable, 0 off), alerts via SystemAlertDispatcher to in-app + external notifier channels (notify_external opt-in per event); session guard worker/auth alerts wired in. Worker health moved outside dispatch lock. Production drill: alert fired catching a REAL stall (watch service does not autostart after web_admin restart - recorded as known gap, candidate WATCH_AUTOSTART), recovery notice verified after user restarted the service. Ops: web_admin restarted onto current code (DB backed up first), stale 8100 log removed, journald silence explained by restart, 9 stale June tasks archived. Note: no external notifier channels configured yet - alerts are in-app only until user configures Bark/Telegram/webhook.
+
+### Main Changes
+
+(Add details)
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `eed3147` | (see git log) |
+| `af92704` | (see git log) |
+
+### Testing
+
+- [OK] (Add test results)
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- None - task complete
