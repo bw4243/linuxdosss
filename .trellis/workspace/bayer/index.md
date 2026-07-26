@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-1.md`
-- **Total Sessions**: 21
+- **Total Sessions**: 22
 - **Last Active**: 2026-07-26
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-1.md` | ~731 | Active |
+| `journal-1.md` | ~764 | Active |
 <!-- @@@/auto:active-documents -->
 
 ---
@@ -29,6 +29,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 22 | 2026-07-26 | Auth verity probe, watch autostart, cookie hygiene | `5011703` | `web-admin-alert-rule-optimization` |
 | 21 | 2026-07-26 | Watch stall alerting, lock-free worker health, ops cleanup | `eed3147`, `af92704` | `web-admin-alert-rule-optimization` |
 | 20 | 2026-07-26 | Browser worker warmup self-heal: dead-context reset + systemd exit fallback | `65a635d`, `66df7e1`, `ec597b9` | `main` |
 | 19 | 2026-07-15 | 修复合并后可靠性问题 | `ac0812b`, `0a16fb7`, `171fea0`, `a2183ac` | `main` |

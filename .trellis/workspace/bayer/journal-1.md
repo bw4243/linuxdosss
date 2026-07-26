@@ -729,3 +729,36 @@ Items 1-3-5 of the post-outage optimization list. Stall alerting: web_admin life
 ### Next Steps
 
 - None - task complete
+
+
+## Session 22: Auth verity probe, watch autostart, cookie hygiene
+
+**Date**: 2026-07-26
+**Task**: Auth verity probe, watch autostart, cookie hygiene
+**Branch**: `web-admin-alert-rule-optimization`
+
+### Summary
+
+Final item of the post-outage list (item 4 + autostart gap from the drill). Worker probe_auth verifies session/current.json current_user presence; missing user or 401/403 maps to auth_expired and alerts (flipped the test_session.py:340 contract that codified ghost logins). 401/403 no longer downgraded to challenge_required by local cookie presence. Session alert streaks now per-category (alternating worker/auth failures previously reset each other forever). WATCH_AUTOSTART (default on) starts watch service in lifespan with system audit record; probe timeout 110->130 for the added 20s probe_auth deadline. Cookie dedupe (exact linux.do domain, latest expiry kept) after import/warmup. Check fixed one real defect: autostart preflight did blocking sqlite reads on the event loop. Deployed: A7 verified - after restart scans resumed in 37s with no manual start, no auth false positives. All 5 optimization items from the 07-26 review are now complete.
+
+### Main Changes
+
+(Add details)
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `5011703` | (see git log) |
+
+### Testing
+
+- [OK] (Add test results)
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- None - task complete
